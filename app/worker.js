@@ -840,13 +840,21 @@ async function notUtf8(file) {
 }
 // Windows-1252 bytes to UTF-8 bytes in one pass (the same bytes as TextEncoder(TextDecoder('windows-1252')) in the WHATWG encoding standard), no string in between
 const CP1252_HI = Uint16Array.from([0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0x8D, 0x17D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178]);
-function cp1252ToUtf8(u) {
-  const n = u.length; let extra = 0;
-  for (let i = 0; i < n; i++) { const b = u[i]; if (b >= 0x80) extra += b < 0xA0 && CP1252_HI[b - 0x80] >= 0x800 ? 2 : 1; }
-  if (!extra) return u;
-  const o = new Uint8Array(n + extra); let p = 0;
-  for (let i = 0; i < n; i++) { const b = u[i]; if (b < 0x80) { o[p++] = b; continue; } const c = b < 0xA0 ? CP1252_HI[b - 0x80] : b; if (c < 0x800) { o[p++] = 0xC0 | (c >> 6); o[p++] = 0x80 | (c & 63); } else { o[p++] = 0xE0 | (c >> 12); o[p++] = 0x80 | ((c >> 6) & 63); o[p++] = 0x80 | (c & 63); } }
-  return o;
+function cp1252ToUtf8(u) {   // one pass: ASCII runs are found 4 bytes at a time and copied with set(); the output buffer is made at the first byte above 0x7F
+  const n = u.length, w = (u.byteOffset & 3) === 0 ? new Uint32Array(u.buffer, u.byteOffset, n >> 2) : null; let i = 0, o = null, p = 0, a = 0;
+  for (;;) {
+    if (w) { while (i < n && (i & 3) && u[i] < 0x80) i++; if (!(i & 3)) { let k = i >> 2; const nw = w.length; while (k < nw && (w[k] & 0x80808080) === 0) k++; i = k << 2; } }
+    while (i < n && u[i] < 0x80) i++;
+    if (i >= n) break;
+    if (!o) o = new Uint8Array(n * 2 + 16);
+    if (i > a) { o.set(u.subarray(a, i), p); p += i - a; }
+    const b = u[i++], c = b < 0xA0 ? CP1252_HI[b - 0x80] : b;
+    if (c < 0x800) { o[p++] = 0xC0 | (c >> 6); o[p++] = 0x80 | (c & 63); } else { if (p + 3 + (n - i) * 2 > o.length) { const o2 = new Uint8Array(o.length + n); o2.set(o.subarray(0, p)); o = o2; } o[p++] = 0xE0 | (c >> 12); o[p++] = 0x80 | ((c >> 6) & 63); o[p++] = 0x80 | (c & 63); }   // a 3-byte character (euro sign, curly quotes): room for the rest at 2 bytes each is kept
+    a = i;
+  }
+  if (!o) return u;
+  if (n > a) { o.set(u.subarray(a, n), p); p += n - a; }
+  return o.subarray(0, p);
 }
 async function toUtf8File(file) {
   const parts = [], rd = file.stream().getReader();
