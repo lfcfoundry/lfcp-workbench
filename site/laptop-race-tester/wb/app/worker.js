@@ -820,7 +820,7 @@ async function samplePlan(file, delimiter) {
       return d > 0 && x.n > x.empty ? d : false;
     });
     // low-variety text columns (at most 5% of the sample's rows distinct, and 200+ sample rows) are built as dictionary columns: a code per row and the distinct values
-    const nr = rows.length - 1; samplePlan.dict = nr >= 200 ? tr.map((x, c) => { if (plan[c] || x.type === 'empty') return false; const seen = new Set(); for (let r = 1; r < rows.length; r++) { seen.add(rows[r][c]); if (seen.size > nr * 0.05) return false; } return true; }) : null;
+    const nr = rows.length - 1; samplePlan.dict = nr >= 200 ? tr.map((x, c) => { if (plan[c] || x.type === 'empty') return false; const seen = new Set(); for (let r = 1; r < rows.length; r++) { seen.add(rows[r][c]); if (seen.size > nr * (dictWide && cols <= 128 ? 0.35 : 0.05)) return false; } return true; }) : null;
     samplePlan.num = tr.map((x, c) => x.type === 'number' && x.n > x.empty && !plan[c] && !(samplePlan.dict && samplePlan.dict[c]));
     if (!FREE_OFF && cols <= FREE_MAX_COLS) for (let c = 0; c < cols; c++) if (samplePlan.num[c] && allRows.length > 1 && allRows.every((r, i) => i === 0 || typeof freeCell(r[c]) !== 'string')) plan[c] = 'f';   // free-format numbers: built as numbers in the staged columns (their text is String of the value)
     return plan.some(Boolean) ? plan : null;
@@ -2075,7 +2075,8 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   const zs = await unzipFile(file, name, false, true);
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
-async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true;   // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
+async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = !!m.dictWide;   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
+    // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
   try {
@@ -2664,10 +2665,19 @@ const isFirefox = !!(self.navigator && /Firefox\//.test(navigator.userAgent));
 // ---- Parallel Save while a table is live: number columns, date seconds and dictionary codes are copied once into shared memory (never text, which browsers will not decode from shared memory),
 // and two spare helpers made when the table goes live gather and pack batches side by side with this thread. Text without a dictionary is still gathered here and sent along.
 // Only on 8 or more threads: on 4 cores the import's pack helpers still storing the copy leave no free core for Save helpers (measured: no gain), so there nothing changes.
-const HW = (self.navigator && navigator.hardwareConcurrency) || 4; let sharedForce = false, sharedOff = false;
+const HW = (self.navigator && navigator.hardwareConcurrency) || 4; let sharedForce = false, sharedOff = false, dictWide = false;
 const sharedOk = () => !sharedOff && typeof SharedArrayBuffer !== 'undefined' && !!self.crossOriginIsolated && (sharedForce || HW >= 8);
 function f64(n) { return sharedOk() ? new Float64Array(new SharedArrayBuffer(n * 8)) : new Float64Array(n); }   // number columns and date seconds of a live table: in shared memory where Save helpers can read them (same reads and writes here)
 function toShared(a) { if (typeof SharedArrayBuffer !== 'undefined' && a.buffer instanceof SharedArrayBuffer) return a; const b = new a.constructor(new SharedArrayBuffer(a.byteLength)); b.set(a); if (a.fmt !== undefined) b.fmt = a.fmt; return b; }
+// a column kept as dictionary chunks, rows in order: each row's label bytes copied out (its own small function: the shared gather loop, fed both text and
+// dictionary chunks, ran slower in Firefox once a file kept several text columns as dictionaries)
+function gatherCodes(chunks, k, loc) {
+  const m = loc.n, ci = loc.ci, li = loc.li, off = new Int32Array(m + 1); let tot = 0, pc = -1, cd = null, ls = null, le = null, lb = null;
+  for (let i = 0; i < m; i++) { const c = ci[i]; if (c !== pc) { pc = c; const x = chunks[c].cols[k]; cd = x.codes; ls = x.lb.start; le = x.lb.end; } const q = cd[li[i]]; off[i] = tot; tot += le[q] - ls[q]; }
+  off[m] = tot; const bytes = new Uint8Array(tot); let o = 0; pc = -1;
+  for (let i = 0; i < m; i++) { const c = ci[i]; if (c !== pc) { pc = c; const x = chunks[c].cols[k]; cd = x.codes; ls = x.lb.start; le = x.lb.end; lb = x.lb.bytes; } const q = cd[li[i]]; let a = ls[q]; const e = le[q]; if (e - a > 48) { bytes.set(lb.subarray(a, e), o); o += e - a; } else while (a < e) bytes[o++] = lb[a++]; }
+  return { bytes, start: off.subarray(0, m), end: off.subarray(1, m + 1) };
+}
 function spareStart(L) { spareDrop(); if (!view || view.live !== L) return; const ws = []; try { for (let i = 0, nw = sharedForce ? 2 : Math.min(4, Math.floor(HW / 4)); i < nw; i++) { const w = mkWorker(); w.onmessage = () => {}; w.postMessage({ type: 'packPlain', rid: -1, cols: { a: new Float64Array([1, 2, 3]) }, o: { level: 3 } }); ws.push(w); } } catch { /* fewer helpers */ } self.__spare = { L, ws }; const names = L.codedNames ? L.codedNames() : []; let i = 0; const step = () => { if (!self.__spare || self.__spare.L !== L || i >= names.length) return; L.sharedCol(names[i++]); setTimeout(step, 0); }; setTimeout(step, 0); }   // dictionary codes copied to shared memory one column per turn
 function spareDrop() { if (self.__spare) { for (const w of self.__spare.ws) w.terminate(); self.__spare = null; } }
 const SAVE_SETUP = new Map();
@@ -2763,7 +2773,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     column(nm) { const g = this.columnGen(nm); let r; while (!(r = g.next()).done); return r.value; },
     isText(nm) { const k = headers.indexOf(nm); return k >= 0 && !kindOf[k]; },
     // a dictionary column's ids and distinct values across all kept chunks (the same shape mergeDicts makes from the packed blocks), made once per column: group by counts by id with no text decoded
-    dictOf(nm) { const kd = (this._kd ||= new Map()); if (kd.has(nm)) return kd.get(nm); let res = null; const k = headers.indexOf(nm); if (k >= 0 && !kindOf[k] && chunks.every((c) => c.cols[k].codes)) { const map = new Map(), dict = [], maps = []; for (const ch of chunks) { const lb = ch.cols[k].lb, nl = lb.start.length, remap = new Uint32Array(nl); for (let q = 0; q < nl; q++) { const sub = lb.bytes.subarray(lb.start[q], lb.end[q]), key = latin.decode(sub); let id = map.get(key); if (id === undefined) { id = dict.length; map.set(key, id); dict.push(dec.decode(sub)); } remap[q] = id; } maps.push(remap); } const ids = dict.length > 65535 ? new Uint32Array(rows) : new Uint16Array(rows); let at = 0; for (let c = 0; c < chunks.length; c++) { const cd = chunks[c].cols[k].codes, remap = maps[c], n = chunks[c].n; for (let r = 0; r < n; r++) ids[at++] = remap[cd[r]]; } res = { ids, dict }; } kd.set(nm, res); return res; },
+    dictOf(nm) { const kd = (this._kd ||= new Map()); if (kd.has(nm)) return kd.get(nm); let res = null; const k = headers.indexOf(nm); if (k >= 0 && !kindOf[k] && chunks.every((c) => c.cols[k].codes)) { const map = new Map(), dict = [], maps = []; for (const ch of chunks) { const lb = ch.cols[k].lb, nl = lb.start.length, remap = new Uint32Array(nl), all = latin.decode(lb.bytes); for (let q = 0; q < nl; q++) { const a = lb.start[q], b = lb.end[q], key = all.slice(a, b); let id = map.get(key); if (id === undefined) { id = dict.length; map.set(key, id); dict.push(dec.decode(lb.bytes.subarray(a, b))); } remap[q] = id; } maps.push(remap); } const ids = dict.length > 65535 ? new Uint32Array(rows) : new Uint16Array(rows); let at = 0; for (let c = 0; c < chunks.length; c++) { const cd = chunks[c].cols[k].codes, remap = maps[c], n = chunks[c].n; for (let r = 0; r < n; r++) ids[at++] = remap[cd[r]]; } res = { ids, dict }; } kd.set(nm, res); return res; },
     // After the saved file takes over: the text columns that have no strings and no dictionary ids (a tall title column in Chromium) keep their bytes here, so a Save or a first-letter column
     // reads them from memory instead of decoding the saved file; every other column's kept arrays are let go. Returns null when there is no such column.
     keepText(v) { if (n > 128 || v.liveRest || v.liveL) return null; const names = new Set(); for (let k = 0; k < n; k++) { const nm = headers[k], c = v.columns.find((x) => x.name === nm); if (!kindOf[k] && c && c.type === 'string' && !v.cols.has(nm) && !(v.dictCols && v.dictCols[nm]) && !(v.inflight && v.inflight.has(nm))) names.add(nm); } return names.size ? { names, L: this, bytes: 0 } : null; },
@@ -2796,6 +2806,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     sharedStarts() { return this.__ss || (this.__ss = toShared(starts)); },
     numGather(nm, loc) { const k = headers.indexOf(nm); return k < 0 || kindOf[k] ? null : numGatherK(chunks, k, loc); },   // a number column kept as dictionary chunks: read from the labels, no text gathered
     gather(nm, loc, P) {
+      if (!loc.ord && !P) { const k0 = headers.indexOf(nm); if (k0 >= 0 && chunks.every((ch) => ch.cols[k0] && ch.cols[k0].codes)) return gatherCodes(chunks, k0, loc); }
       const k = headers.indexOf(nm), m = loc.n, ci = loc.ci, li = loc.li, off = new Int32Array(m + 1); let tot = 0, pc = -1, x = null, xs = null, xe = null, xc = null;
       if (loc.ord) {
         const ord = loc.ord, len = loc.len || (loc.len = new Int32Array(m)), src = loc.src || (loc.src = new Int32Array(m));
