@@ -2374,7 +2374,7 @@ async function importOnce(m) {
   let name = null, writable = null, closed = false, helper = null;
   const t0 = performance.now(), t = { readMs: 0, parseMs: 0, packMs: 0, writeMs: 0 };
   try {
-    await Promise.all([loadCore(), LfcPack.init()]); warmSave();
+    await Promise.all([loadCore(), LfcPack.init()]); warmSave(); warmFilters();
     const { IngestError, detectDelimiter } = core;
     const file = m.file; if (!file) throw new IngestError('No file was provided.');
     let delimiter = m.delimiter || 'auto';
@@ -3059,7 +3059,7 @@ async function queryView(m) {
     const tsF = m.stream ? {} : tsFilters(m.filters, active, m.sort && m.sort.col);
     const cols = await loadColumns(names.filter((nm) => !codes[nm] && nm !== tsSort && !tsF[nm] && !(base && !(m.sort && m.sort.col === nm))), m.stream); let qcols = view.columns;
     if (m.sort && !m.filters[m.sort.col] && !m.stream) { const dk = await dateKeys(m.sort.col); if (dk && dk.length === view.total) { cols[m.sort.col] = dk; qcols = view.columns.map((c) => (c.name === m.sort.col ? Object.assign({}, c, { type: 'number' }) : c)); } }   // a date column sorts as numbers (epoch values read straight from the file), not as 3 million text values parsed one by one
-    const tLoad = Math.round(performance.now() - t0), tq0 = performance.now(), tq = useTsFilters(tsF, cols, qcols, m.filters), r = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters, sort: m.sort, top: m.noFirst ? 0 : FIRST_PAGE_ROWS }, { codes, base });
+    const tLoad = Math.round(performance.now() - t0), tq0 = performance.now(), tq = useTsFilters(tsF, cols, qcols, m.filters), r = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters, sort: m.sort, top: m.noFirst ? 0 : FIRST_PAGE_ROWS }, { codes, base, fuse: !isFirefox && !m.noFuse });   // fused dictionary + number pass: Chromium Wikimedia filter 108-218 to 105-122 ms with warmFilters; Firefox was faster without it
     if (r.first) {   // first page first: the best rows now, the full order only when a page beyond them (or an export) needs it
       view.indices = new Uint32Array(r.count); view.indices.set(r.first); view.pending = { topN: r.first.length, full: r.full }; view.filtered = true;
       return send('queried', m.id, { count: r.count, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, firstPage: r.first.length, loadMs: tLoad, selMs: Math.round(performance.now() - tq0) });
@@ -3402,6 +3402,11 @@ function numGatherK(chunks, k, loc) {
 function gatherF(src, fx, start, end) { const n = end - start, t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = src[fx[i]]; } else t.set(src.subarray(start, end)); return t; }
 // The first Save in a page packed slower than later ones (LFC-pack's pack code not yet compiled on this thread; the import packs on its own workers). A tiny
 // block is packed once while the import runs (this thread mostly waits on its parse and pack workers then), and the result is thrown away.
+let filterWarm = false;
+function warmFilters() {   // the first filter after an import started on uncompiled loops (columnar.mjs primeFilters): compiled here while the import runs
+  if (filterWarm || isFirefox) return; filterWarm = true;
+  setTimeout(async () => { try { colMod ||= MODS() || await import('../src/query/columnar.mjs'); if (colMod.primeFilters) colMod.primeFilters(); } catch {} }, 0);
+}
 let saveWarm = false;
 function warmSave() {
   if (saveWarm || !LfcPack.packBlock || !/AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) return; saveWarm = true;   // WebKitGTK only: e-commerce Save 1.0 s to 0.63-0.77 s there; Chromium and Firefox showed no clear gain
