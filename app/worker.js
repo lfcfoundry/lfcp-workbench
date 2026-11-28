@@ -3511,7 +3511,7 @@ async function exportLfcp(m) {
     // the footer check, the catalog read and the file handle are asked for together (in Firefox each waits its turn behind an import that is still storing its copy)
     const [v, blob] = await catEdit((cat, x) => { if (!x[0].ok) return null; cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }, async () => { const f = await store.file(name); return [await validate(name, count, f), f]; });   // one file handle serves the check and the reply
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    send('exportedLfcp', m.id, { name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
+    send('exportedLfcp', m.id, { par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
     if (lent) { const l = lent; lent = null; l.L.want(() => {}); const back = []; for (const w of l.ws) { if (!l.wp.get(w)) back.push(w); else w.onmessage = () => { l.wp.set(w, l.wp.get(w) - 1); if (!l.wp.get(w)) l.L.give([w]); }; } l.L.give(back); }   // a failed Save: each borrowed worker goes back once its last Save job has answered (a late answer must not reach the import)
