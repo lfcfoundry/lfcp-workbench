@@ -2373,7 +2373,7 @@ async function importOnce(m) {
   let name = null, writable = null, closed = false, helper = null;
   const t0 = performance.now(), t = { readMs: 0, parseMs: 0, packMs: 0, writeMs: 0 };
   try {
-    await Promise.all([loadCore(), LfcPack.init()]);
+    await Promise.all([loadCore(), LfcPack.init()]); warmSave();
     const { IngestError, detectDelimiter } = core;
     const file = m.file; if (!file) throw new IngestError('No file was provided.');
     let delimiter = m.delimiter || 'auto';
@@ -3399,9 +3399,17 @@ function numGatherK(chunks, k, loc) {
 }
 // Save gathers a typed column for one batch out here: V8 does not optimize exportLfcp (too big), so a loop inside it runs several times slower
 function gatherF(src, fx, start, end) { const n = end - start, t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = src[fx[i]]; } else t.set(src.subarray(start, end)); return t; }
+// The first Save in a page packed slower than later ones (LFC-pack's pack code not yet compiled on this thread; the import packs on its own workers). A tiny
+// block is packed once while the import runs (this thread mostly waits on its parse and pack workers then), and the result is thrown away.
+let saveWarm = false;
+function warmSave() {
+  if (saveWarm || !LfcPack.packBlock || !/AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) return; saveWarm = true;   // WebKitGTK only: e-commerce Save 1.0 s to 0.63-0.77 s there; Chromium and Firefox showed no clear gain
+  setTimeout(async () => { try { const n = 512, a = new Float64Array(n), st = new Int32Array(n), en = new Int32Array(n), b = new Uint8Array(n * 6); for (let i = 0; i < n; i++) { a[i] = i * 1.25; st[i] = i * 6; en[i] = i * 6 + 1 + (i % 5); for (let j = 0; j < 6; j++) b[i * 6 + j] = 97 + ((i * 7 + j) % 26); }
+    const o = { level: 3, blockBytes: 2097152, share: false }; await LfcPack.packBlock({ a, t: { bytes: b, start: st, end: en } }, o); } catch {} }, 0);
+}
 async function exportLfcp(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
-  let writable = null, name = null, closed = false; opBusy++;
+  let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
     await LfcPack.init(); ensureFull();
     const t0 = performance.now();
@@ -3420,12 +3428,12 @@ async function exportLfcp(m) {
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS ? 2 : 13) ? self.__keep : null;
     const SP = self.__spare, parOK = !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     let pool = null; const npool = parOK || m.noPool || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
-    let lent = null; if (!parOK && !npool && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
+    lent = null; if (!parOK && !npool && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
     if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
     const drain = async () => { while (results.has(emit)) { const r = results.get(emit); results.delete(emit); emit++; await write(packer2.pushPacked(r)); } };
     function saveMsg(w) { return (e) => { if (lent) lent.wp.set(w, lent.wp.get(w) - 1); const d = e.data || {}; pending--; if (d.error) failed = new Error(d.error); else results.set(d.rid, d.r); if (wake) { const r = wake; wake = null; r(); } }; }
-    let par = null;
+    par = null;
     if (parOK) {
       const spec = [], skip = new Set();
       for (const c of cols) {   // the same order of checks as the gather below, so each column takes the same path and shape
