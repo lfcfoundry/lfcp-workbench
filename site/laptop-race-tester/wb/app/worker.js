@@ -2668,7 +2668,8 @@ const isFirefox = !!(self.navigator && /Firefox\//.test(navigator.userAgent));
 // Only on 8 or more threads: on 4 cores the import's pack helpers still storing the copy leave no free core for Save helpers (measured: no gain), so there nothing changes.
 const HW = (self.navigator && navigator.hardwareConcurrency) || 4; let sharedForce = false, sharedOff = false, dictWide = false;
 const sharedOk = () => !sharedOff && typeof SharedArrayBuffer !== 'undefined' && !!self.crossOriginIsolated && (sharedForce || HW >= 6);   // 6 and 7 threads too: owner's 7-thread phone (stamp 1222), taxi Save 0.30 s on against 0.33 s off (-8%), total level
-function f64(n) { return sharedOk() ? new Float64Array(new SharedArrayBuffer(n * 8)) : new Float64Array(n); }   // number columns and date seconds of a live table: in shared memory where Save helpers can read them (same reads and writes here)
+const SHARED_MAX_ROWS = 5000000;   // parallel Save only for tables up to 5M rows: on H4 Wikimedia (15.3M rows) its shared copies and spare helpers added ~0.2 GB, and Firefox on a 16-thread laptop ran out of memory (owner run, stamp 1247)
+function f64(n) { return sharedOk() && n <= SHARED_MAX_ROWS ? new Float64Array(new SharedArrayBuffer(n * 8)) : new Float64Array(n); }   // number columns and date seconds of a live table: in shared memory where Save helpers can read them (same reads and writes here)
 function toShared(a) { if (typeof SharedArrayBuffer !== 'undefined' && a.buffer instanceof SharedArrayBuffer) return a; const b = new a.constructor(new SharedArrayBuffer(a.byteLength)); b.set(a); if (a.fmt !== undefined) b.fmt = a.fmt; return b; }
 // a column kept as dictionary chunks, rows in order: each row's label bytes copied out (its own small function: the shared gather loop, fed both text and
 // dictionary chunks, ran slower in Firefox once a file kept several text columns as dictionaries)
@@ -2863,7 +2864,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
   };
   view = { name, R: null, f: null, total: rows, rows: null, columns: colsMeta, indices: null, filtered: false, cols: nums, flat: true, cache: new Map(), live: L };
   send('live', id, { name, total: rows, columns: colsMeta });
-  if (sharedOk() && !self.__noSpare) setTimeout(() => spareStart(L), 0);   // spare helpers (a quarter of the threads, up to 4) made ready for a parallel Save while the table is live
+  if (sharedOk() && rows <= SHARED_MAX_ROWS && !self.__noSpare) setTimeout(() => spareStart(L), 0);   // spare helpers (a quarter of the threads, up to 4) made ready for a parallel Save while the table is live
   if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); setTimeout(step, 0); } }; setTimeout(step, 0); }
   // The text columns the import does not keep as dictionary ids are made from the kept chunks as soon as the import has finished (see textFromChunks): a Save as LFCP or a text sort
   // right after the import finds them in memory instead of decoding them from the file (6 columns: 0.7-0.9 s). Done after, not during, the import so the import time does not change.
