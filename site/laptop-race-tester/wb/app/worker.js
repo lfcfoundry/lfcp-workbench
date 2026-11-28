@@ -820,8 +820,8 @@ async function samplePlan(file, delimiter) {
       const d = core.sampleDecimals(allRows.slice(1).map((r) => r[c]));   // decimals: stored as numbers, with the count kept in the catalog
       return d > 0 && x.n > x.empty ? d : false;
     });
-    // low-variety text columns (at most 5% of the sample's rows distinct, and 200+ sample rows) are built as dictionary columns: a code per row and the distinct values
-    const nr = rows.length - 1; samplePlan.dict = nr >= 200 ? tr.map((x, c) => { if (plan[c] || x.type === 'empty') return false; const seen = new Set(); for (let r = 1; r < rows.length; r++) { seen.add(rows[r][c]); if (seen.size > nr * (dictWide && cols <= 128 ? 0.35 : 0.05)) return false; } return true; }) : null;
+    // low-variety text columns (at most 5% of the sample's rows distinct, and 200+ sample rows) are built as dictionary columns: a code per row and the distinct values; with dictWide (on by default) text columns of up to 128-column files allow 35%, number and date columns stay at 5% (taxi: numbers as codes made filter 0.02 -> 0.21 s)
+    const nr = rows.length - 1; samplePlan.dict = nr >= 200 ? tr.map((x, c) => { if (plan[c] || x.type === 'empty') return false; const seen = new Set(); for (let r = 1; r < rows.length; r++) { seen.add(rows[r][c]); if (seen.size > nr * (dictWide && cols <= 128 && x.type === 'string' ? 0.35 : 0.05)) return false; } return true; }) : null;
     samplePlan.num = tr.map((x, c) => x.type === 'number' && x.n > x.empty && !plan[c] && !(samplePlan.dict && samplePlan.dict[c]));
     if (!FREE_OFF && cols <= FREE_MAX_COLS) for (let c = 0; c < cols; c++) if (samplePlan.num[c] && allRows.length > 1 && allRows.every((r, i) => i === 0 || typeof freeCell(r[c]) !== 'string')) plan[c] = 'f';   // free-format numbers: built as numbers in the staged columns (their text is String of the value)
     return plan.some(Boolean) ? plan : null;
@@ -2076,7 +2076,7 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   const zs = await unzipFile(file, name, false, true);
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
-async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = !!m.dictWide;   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
+async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide !== false;   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
