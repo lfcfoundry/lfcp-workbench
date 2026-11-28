@@ -21,6 +21,31 @@ function numKeep(col, f, dec, idx) {
   else if (op === 'lte') { for (let k = 0; k < L; k++) { const i = idx[k]; if (col[i] / s <= v) idx[m++] = i; } } else { for (let k = 0; k < L; k++) { const i = idx[k]; if (col[i] / s < v) idx[m++] = i; } }
   return m;
 }
+// The filter loops below run 3-4 times slower on their first big call (a 15M-row Wikimedia filter: 174 ms cold, 47 ms warm in Chromium): the engine has not
+// compiled them yet. The import calls this once on small arrays of the same kinds, so the first real filter starts on compiled code. Answers are thrown away.
+export function primeFilters() {
+  const n = 65536, ids = new Uint16Array(n), col = new Float64Array(n), ok1 = new Uint8Array(8), ok2 = new Uint8Array(8); ok1[1] = 1; ok2[1] = ok2[2] = 1;
+  for (let i = 0; i < n; i++) { ids[i] = (i * 7) & 7; col[i] = i & 255; }
+  const ge = { kind: 'num', op: 'gte', value: 100 }, lt = { kind: 'num', op: 'lt', value: 100 };
+  for (let k = 0; k < 4; k++) { codesFirst(ids, ok1, n); codesFirst(ids, ok2, n); codesNumFirst(ids, ok1, col, ge, 0, n); codesNumFirst(ids, ok2, col, lt, 0, n); const a = numFirst(col, ge, 0, n); numKeep(col, lt, 0, a); numFirst(col, lt, 0, n); }
+}
+// the rows whose dictionary id passes (ok[id] is 1) and whose number passes a > >= < <= filter (NaN never passes, as in numKeep). The same 1,024-row sample
+// as codesFirst picks an exact-size array (few rows pass) or one full-size pass
+function codesNumFirst(ids, ok, col, f, dec, n) {
+  const v = f.value, s = dec ? SC[dec] : 1, op = f.op, lo = op === 'gt' || op === 'gte' ? v : -Infinity, hi = op === 'lt' || op === 'lte' ? v : Infinity, loX = op === 'gt', hiX = op === 'lt';
+  const pass = (i) => { if (!ok[ids[i]]) return false; const x = col[i] / s; return (loX ? x > lo : x >= lo) && (hiX ? x < hi : x <= hi); };
+  let hit = 0; const st = Math.max(1, Math.floor(n / 1024)); for (let i = 0; i < n; i += st) if (pass(i)) hit++;
+  let m = 0;
+  if (hit * st * 10 < n) {
+    for (let i = 0; i < n; i++) if (ok[ids[i]]) { const x = col[i] / s; if ((loX ? x > lo : x >= lo) && (hiX ? x < hi : x <= hi)) m++; }
+    const out = new Uint32Array(m); m = 0;
+    for (let i = 0; i < n; i++) if (ok[ids[i]]) { const x = col[i] / s; if ((loX ? x > lo : x >= lo) && (hiX ? x < hi : x <= hi)) out[m++] = i; }
+    return out;
+  }
+  const out = new Uint32Array(n);
+  for (let i = 0; i < n; i++) if (ok[ids[i]]) { const x = col[i] / s; if ((loX ? x > lo : x >= lo) && (hiX ? x < hi : x <= hi)) out[m++] = i; }
+  return out.slice(0, m);
+}
 // the rows whose dictionary id passes (ok[id] is 1). Out here in a small function V8 optimizes on its own (inside runColumnQuery the
 // same loops ran several times slower); one passing id (a filter like =en) is compared directly
 function codesFirst(ids, ok, n) {
@@ -57,10 +82,12 @@ export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, to
     // the first filter scans every row; later filters scan only the survivors. A column given as dictionary ids (opts.codes) is tested once per distinct value, then by id: no text per row.
     active.sort((a, b) => (b[3] ? 1 : 0) - (a[3] ? 1 : 0));
     const [col0, f0, d0, c0] = active[0];
-    if (c0) idx = codesFirst(c0.ids, c0.ok, n);
+    let a1 = 1;
+    if (opts.fuse && c0 && active.length > 1 && !active[1][3] && numOp(active[1][0], active[1][1])) { idx = codesNumFirst(c0.ids, c0.ok, active[1][0], active[1][1], active[1][2], n); a1 = 2; }   // opts.fuse (the app sets it outside Firefox): a dictionary filter plus a number filter in one pass, so the rows of a common value (Wikimedia =en, 2.4M) are never listed
+    else if (c0) idx = codesFirst(c0.ids, c0.ok, n);
     else if (numOp(col0, f0)) idx = numFirst(col0, f0, d0, n);
     else { const first = []; for (let i = 0; i < n; i++) if (matches(f0, col0[i], d0)) first.push(i); idx = Uint32Array.from(first); }
-    for (let a = 1; a < active.length && idx.length; a++) { const [col, f, dd, cd] = active[a]; let m = 0; if (cd) { const ids = cd.ids, ok = cd.ok; for (let k = 0; k < idx.length; k++) if (ok[ids[idx[k]]]) idx[m++] = idx[k]; } else if (numOp(col, f)) m = numKeep(col, f, dd, idx); else for (let k = 0; k < idx.length; k++) if (matches(f, col[idx[k]], dd)) idx[m++] = idx[k]; idx = idx.subarray(0, m); }
+    for (let a = a1; a < active.length && idx.length; a++) { const [col, f, dd, cd] = active[a]; let m = 0; if (cd) { const ids = cd.ids, ok = cd.ok; for (let k = 0; k < idx.length; k++) if (ok[ids[idx[k]]]) idx[m++] = idx[k]; } else if (numOp(col, f)) m = numKeep(col, f, dd, idx); else for (let k = 0; k < idx.length; k++) if (matches(f, col[idx[k]], dd)) idx[m++] = idx[k]; idx = idx.subarray(0, m); }
   }
   if (sort && sort.col && cols[sort.col]) {
     const col = columns.find((c) => c.name === sort.col), key = sortKeyFor(col ? col.type : 'string', col && col.decimals), sign = sort.dir === 'desc' ? -1 : 1;
