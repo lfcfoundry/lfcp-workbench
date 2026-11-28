@@ -19,11 +19,11 @@ let catQ = Promise.resolve();
 const catEdit = (fn, also) => { const p = catQ.then(async () => { const [cat, x] = await Promise.all([store.catalog(), also ? also() : null]); const out = fn(cat, x); if (out) await store.setCatalog(out); return x; }); catQ = p.catch(() => {}); return p; };
 const opfsStore = {
   dir() { return (this._dir ||= (async () => (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }))().catch((e) => { this._dir = null; throw e; })); },   // asked once: every storage call used to make these two browser calls again, each waiting its turn behind an import that is still writing
-  async create(name) { const h = await (await this.dir()).getFileHandle(name, { create: true }); const w = await h.createWritable({ keepExistingData: false }); return { write: (p) => w.write(p), close: () => w.close(), abort: () => w.abort() }; },
+  async create(name, sync) { const h = await (await this.dir()).getFileHandle(name, { create: true }); if (sync && h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { a.truncate(0); let at = 0; return { write: async (p) => { at += a.write(p, { at }); }, close: async () => { a.flush(); a.close(); }, abort: async () => { try { a.close(); } catch {} } }; } } const w = await h.createWritable({ keepExistingData: false }); return { write: (p) => w.write(p), close: () => w.close(), abort: () => w.abort() }; },
   async file(name) { return (await (await this.dir()).getFileHandle(name)).getFile(); },
   async remove(name) { try { await (await this.dir()).removeEntry(name); } catch {} },
   async catalog() { try { return JSON.parse(await (await (await (await this.dir()).getFileHandle(CATALOG)).getFile()).text()); } catch { return []; } },
-  async setCatalog(list) { const w = await (await (await this.dir()).getFileHandle(CATALOG, { create: true })).createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
+  async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const b = new TextEncoder().encode(JSON.stringify(list)); a.truncate(0); a.write(b, { at: 0 }); a.flush(); } finally { a.close(); } return; } } const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
   async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n)) out.push({ name: n, bytes: (await h.getFile()).size }); return out; },
 };
 const memStore = {
@@ -2744,6 +2744,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
       const cnt = new Uint32Array(chunks.length + 1); for (let i = 0; i < m; i++) cnt[ci[i] + 1]++; for (let c = 0; c < chunks.length; c++) cnt[c + 1] += cnt[c]; const ord = new Uint32Array(m), at = cnt.slice(0, chunks.length); for (let i = 0; i < m; i++) ord[at[ci[i]]++] = i;   // the batch's rows grouped by chunk, so each column is read chunk by chunk instead of hopping between chunks for every row (a sorted or filtered view)
       return { ci, li, n: m, ord }; },
     // a text column's cells for those rows as { bytes, start, end } (the shape LFC-pack takes without making strings), copied straight from the kept chunk bytes
+    numGather(nm, loc) { const k = headers.indexOf(nm); return k < 0 || kindOf[k] ? null : numGatherK(chunks, k, loc); },   // a number column kept as dictionary chunks: read from the labels, no text gathered
     gather(nm, loc, P) {
       const k = headers.indexOf(nm), m = loc.n, ci = loc.ci, li = loc.li, off = new Int32Array(m + 1); let tot = 0, pc = -1, x = null, xs = null, xe = null, xc = null;
       if (loc.ord) {
@@ -3310,6 +3311,32 @@ const KEEP_MAX = 268435456;
 function keepWorkers(ws, wide, big) { dropKeep(); if (!ws.length || big || !(isFirefox || wide)) { for (const w of ws) w.terminate(); return; } self.__keep = ws.slice(); for (const w of ws) { w.onmessage = null; w.onerror = null; } self.__keepT = setTimeout(dropKeep, 60000); }
 const SAVE_IDS = false;   // off: Save gathered dictionary text per batch and LFC-pack packed it ~0.25 s slower (first Save +10% in Chromium); warmCols now fills number columns kept as dictionaries from the dictionary instead
 let opBusy = 0;   // a Save or export in progress: the idle text pass (textFromChunks) waits instead of taking turns with it on this thread (unless one of them waits for a column that pass is making)
+// one cell of numFromText: the number, NaN for an empty cell, or undefined when the text would not print back the same
+function numOne(bytes, p, e) {
+  if (p === e) return NaN;
+  const neg = bytes[p] === 45; if (neg) p++;
+  if (p >= e) return undefined;
+  const first = bytes[p]; let digs = 0, v = 0, dot = -1, last = 0;
+  if (first === 48 && p + 1 < e && bytes[p + 1] !== 46) return undefined;
+  for (let q = p; q < e; q++) { const c = bytes[q]; if (c === 46) { if (dot >= 0 || q === p || q === e - 1) return undefined; dot = digs; continue; } const d = c - 48; if ((d >>> 0) > 9) return undefined; v = v * 10 + d; digs++; last = d; }
+  if (digs > 15) return undefined;
+  if (dot >= 0) { if (last === 0) return undefined; v /= P10[digs - dot]; if (v !== 0 && v < 1e-6) return undefined; }
+  if (neg) { if (v === 0) return undefined; v = -v; }
+  return v;
+}
+// Save of a number column kept as dictionary chunks: each chunk's labels are read as numbers once, then every saved cell is one lookup (no text gathered).
+// Same values as numFromText over the gathered text; null (the caller gathers text) when a cell used here does not print back the same, as numFromText would.
+function numGatherK(chunks, k, loc) {
+  const m = loc.n, ci = loc.ci, li = loc.li, out = new Float64Array(m); let pc = -1, xc = null, nv = null;
+  for (let i = 0; i < m; i++) {
+    const c = ci[i];
+    if (c !== pc) { pc = c; const x = chunks[c].cols[k]; if (!x.codes) return null; nv = x.lbNum; if (!nv) { const lb = x.lb, n = lb.start.length; nv = new Float64Array(n); for (let q = 0; q < n; q++) { const v = numOne(lb.bytes, lb.start[q], lb.end[q]); nv[q] = v === undefined ? Infinity : v; } x.lbNum = nv; } xc = x.codes; }
+    const v = nv[xc[li[i]]]; if (v === Infinity) return null; out[i] = v;
+  }
+  return out;
+}
+// Save gathers a typed column for one batch out here: V8 does not optimize exportLfcp (too big), so a loop inside it runs several times slower
+function gatherF(src, fx, start, end) { const n = end - start, t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = src[fx[i]]; } else t.set(src.subarray(start, end)); return t; }
 async function exportLfcp(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   let writable = null, name = null, closed = false; opBusy++;
@@ -3321,7 +3348,7 @@ async function exportLfcp(m) {
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
     const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
-    writable = await store.create(name);
+    writable = await store.create(name, !m.noSync);   // Save writes through a sync access handle where there is one: no swap file to copy at close
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
@@ -3343,10 +3370,10 @@ async function exportLfcp(m) {
         const out = {}, n = end - start, fx = view.filtered ? view.indices.subarray(start, end) : null, loc = liveB ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
         for (const c of cols) {
           const src = view.cols.get(c.name);
-          if (!src && tsSkip(c)) { const tcol = view.tsCache.get(c.name), t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = tcol[fx[i]]; } else t.set(tcol.subarray(start, end)); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: tcol.fmt }; continue; }
+          if (!src && tsSkip(c)) { const tcol = view.tsCache.get(c.name), t = gatherF(tcol, fx, start, end); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: tcol.fmt }; continue; }
           if (!src && tOf(c)) { locT ||= LT.L.locate(start, end, fx); out[c.name] = LT.L.gather(c.name, locT); continue; }   // kept text bytes (see keepText): no decode of the saved file
           if (!src && !liveB) { const d = dOf(c), a = new Array(n), ids = d.ids, dict = d.dict; if (fx) { for (let i = 0; i < n; i++) a[i] = dict[ids[fx[i]]]; } else for (let i = 0; i < n; i++) a[i] = dict[ids[start + i]]; out[c.name] = a; continue; }
-          if (liveB && !ArrayBuffer.isView(src) && !(view.derived && view.derived.has(c.name)) && !(c.type === 'date' && cols.length <= 128 && !m.noTs)) { if (PP) { const gs = LV.gather(c.name, loc, PZ); for (let q = 0; q < gs.length; q++) { const g = gs[q], nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, g.start.length) : null; outs[q][c.name] = nv || g; } continue; } const g = LV.gather(c.name, loc), nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, n) : null; out[c.name] = nv || g; continue; }   // free-form numbers that print back exactly are saved as numbers, as the import does
+          if (liveB && !ArrayBuffer.isView(src) && !(view.derived && view.derived.has(c.name)) && !(c.type === 'date' && cols.length <= 128 && !m.noTs)) { if (PP) { const gs = LV.gather(c.name, loc, PZ); for (let q = 0; q < gs.length; q++) { const g = gs[q], nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, g.start.length) : null; outs[q][c.name] = nv || g; } continue; } const fn = c.type === 'number' && LV.numGather && !m.noNumG ? LV.numGather(c.name, loc) : null; if (fn) { out[c.name] = fn; continue; } const g = LV.gather(c.name, loc), nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, n) : null; out[c.name] = nv || g; continue; }   // free-form numbers that print back exactly are saved as numbers, as the import does
           if (!m.noTs && c.type === 'date' && Array.isArray(src)) {   // date text of a fixed width ('YYYY-MM-DD HH:MM:SS[.000000]') goes to packBlock as { kind: 'ts' } epoch seconds: parsed once for all rows (at the end of a live import from the kept bytes, otherwise here from the strings), the saved rows gathered as a typed copy
             const tc = view.tsCache || (view.tsCache = new Map()); let col = tc.get(c.name);
             if (col === undefined) { const t0p = performance.now(); col = new Float64Array(src.length); col.fmt = typeof src[0] === 'string' ? 'YYYY-MM-DD HH:MM:SS' + (src[0].length > 19 ? '.' + 'f'.repeat(src[0].length - 20) : '') : null; for (let r = 0; r < src.length; r++) { const v = src[r]; if (typeof v !== 'string' || v.length < 19 || v.charCodeAt(4) !== 45 || v.charCodeAt(10) !== 32 || v.length !== src[0].length || (v.length > 19 && !/^\.0+$/.test(v.slice(19)))) { col = null; break; }
@@ -3356,7 +3383,7 @@ async function exportLfcp(m) {
             if (col) { const t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = col[fx[i]]; } else t.set(col.subarray(start, end)); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: col.fmt }; continue; }
           }
           if (ArrayBuffer.isView(src)) {   // a number column goes to LFC-pack as a typed array, NaN for an empty cell (lfc-pack 0.14.6: 0.86 to 0.91x the time of a plain array with nulls in Chromium, Firefox and WebKitGTK, same bytes)
-            const t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = src[fx[i]]; } else t.set(src.subarray(start, end));
+            const t = gatherF(src, fx, start, end);
             out[c.name] = t; continue;
           }
           const a = new Array(n); if (fx) { for (let i = 0; i < n; i++) a[i] = src[fx[i]]; } else for (let i = 0; i < n; i++) a[i] = src[start + i];
