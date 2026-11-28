@@ -6,6 +6,37 @@ import { parseFilter, matches, sortKeyFor, formatScaled } from './query.mjs';
 import { topSortTyped, BLOCK, primeSummary } from './topn.mjs';   // typed top-N with block skipping: see the credits in that file
 export function primeTopN(a) { primeSummary(a); }
 
+// A > >= < <= filter on a typed number column compares the stored numbers in a tight loop (the same answers as matches(): NaN, an empty cell, never passes)
+const SC = [1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9];
+function numOp(col, f) { return !!f && f.kind === 'num' && ArrayBuffer.isView(col) && (f.op === 'gt' || f.op === 'gte' || f.op === 'lt' || f.op === 'lte'); }
+function numFirst(col, f, dec, n) {
+  const v = f.value, s = dec ? SC[dec] : 1, op = f.op, out = new Uint32Array(n); let m = 0;
+  if (op === 'gte') { for (let i = 0; i < n; i++) if (col[i] / s >= v) out[m++] = i; } else if (op === 'gt') { for (let i = 0; i < n; i++) if (col[i] / s > v) out[m++] = i; }
+  else if (op === 'lte') { for (let i = 0; i < n; i++) if (col[i] / s <= v) out[m++] = i; } else { for (let i = 0; i < n; i++) if (col[i] / s < v) out[m++] = i; }
+  return out.slice(0, m);
+}
+function numKeep(col, f, dec, idx) {
+  const v = f.value, s = dec ? SC[dec] : 1, op = f.op, L = idx.length; let m = 0;
+  if (op === 'gte') { for (let k = 0; k < L; k++) { const i = idx[k]; if (col[i] / s >= v) idx[m++] = i; } } else if (op === 'gt') { for (let k = 0; k < L; k++) { const i = idx[k]; if (col[i] / s > v) idx[m++] = i; } }
+  else if (op === 'lte') { for (let k = 0; k < L; k++) { const i = idx[k]; if (col[i] / s <= v) idx[m++] = i; } } else { for (let k = 0; k < L; k++) { const i = idx[k]; if (col[i] / s < v) idx[m++] = i; } }
+  return m;
+}
+// the rows whose dictionary id passes (ok[id] is 1). Out here in a small function V8 optimizes on its own (inside runColumnQuery the
+// same loops ran several times slower); one passing id (a filter like =en) is compared directly
+function codesFirst(ids, ok, n) {
+  let one = -1, cnt = 0; for (let q = 0; q < ok.length; q++) if (ok[q]) { cnt++; one = q; }
+  let m = 0, hit = 0; const st = Math.max(1, Math.floor(n / 1024));
+  for (let i = 0; i < n; i += st) if (ok[ids[i]]) hit++;
+  if (hit * st * 10 < n) {   // under ~10% of rows pass (a rare value): count first and fill an exact-size array (a full-size one cost more than the second pass in WebKitGTK)
+    if (cnt === 1) { for (let i = 0; i < n; i++) if (ids[i] === one) m++; } else { for (let i = 0; i < n; i++) m += ok[ids[i]]; }
+    const out = new Uint32Array(m); m = 0;
+    if (cnt === 1) { for (let i = 0; i < n; i++) if (ids[i] === one) out[m++] = i; } else { for (let i = 0; i < n; i++) if (ok[ids[i]]) out[m++] = i; }
+    return out;
+  }
+  const out = new Uint32Array(n);   // one pass: only the pages that receive row numbers are ever touched, then the kept part is copied out
+  if (cnt === 1) { for (let i = 0; i < n; i++) if (ids[i] === one) out[m++] = i; } else { for (let i = 0; i < n; i++) if (ok[ids[i]]) out[m++] = i; }
+  return out.slice(0, m);
+}
 // which distinct values of a dictionary column pass a filter (1 or 0 per id)
 function codeTable(c, filter, decimals) { const ok = new Uint8Array(c.dict.length); for (let q = 0; q < ok.length; q++) ok[q] = matches(filter, c.dict[q], decimals) ? 1 : 0; return { ids: c.ids, ok }; }
 export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, top = 0 } = {}, opts = {}) {
@@ -26,9 +57,10 @@ export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, to
     // the first filter scans every row; later filters scan only the survivors. A column given as dictionary ids (opts.codes) is tested once per distinct value, then by id: no text per row.
     active.sort((a, b) => (b[3] ? 1 : 0) - (a[3] ? 1 : 0));
     const [col0, f0, d0, c0] = active[0];
-    if (c0) { const ids = c0.ids, ok = c0.ok; let m = 0; for (let i = 0; i < n; i++) m += ok[ids[i]]; idx = new Uint32Array(m); m = 0; for (let i = 0; i < n; i++) if (ok[ids[i]]) idx[m++] = i; }
+    if (c0) idx = codesFirst(c0.ids, c0.ok, n);
+    else if (numOp(col0, f0)) idx = numFirst(col0, f0, d0, n);
     else { const first = []; for (let i = 0; i < n; i++) if (matches(f0, col0[i], d0)) first.push(i); idx = Uint32Array.from(first); }
-    for (let a = 1; a < active.length && idx.length; a++) { const [col, f, dd, cd] = active[a]; let m = 0; if (cd) { const ids = cd.ids, ok = cd.ok; for (let k = 0; k < idx.length; k++) if (ok[ids[idx[k]]]) idx[m++] = idx[k]; } else for (let k = 0; k < idx.length; k++) if (matches(f, col[idx[k]], dd)) idx[m++] = idx[k]; idx = idx.subarray(0, m); }
+    for (let a = 1; a < active.length && idx.length; a++) { const [col, f, dd, cd] = active[a]; let m = 0; if (cd) { const ids = cd.ids, ok = cd.ok; for (let k = 0; k < idx.length; k++) if (ok[ids[idx[k]]]) idx[m++] = idx[k]; } else if (numOp(col, f)) m = numKeep(col, f, dd, idx); else for (let k = 0; k < idx.length; k++) if (matches(f, col[idx[k]], dd)) idx[m++] = idx[k]; idx = idx.subarray(0, m); }
   }
   if (sort && sort.col && cols[sort.col]) {
     const col = columns.find((c) => c.name === sort.col), key = sortKeyFor(col ? col.type : 'string', col && col.decimals), sign = sort.dir === 'desc' ? -1 : 1;
