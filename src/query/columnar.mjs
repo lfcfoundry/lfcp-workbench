@@ -98,7 +98,7 @@ export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, to
       const first = topSortTyped(src, top, sign, opts.block || BLOCK);
       if (first) return { first, count: n, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, opts).indices };
     }
-    if (top) { const first = topSortIndices(idx, src, key, sign, text, top); if (first) { const fidx = idx; return { first, count: fidx.length, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, opts).indices }; } }
+    if (top) { const first = topSortIndices(idx, src, key, sign, text, top); if (first) { const fidx = idx; return { first, count: fidx.length, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, Object.assign({}, opts, { base: fidx })).indices }; } }
     // rank 0 normal, 1 not a number, 2 empty: empties sort last, then unparsable values, ties keep file order
     if (!text) { idx = radixSortNumbers(idx, src, key, sign); return { indices: idx, errors }; }
     const rank = new Uint8Array(n), num = text ? null : new Float64Array(n), str = text ? new Array(n) : null;

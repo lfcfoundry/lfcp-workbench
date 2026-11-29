@@ -2806,6 +2806,12 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
       const out = { G, B, S, E, V }; sc.set(nm, out); return out; },
     codedNames() { return headers.filter((h, k) => !kindOf[k] && chunks.every((ch) => ch.cols[k] && ch.cols[k].codes)); },
     sharedStarts() { return this.__ss || (this.__ss = toShared(starts)); },
+    numCol(nm) {   // a number column that stayed text (kept as dictionary chunks or bytes) as numbers for a sort: each label read once; null if any cell is empty or not a plain number, so the text order rules stay in charge
+      const k = headers.indexOf(nm); if (k < 0 || kindOf[k]) return null; const out = new Float64Array(rows); let at = 0;
+      for (const ch of chunks) { const x = ch.cols[k];
+        if (x.codes) { let nv = x.lbNum; if (!nv) { const lb = x.lb, nl = lb.start.length; nv = new Float64Array(nl); for (let q = 0; q < nl; q++) { const v = numOne(lb.bytes, lb.start[q], lb.end[q]); nv[q] = v === undefined ? Infinity : v; } x.lbNum = nv; } const cd = x.codes; for (let r = 0; r < ch.n; r++) { const v = nv[cd[r]]; if (v !== v || v === Infinity) return null; out[at++] = v; } continue; }
+        const b = x.bytes, st = x.start, en = x.end; for (let r = 0; r < ch.n; r++) { const v = numOne(b, st[r], en[r]); if (v === undefined || v !== v) return null; out[at++] = v; } }
+      return out; },
     numGather(nm, loc) { const k = headers.indexOf(nm); return k < 0 || kindOf[k] ? null : numGatherK(chunks, k, loc); },   // a number column kept as dictionary chunks: read from the labels, no text gathered
     gather(nm, loc, P) {
       if (!loc.ord && !P) { const k0 = headers.indexOf(nm); if (k0 >= 0 && chunks.every((ch) => ch.cols[k0] && ch.cols[k0].codes)) return gatherCodes(chunks, k0, loc); }
@@ -3058,7 +3064,10 @@ async function queryView(m) {
     const selKey = JSON.stringify(active.map((k) => [k, m.filters[k]])), base = !m.noCodes && m.sort && view.sel && view.sel.key === selKey ? view.sel.idx : null;
     const tsSort = m.sort && !m.filters[m.sort.col] && !m.stream && view.tsCache && view.tsCache.get(m.sort.col) && view.tsCache.get(m.sort.col).fmt && !view.cols.has(m.sort.col) ? m.sort.col : null;   // a date sort held as seconds needs no date text (dateKeys reads the seconds)
     const tsF = m.stream ? {} : tsFilters(m.filters, active, m.sort && m.sort.col);
-    const cols = await loadColumns(names.filter((nm) => !codes[nm] && nm !== tsSort && !tsF[nm] && !(base && !(m.sort && m.sort.col === nm))), m.stream); let qcols = view.columns;
+    let numSort = null; { const sc = m.sort && !m.stream && !m.filters[m.sort.col] && !view.cols.has(m.sort.col) ? view.columns.find((c) => c.name === m.sort.col) : null, LVn = view.live;   // a number sort on a column that stayed text (e-commerce UnitPrice): numbers read once per label, no strings made (Chromium full order 90-116 ms from strings during the stored copy); not WebKitGTK, where the sort step went 33 -> 64 ms with it
+      if ((isChromium || isFirefox) && sc && !sc.derived && (sc.type === 'number' || sc.type === 'integer') && LVn && LVn.numCol) numSort = LVn.numCol(m.sort.col); }
+    const cols = await loadColumns(names.filter((nm) => !codes[nm] && nm !== tsSort && !tsF[nm] && !(base && !(m.sort && m.sort.col === nm)) && !(numSort && nm === m.sort.col)), m.stream); let qcols = view.columns;
+    if (numSort) { cols[m.sort.col] = numSort; qcols = qcols.map((c) => (c.name === m.sort.col ? Object.assign({}, c, { decimals: undefined }) : c)); }
     if (m.sort && !m.filters[m.sort.col] && !m.stream) { const dk = await dateKeys(m.sort.col); if (dk && dk.length === view.total) { cols[m.sort.col] = dk; qcols = view.columns.map((c) => (c.name === m.sort.col ? Object.assign({}, c, { type: 'number' }) : c)); } }   // a date column sorts as numbers (epoch values read straight from the file), not as 3 million text values parsed one by one
     const tLoad = Math.round(performance.now() - t0), tq0 = performance.now(), tq = useTsFilters(tsF, cols, qcols, m.filters), r = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters, sort: m.sort, top: m.noFirst ? 0 : FIRST_PAGE_ROWS }, { codes, base, fuse: !isFirefox && !m.noFuse });   // fused dictionary + number pass: Chromium Wikimedia filter 108-218 to 105-122 ms with warmFilters; Firefox was faster without it
     if (r.first) {   // first page first: the best rows now, the full order only when a page beyond them (or an export) needs it
