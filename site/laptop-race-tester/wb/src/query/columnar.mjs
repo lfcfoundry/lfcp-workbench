@@ -29,6 +29,17 @@ export function primeFilters() {
   const ge = { kind: 'num', op: 'gte', value: 100 }, lt = { kind: 'num', op: 'lt', value: 100 };
   for (let k = 0; k < 4; k++) { codesFirst(ids, ok1, n); codesFirst(ids, ok2, n); codesNumFirst(ids, ok1, col, ge, 0, n); codesNumFirst(ids, ok2, col, lt, 0, n); const a = numFirst(col, ge, 0, n); numKeep(col, lt, 0, a); numFirst(col, lt, 0, n); }
 }
+// The deferred full order of a number sort, worked out on a helper thread (worker.js sortHelper) while this thread answers the next step: the same
+// radixSortNumbers on the same rows, so the same order. base null = every row in file order.
+// j.src holds one value per row of j.base (the kept rows, in their order), or one per file row when j.base is null. Positions are sorted, then turned back
+// into row numbers: ties keep their order in j.base either way, so the order is the same as radixSortNumbers(j.base, column, ...).
+export function fullSortJob(j, n) { const idx = new Uint32Array(n); for (let i = 0; i < n; i++) idx[i] = i; const o = radixSortNumbers(idx, j.src, sortKeyFor(j.type, j.decimals), j.sign), b = j.base; if (b) for (let k = 0; k < n; k++) o[k] = b[o[k]]; return o; }
+export function primeSort() {
+  const n = 131072, src = new Float64Array(n), idx = new Uint32Array(n >> 1), key = sortKeyFor('number'); let s = 12345;
+  for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) >>> 0; src[i] = ((s >>> 8) % 3000) / 100; }   // repeated prices, as real columns have
+  for (let i = 0; i < idx.length; i++) idx[i] = i * 2;
+  for (let k = 0; k < 5; k++) radixSortNumbers(idx, src, key, k & 1 ? 1 : -1);
+}
 // the rows whose dictionary id passes (ok[id] is 1) and whose number passes a > >= < <= filter (NaN never passes, as in numKeep). The same 1,024-row sample
 // as codesFirst picks an exact-size array (few rows pass) or one full-size pass
 function codesNumFirst(ids, ok, col, f, dec, n) {
@@ -73,7 +84,7 @@ export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, to
   }
   if (top && sort && sort.col && cols[sort.col] && !active.length && ArrayBuffer.isView(cols[sort.col]) && cols[sort.col].length === n) {   // whole typed column, no filter: the answer needs no row-number array (7M numbers to allocate and fill)
     const col = columns.find((c) => c.name === sort.col), numeric = col && (col.type === 'integer' || col.type === 'number' || col.type === 'date');
-    if (numeric) { const first = topSortTyped(cols[sort.col], top, sort.dir === 'desc' ? -1 : 1, opts.block || BLOCK); if (first) return { first, count: n, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, opts).indices }; }
+    if (numeric) { const first = topSortTyped(cols[sort.col], top, sort.dir === 'desc' ? -1 : 1, opts.block || BLOCK); if (first) return { first, count: n, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, opts).indices, job: col.type === 'date' ? null : { base: null, src: cols[sort.col], type: col.type, decimals: col.decimals, sign: sort.dir === 'desc' ? -1 : 1 } }; }
   }
   let idx;
   if (opts.base) idx = opts.base.slice();   // the rows an earlier call with the same filters kept (file order): only the sort is left to do
@@ -96,9 +107,9 @@ export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, to
     const src = text && col && col.decimals ? cols[sort.col].map((v) => (typeof v === 'number' ? formatScaled(v, col.decimals) : v)) : cols[sort.col];
     if (top && !text && !active.length && src.length === n && ArrayBuffer.isView(src)) {   // a whole typed column, no filter: no text, no parsing, whole blocks skipped
       const first = topSortTyped(src, top, sign, opts.block || BLOCK);
-      if (first) return { first, count: n, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, opts).indices };
+      if (first) return { first, count: n, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, opts).indices, job: col.type === 'date' ? null : { base: null, src, type: col.type, decimals: col.decimals, sign } };
     }
-    if (top) { const first = topSortIndices(idx, src, key, sign, text, top); if (first) { const fidx = idx; return { first, count: fidx.length, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, Object.assign({}, opts, { base: fidx })).indices }; } }
+    if (top) { const first = topSortIndices(idx, src, key, sign, text, top); if (first) { const fidx = idx; return { first, count: fidx.length, errors, full: () => runColumnQuery(cols, n, columns, { filters, sort }, Object.assign({}, opts, { base: fidx })).indices, job: !text && ArrayBuffer.isView(src) && col.type !== 'date' ? { base: fidx, src, type: col.type, decimals: col.decimals, sign } : null }; } }
     // rank 0 normal, 1 not a number, 2 empty: empties sort last, then unparsable values, ties keep file order
     if (!text) { idx = radixSortNumbers(idx, src, key, sign); return { indices: idx, errors }; }
     const rank = new Uint8Array(n), num = text ? null : new Float64Array(n), str = text ? new Array(n) : null;
