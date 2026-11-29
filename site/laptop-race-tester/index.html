@@ -43,7 +43,7 @@ label{display:block;margin:4px 0}
 .key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 </style></head><body>
 <header><div class="in"><div class="tag">LFC Foundry tester</div><h1>LFCP Workbench against DuckDB</h1>
-<p>Races Workbench against DuckDB-WASM on this device, same files, taking turns, and draws the result as it goes. Measure only; nothing is sent anywhere. <span id="ver">version 2026.11.28.2318, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
+<p>Races Workbench against DuckDB-WASM on this device, same files, taking turns, and draws the result as it goes. Measure only; nothing is sent anywhere. <span id="ver">version 2026.11.28.2340, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
 <main><div class="in">
 <div class="bar"><button id="start" class="primary">Quick run<small>about 3 to 6 minutes</small></button><button id="startfull">Full run<small>about 3 times longer</small></button><button id="startpq">Parquet only<small>3 runs each, about 4 minutes</small></button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button><button id="save" disabled>Download<small>as .txt file</small></button></div>
 <div class="card"><div id="panel">Ready. Close other tabs and keep the screen on, then tap Quick run. The page fetches its test files itself (about 180 MB, once; the real-file races add about 36 MB).</div><div class="prog"><i id="bar"></i></div><div id="copied" role="status"></div></div>
@@ -58,7 +58,7 @@ label{display:block;margin:4px 0}
 </div></main>
 <script>window.addEventListener('error', function (e) { var p = document.getElementById('panel'); if (p) { p.textContent = 'Page error: ' + e.message + ' (line ' + e.lineno + '). Please press Copy results or send this line.'; p.className = 'bad'; } });</script>
 <script type="module">
-const $ = (id) => document.getElementById(id), Q = new URLSearchParams(location.search), RUNS = +(Q.get('runs') || 3);
+const $ = (id) => document.getElementById(id), Q = new URLSearchParams(location.search), PQMEM = Q.get('auto') === 'pqmem', RUNS = +(Q.get('runs') || 3);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const med = (a) => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const sec = (ms) => (ms / 1000).toFixed(2) + ' s';
@@ -274,7 +274,7 @@ function buildJobs(full, hasWiki, hasExo, hasPq, pqSets, rfSets) {
       for (const nn of sweepNs(full)) add('wiki', 'wb', 'Parse threads ' + nn, 3, { parseHelpers: nn }, false, 'sweep-' + nn);
     }
   }
-  if (hasPq) for (const ds of (pqSets || ['pq1', 'pq3', 'pq4'])) { const n = full ? 3 : 1; for (let i = 0; i < n; i++) for (const e of (ds === 'pq1' ? ['pqold', 'pqk8', 'pqcur', 'pqnew', 'pqpool'].map((_, q, a) => a[(q + (i * 2) % 5) % 5]) : (i % 2 ? ['pqnew', 'pqold'] : ['pqold', 'pqnew']))) add(ds, e, (ds === 'pq1' ? 'Parquet 1 group, ' : ds === 'pq3' ? 'Parquet 3 groups, ' : 'Parquet taxi, ') + (e === 'pqold' ? 'old import' : e === 'pqk8' ? 'new import, 8 pack helpers' : e === 'pqcur' ? 'build 2250 import' : e === 'pqpool' ? 'new import, pack pool forced on' : 'new import') + ', run ' + (i + 1) + ' of ' + n, 1, null, false, 'race', 150); }
+  if (hasPq) for (const ds of (pqSets || ['pq1', 'pq3', 'pq4'])) { const n = PQMEM ? 5 : full ? 3 : 1; for (let i = 0; i < n; i++) for (const e of (PQMEM ? (i % 2 ? ['pqk8', 'pqnew'] : ['pqnew', 'pqk8']) : ds === 'pq1' ? ['pqold', 'pqk8', 'pqcur', 'pqnew', 'pqpool'].map((_, q, a) => a[(q + (i * 2) % 5) % 5]) : (i % 2 ? ['pqnew', 'pqold'] : ['pqold', 'pqnew']))) add(ds, e, (ds === 'pq1' ? 'Parquet 1 group, ' : ds === 'pq3' ? 'Parquet 3 groups, ' : 'Parquet taxi, ') + (e === 'pqold' ? 'old import' : e === 'pqk8' ? 'new import, 8 pack helpers' : e === 'pqcur' ? 'build 2250 import' : e === 'pqpool' ? 'new import, pack pool forced on' : 'new import') + ', run ' + (i + 1) + ' of ' + n, 1, null, false, 'race', 150); }
   if (threadedOk) for (const ds of [hasExo ? 'exo' : null, hasWiki ? 'wiki' : null, ...(rfSets || [])]) if (ds) for (let i = 0; i < (full ? 2 : 1); i++) add(ds, 'thr', dsn(ds) + ' ' + LAB.thr.split(' (')[0] + ', run ' + (i + 1) + ' of ' + (full ? 2 : 1), DSW[ds], null, false, 'race', 120);   // last: it is the one that hangs on some machines
   if (threadedOk && hasWiki && (navigator.hardwareConcurrency || 4) > 8) add('wiki', 'thr', 'H4 DuckDB threaded limited to 4 threads', 3, { threads: 4 }, false, 'thr4', 120);   // shows whether the full thread count is what stalls
   return J;
@@ -307,6 +307,7 @@ function report(final) {
   const pqL = []; for (const ds of ['pq1', 'pq3', 'pq4']) { const o = get(ds, 'race', 'pqold'), nw = get(ds, 'race', 'pqnew'); if (o.length && nw.length) pqL.push('  ' + PQ[ds] + ': old ' + sec(med(o.map((r) => r.total))) + ' (' + o.map((r) => sec(r.total)).join(', ') + '), new ' + sec(med(nw.map((r) => r.total))) + ' (' + nw.map((r) => sec(r.total)).join(', ') + '), change ' + pct(med(nw.map((r) => r.total)), med(o.map((r) => r.total)))); }
   { const o1 = get('pq1', 'race', 'pqold'); if (o1.length) for (const [eg, nm] of [['pqk8', 'new, 8 pack helpers (the old default above 8 threads)'], ['pqcur', 'build 2250 (before the fix)'], ['pqpool', 'new, pack pool forced on (measure only)']]) { const v = get('pq1', 'race', eg); if (v.length) pqL.push('  Parquet, one row group, ' + nm + ': ' + sec(med(v.map((r) => r.total))) + ' (' + v.map((r) => sec(r.total)).join(', ') + '), against old ' + pct(med(v.map((r) => r.total)), med(o1.map((r) => r.total)))); } }
   if (pqL.length) { L.push('Parquet import, whole import to the stored file, old code against new (' + ST.cores + ' cores)', ...pqL, ''); }
+  if (PQMEM) { L.push('Parquet memory check: 4 pack helpers (default) against 8 pack helpers, 5 runs each, alternating; a run that failed is counted below'); for (const ds of ['pq1', 'pq4']) for (const [eg, nm] of [['pqnew', 'default helpers'], ['pqk8', '8 pack helpers']]) { const v = get(ds, 'race', eg), nf = R.filter((r) => ST.jobs[r.i].ds === ds && ST.jobs[r.i].eng === eg && r.err).length; L.push('  ' + PQ[ds] + ', ' + nm + ': ' + v.length + ' finished, ' + nf + ' failed' + (v.length ? ', median ' + sec(med(v.map((r) => r.total))) + ' (' + v.map((r) => sec(r.total)).join(', ') + ')' : '')); } L.push(''); }
   const bad = R.filter((r) => r.err); if (bad.length) { L.push('Runs that failed (' + bad.length + '):'); for (const r of bad) L.push('  ' + ST.jobs[r.i].label + ': ' + r.err); L.push(''); }
   L.push('Not measured here: overlap of column unpack and Save with parse (not built yet). The DuckDB Parquet extension install is outside the timing.', '', 'Raw:'); for (const r of R) L.push('  ' + ST.jobs[r.i].label + ' ' + (r.err ? 'FAILED ' + r.err : JSON.stringify({ total: r.r.total, note: r.r.note || undefined, steps: r.r.steps, storedAt: r.r.storedAt, timing: r.r.timing, save: r.r.save, rows: r.r.rows, filterRows: r.r.filterRows })));
   return L.join('\n');
@@ -381,7 +382,7 @@ async function start(fullFlag, pqOnly) {
   const full = fullFlag || !!pqOnly || !!Q.get('full'), pw = $('fwiki').files[0], pe = $('fexo').files[0];
   const rfOnly = Q.get('only') === 'rf';   // a link switch for short checks: H6 and the real files only
   let hasWiki = !pqOnly && !rfOnly && ($('runh4').checked || !!pw), hasExo = !pqOnly && ($('runh6').checked || !!pe); const hasPq = !rfOnly && (pqOnly || $('runpq').checked); let rfSets = pqOnly || !$('runrf').checked ? [] : ['ecom', 'taxi', 'taxz'];
-  const qmb = await storageQuotaMB(), low = qmb > 0 && qmb < 2048, skipped = []; let pqSets = ['pq1', 'pq3', 'pq4'];
+  const qmb = await storageQuotaMB(), low = qmb > 0 && qmb < 2048, skipped = []; let pqSets = PQMEM ? ['pq1', 'pq4'] : ['pq1', 'pq3', 'pq4'];
   if (low) {   // this browser allows little storage (a nearly full disk): fetch one test file at a time and skip the races that cannot fit
     const fit = (k) => NEED[k] <= qmb * 0.9;
     if (hasWiki && !fit('wiki')) { hasWiki = false; skipped.push('H4 Wikimedia (needs about ' + NEED.wiki + ' MB)'); }
@@ -432,7 +433,7 @@ try { localStorage.removeItem('ltReport'); } catch (e) { /* earlier versions kep
   const st = loadState();
   if (st && st.running) { ST = st; if (ST.cur === ST.idx && ST.jobs[ST.idx]) { const j = ST.jobs[ST.idx]; ST.results.push({ i: ST.idx, err: 'the page crashed or was reloaded during this run (most likely out of memory). It stopped during: ' + (ST.stage || 'the start of the run') + '. The test went on' }); ST.last = j.label + ' CRASHED during ' + (ST.stage || 'the start'); ST.idx++; ST.cur = null; saveState(); } busy(true); $('stop').disabled = false; if (ST.results.length) showReport(false); await runNext(); return; }   // a page turn in the middle of a run: carry on
   else { try { sessionStorage.removeItem(KEY); } catch (e) { /* none */ } }   // a new visit starts empty: no earlier results are shown
-  if (Q.get('auto')) { setTimeout(() => start(false, Q.get('auto') === 'pq'), 500); return; }
+  if (Q.get('auto')) { setTimeout(() => start(false, Q.get('auto') === 'pq' || PQMEM), 500); return; }
   if (!($('out').value)) $('panel').textContent = 'Tap Quick run.  (Threaded DuckDB: ' + (threadedOk ? 'ready' : 'not available here') + ')';
 })();
 </script></body></html>
