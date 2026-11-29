@@ -34,3 +34,21 @@ Sorting a whole number or decimal column shows the best 1,000 rows first. The Wo
 
 ## Block size
 Imported data is stored in blocks of about 2 MB of row text (it was 256 KB at first, then 1 MB). Larger blocks compress better: a 300 MB CSV of 7 million rows is stored in 8.0 MB instead of 16.0 MB (50% smaller), and the import takes the same time within noise. A block is the unit that is decoded for the visible rows and the unit a number filter can skip, so a screen of rows now decodes a whole block (about 23,000 rows); fetching 30 rows from far-apart places took 5 to 9 ms on average, and sorts were unchanged within noise.
+
+## Date filters on seconds
+A date column keeps its values as epoch seconds (read from the kept bytes, after the import is done). A date filter (`>`, `>=`, `<`, `<=` with a bound such as `2024-01-15` or `2024-01-15 10:30:00`) is rewritten into a number filter on those seconds, using the same clock as the stored seconds (UTC), so a date-only filter no longer shifts with the browser time zone. On the 1.5 million row taxi file a date filter went from 300-400 ms to 20-50 ms. It is skipped for the sort column and for streamed views. Code: `tsFilters` and `useTsFilters` in `app/worker.js`.
+
+## Save to LFCP
+Save packs the current view into an LFCP file. It borrows the import's idle pack workers while the table is live, gathers the rows and writes with synchronous file handles, and a failed Save reports the error instead of hanging. On pages that are cross-origin isolated with 6 or more threads, Save packs in parallel through shared memory (spare helpers: a quarter of the threads, 2 below 8 threads, up to 4). Tables over 5 million rows skip the shared copies and spare helpers: on the 15.3 million row Wikimedia file they cost memory and Firefox ran out of it, and its Save is one batch anyway. Test options: `noSaveHelpers`, `forceShared`.
+
+## Dictionary ids
+A text column with up to 35% distinct values is kept as dictionary ids (codes), which makes the first group-by and summarize faster. Number, integer and date columns keep the older 5% rule. It is on by default; pass `dictWide: false` to the import to turn it off (the tester has an on and off row).
+
+## Filters
+The filter loops are compiled at import start (skipped in Firefox, where they were already fast). A dictionary filter followed by a number filter (`>`, `>=`, `<`, `<=`) runs in one pass. A rare-value dictionary filter samples 1,024 rows and, when under about 10% pass, switches to an exact-size two-pass. Code: `src/query/columnar.mjs` (`runColumnQuery`, `codesFirst`, `codesNumFirst`, `primeFilters`).
+
+## Helpers by device
+Parse helpers follow the reported threads: 2 below 4 threads, on devices reporting under 8 GB, and on phones with fewer than 6 threads; 4 on phones with 6 or more threads and 8 GB; half the threads (4 to 8) on desktops. Parquet pack helpers per group are 4 above 8 threads (8 helpers ran out of memory on a 16-thread Firefox laptop; the test option `poolK` overrides). The numbers behind each choice are in the code comments next to `autoHelpers` and `POOL_K_MAX` in `app/worker.js`.
+
+## Laptop race tester
+`site/laptop-race-tester/` (published through GitHub Pages) races Workbench against DuckDB-Wasm base and threaded on real files, alternating runs in a fresh page, and prints a plain-text report to paste back. The stamp (`YYYY.MM.DD.HHMM`, Detroit time) is shown on the page. The raw lines include Save's own split (gather, pack, warm, parallel on or off). The page loads Workbench from `site/laptop-race-tester/wb/`, a copy of `app/`, `src/` and `vendor/` that must be updated with every change.
