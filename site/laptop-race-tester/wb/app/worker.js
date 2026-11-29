@@ -630,11 +630,11 @@ async function parseSegment(m) {
   const DD = m.delimiter ? m.delimiter.charCodeAt(0) : 0, strayOn = !m.headerOnly && !!headers && DD !== 32 && DD !== 34 && m.stray !== false; let strayN = 0;   // not for space-separated lists: the tidy pass has its own quote rules for those
   const needSample = m.noSample ? 0 : 20;   // the sample rows come from the first piece; a later piece only reads its first rows the slow way when the first piece may hold fewer than 20
   const carryOn = !m.headerOnly && !!headers && !!F && m.carry !== false; let carry = null;
-  let at = start, end = size, finished = false, pre = at < size ? file.slice(at, Math.min(size, at + SL)).arrayBuffer() : null;
+  let at = start, end = size, finished = false, pre = at < size ? file.slice(at, Math.min(size, at + SL)).arrayBuffer() : null; if (pre) pre.catch(() => {});
   while (at < size && !finished) {
     if (m.stopFn) m.stopFn();
     if (m.headerOnly && at - start > 8 * SL) throw new Error('No line break found near the start of the file.');
-    const to = Math.min(size, at + SL); let b = new Uint8Array(await pre), base = at; pre = to < size ? file.slice(to, Math.min(size, to + SL)).arrayBuffer() : null;   // the next slice loads while this one is parsed
+    const to = Math.min(size, at + SL); let b = new Uint8Array(await pre), base = at; pre = to < size ? file.slice(to, Math.min(size, to + SL)).arrayBuffer() : null; if (pre) pre.catch(() => {});   // the next slice loads while this one is parsed; a failed read that is never awaited (the loop ended first, e.g. the 4 MiB header window) must not surface as an uncaught error (MEM_RANGE)
     if (carry) { const nb = new Uint8Array(carry.length + b.length); nb.set(carry); nb.set(b, carry.length); b = nb; base = at - carry.length; carry = null; }
     if (F && F.off && F.fails < 4 && --F.wait <= 0) { F.off = false; F.miss = 0; F.fails++; F.wait = 1 << F.fails; }   // retry the byte reader on later slices, backing off when it keeps failing
     let i = 0; const from = Math.max(0, limit - base);
@@ -2076,7 +2076,7 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   const zs = await unzipFile(file, name, false, true);
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
-async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide !== false;   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
+async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
@@ -2662,7 +2662,7 @@ async function openView(m) {
 // browsers); a bigger one is read a block at a time with R.columns (LFC-pack 0.7.0), so memory stays at the kept columns plus one block.
 const WHOLE_FILE_MAX = 384 * 1048576;
 // ---- Live columns: the grid reads the kept column chunks while the file is still being saved ----
-const isFirefox = !!(self.navigator && /Firefox\//.test(navigator.userAgent));
+const isFirefox = !!(self.navigator && /Firefox\//.test(navigator.userAgent)); const isChromium = !!(self.navigator && /Chrome\//.test(navigator.userAgent));   // Chrome, Edge, Opera and other Chromium browsers
 // ---- Parallel Save while a table is live: number columns, date seconds and dictionary codes are copied once into shared memory (never text, which browsers will not decode from shared memory),
 // and two spare helpers made when the table goes live gather and pack batches side by side with this thread. Text without a dictionary is still gathered here and sent along.
 // Only on 8 or more threads: on 4 cores the import's pack helpers still storing the copy leave no free core for Save helpers (measured: no gain), so there nothing changes.
