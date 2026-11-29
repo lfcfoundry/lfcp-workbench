@@ -43,7 +43,7 @@ label{display:block;margin:4px 0}
 .key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 </style></head><body>
 <header><div class="in"><div class="tag">LFC Foundry tester</div><h1>LFCP Workbench against DuckDB</h1>
-<p>Races Workbench against DuckDB-WASM on this device, same files, taking turns, and draws the result as it goes. Measure only; nothing is sent anywhere. <span id="ver">version 2026.11.29.0817, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
+<p>Races Workbench against DuckDB-WASM on this device, same files, taking turns, and draws the result as it goes. Measure only; nothing is sent anywhere. <span id="ver">version 2026.11.29.0826, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
 <main><div class="in">
 <div class="bar"><button id="start" class="primary">Quick run<small>about 3 to 6 minutes</small></button><button id="startfull">Full run<small>about 3 times longer</small></button><button id="startpq">Parquet only<small>3 runs each, about 4 minutes</small></button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button><button id="save" disabled>Download<small>as .txt file</small></button></div>
 <div class="card"><div id="panel">Ready. Close other tabs and keep the screen on, then tap Quick run. The page fetches its test files itself (about 180 MB, once; the real-file races add about 36 MB).</div><div class="prog"><i id="bar"></i></div><div id="copied" role="status"></div></div>
@@ -380,7 +380,18 @@ async function ownFile(file, name) {   // a picked file is copied into browser s
   await file.stream().pipeThrough(new TransformStream({ transform(c, ctl) { dl.got += c.length; ctl.enqueue(c); } })).pipeTo(w); dl.on = false;
   const ok = await (await dir.getFileHandle(name + '.ok', { create: true })).createWritable(); await ok.write('1'); await ok.close();
 }
+// A new page must never pair with an old worker or module copy kept by the browser cache (Pages lets browsers keep files for 10 minutes).
+// Every file of the hosted build (wb/files.txt) is fetched again from the network, and the stamp inside wb/app/worker.js must equal this page's stamp.
+async function verifyBuild() {
+  const pageStamp = (($('ver') || {}).textContent || '').match(/\d{4}\.\d\d\.\d\d\.\d{4}/); const ps = pageStamp ? pageStamp[0] : 'none';
+  const list = (await (await fetch('./wb/files.txt?t=' + Date.now(), { cache: 'no-store' })).text()).split('\n').filter(Boolean);
+  const got = await Promise.all(list.map(async (f) => { const r = await fetch('./wb/' + f + '?t=' + Date.now(), { cache: 'reload' }); const t = f === 'app/worker.js' ? await r.text() : (await r.arrayBuffer(), ''); return t; }));
+  const m = (got[list.indexOf('app/worker.js')] || '').match(/\/\* build (\d{4}\.\d\d\.\d\d\.\d{4}) \*\//), wk = m ? m[1] : 'none';
+  if ($('ver') && !/Workbench build/.test($('ver').textContent)) $('ver').textContent += ', Workbench build ' + wk;
+  if (wk !== ps) throw new Error('This page is ' + ps + ' but its Workbench build is ' + wk + '. Refresh the page (Ctrl+F5) and run again; nothing was measured.');
+}
 async function start(fullFlag, pqOnly) {
+  try { await verifyBuild(); } catch (e) { $('panel').textContent = String(e && e.message || e); busy(false); return; }
   busy(true); $('copy').disabled = true; $('save').disabled = true; $('copied').textContent = ''; $('panel').className = ''; $('panel').textContent = 'Starting: checking for the test files...';
   const full = fullFlag || !!pqOnly || !!Q.get('full'), pw = $('fwiki').files[0], pe = $('fexo').files[0];
   const rfOnly = Q.get('only') === 'rf';   // a link switch for short checks: H6 and the real files only
