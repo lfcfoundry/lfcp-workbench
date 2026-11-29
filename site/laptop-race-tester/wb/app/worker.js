@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.11.29.0939 */
+/* build 2026.11.29.1006 */
 'use strict';
 importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
 
@@ -25,7 +25,7 @@ const opfsStore = {
   async remove(name) { try { await (await this.dir()).removeEntry(name); } catch {} },
   async catalog() { try { return JSON.parse(await (await (await (await this.dir()).getFileHandle(CATALOG)).getFile()).text()); } catch { return []; } },
   async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const b = new TextEncoder().encode(JSON.stringify(list)); a.truncate(0); a.write(b, { at: 0 }); a.flush(); } finally { a.close(); } return; } } const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
-  async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n)) out.push({ name: n, bytes: (await h.getFile()).size }); return out; },
+  async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n) && !(nextSave && nextSave.name === n)) { const size = (await h.getFile()).size; if (size) out.push({ name: n, bytes: size }); else d.removeEntry(n).catch(() => {}); } return out; },   // an empty file is a Save file made ready ahead (prepSave) that no Save used: removed, not listed
 };
 const memStore = {
   async create(name) { const parts = []; return { write: async (p) => { parts.push(p.slice()); }, close: async () => { MEM.files.set(name, new Blob(parts)); }, abort: async () => {} }; },
@@ -2658,7 +2658,7 @@ async function verify(m) { // read a stored dataset back and compare every row w
 
 async function list(m) {
   try {
-    const cat = await store.catalog();
+    await catQ; const cat = await store.catalog();   // after any catalog change still queued (a Save's entry)
     send('list', m.id, { datasets: cat.slice().reverse(), incomplete: await store.orphans(new Set(cat.map((c) => c.name))), storage: STORAGE });
   } catch (err) { send('list', m.id, { datasets: [], incomplete: [], message: String(err && err.message || err) }); }
 }
@@ -2723,7 +2723,17 @@ function scheduleWarm(m, total, delay) {
     setTimeout(async () => { if (view !== v) return; try { await warmCols(names, true); } catch {} }, 300);
   }
 }
+// The next Save's file is made ready ahead, while the table is being looked at (OPFS create plus its sync handle took 31-41 ms of each Save on the owner's
+// Windows laptop, Firefox 161, stamp 0817 raw lines). The name is the one Save would pick. An unused one is closed and removed when the table changes.
+let nextSave = null;
+function prepSave() {
+  if (!OPFS || !view || !view.name || (nextSave && nextSave.key === view.name)) return; dropNextSave();
+  const name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc', p = store.create(name, true);
+  const n = { key: view.name, name, p, ready: false }; p.then(() => { n.ready = true; }, () => {}); nextSave = n;
+}
+function dropNextSave() { const n = nextSave; nextSave = null; if (n) n.p.then((w) => w.abort(), () => {}).then(() => store.remove(n.name)); }
 async function openView(m) {
+  setTimeout(prepSave, 0);
   if (view && (view.live || view.preview) && view.name === m.name) return send('opened', m.id, { name: m.name, total: view.total, columns: view.columns });   // still being saved: the kept columns answer
   if (view && !view.live && view.name === m.name && view.R && view.cols && !m.fresh) {   // the same dataset is already open (just imported): keep its decoded columns, start with no filter
     view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map();
@@ -2734,7 +2744,7 @@ async function openView(m) {
     await LfcPack.init({ readOnly: true });
     queryMod ||= MODS() || await import('../src/query/query.mjs');
     colMod ||= MODS() || await import('../src/query/columnar.mjs');
-    const entry = (await store.catalog()).find((c) => c.name === m.name);
+    await catQ; const entry = (await store.catalog()).find((c) => c.name === m.name);
     if (!entry) throw new Error('Dataset not found.');
     const f = await store.file(m.name);
     const R = await LfcPack.open(f), total = R.info.rows;
@@ -2961,6 +2971,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     },
   };
   view = { name, R: null, f: null, total: rows, rows: null, columns: colsMeta, indices: null, filtered: false, cols: nums, flat: true, cache: new Map(), live: L };
+  setTimeout(prepSave, 0);   // the table is usable now: the Save file is asked for at once (Firefox queues it behind the import's own storage calls; asked at the first query it took up to 266 ms on H4)
   send('live', id, { name, total: rows, columns: colsMeta });
   if (sharedOk() && rows <= SHARED_MAX_ROWS && !self.__noSpare) setTimeout(() => spareStart(L), 0);   // spare helpers (a quarter of the threads, up to 4) made ready for a parallel Save while the table is live
   if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); setTimeout(step, 0); } }; setTimeout(step, 0); }
@@ -3116,6 +3127,7 @@ async function rowsAtBase(idx, from, to) {
   return out;
 }
 async function queryView(m) {
+  setTimeout(prepSave, 0);
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   const t0 = performance.now(), active = Object.keys(m.filters || {}).filter((k) => m.filters[k]), plain = !m.sort && !active.length;
   view.pending = null; zoneMinBlocks = m.gate || 0;
@@ -3532,7 +3544,8 @@ async function exportLfcp(m) {
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
     const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
-    PH.warm = Math.round(performance.now() - t0); writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
+    // a file made ahead that is still waiting behind the import's own storage calls is not waited for (Firefox H4: up to 459 ms): Save makes its own, as before
+    PH.warm = Math.round(performance.now() - t0); if (nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } if (!writable) writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
@@ -3617,9 +3630,12 @@ async function exportLfcp(m) {
     PH.loop = Math.round(performance.now() - t0); await write(packer2.finish()); await writable.close(); closed = true; writable = null; PH.close = Math.round(performance.now() - t0);
     const outCols = cols.map((c) => { const o = Object.assign({}, c); delete o.derived; delete o.from; delete o.fn; return o; }), srcName = view.name;
     // the footer check, the catalog read and the file handle are asked for together (in Firefox each waits its turn behind an import that is still storing its copy)
-    const [v, blob] = await catEdit((cat, x) => { if (!x[0].ok) return null; cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }, async () => { const f = await store.file(name); return [await validate(name, count, f), f]; });   // one file handle serves the check and the reply
+    // The footer is checked before the answer; the catalog entry is written right after it, in the catalog queue, so a list or an open that follows reads it
+    // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
+    const blob = await store.file(name), v = await validate(name, count, blob);
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    PH.cat = Math.round(performance.now() - t0); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
+    catEdit((cat) => { cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }).catch(() => {});
+    PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
     if (lent) { const l = lent; lent = null; l.L.want(() => {}); const back = []; for (const w of l.ws) { if (!l.wp.get(w)) back.push(w); else w.onmessage = () => { l.wp.set(w, l.wp.get(w) - 1); if (!l.wp.get(w)) l.L.give([w]); }; } l.L.give(back); }   // a failed Save: each borrowed worker goes back once its last Save job has answered (a late answer must not reach the import)
