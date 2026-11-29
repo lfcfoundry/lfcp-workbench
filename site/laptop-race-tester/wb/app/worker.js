@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.11.29.0858 */
+/* build 2026.11.29.0939 */
 'use strict';
 importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
 
@@ -3541,7 +3541,8 @@ async function exportLfcp(m) {
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS ? 2 : 13) ? self.__keep : null;
     const SP = self.__spare, parOK = !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
-    let pool = null; const npool = parOK || m.noPool || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
+    // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
+    let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
     lent = null; if (!parOK && !npool && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
     if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
