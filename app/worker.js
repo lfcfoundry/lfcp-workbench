@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.11.29.0826 */
+/* build 2026.11.29.0858 */
 'use strict';
 importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
 
@@ -72,6 +72,7 @@ self.onmessage = async (e) => {
   else if (m.type === 'saveSetup') saveSetupJob(m);
   else if (m.type === 'saveJob') saveJob(m);
   else if (m.type === 'packCols') packColsJob(m);
+  else if (m.type === 'sortPrime' || m.type === 'sortJob') sortJob(m);
   else if (m.type === 'dropParse') { C = null; X = null; LT = null; scratch = new Uint8Array(0); }   // a parse helper turned pack worker lets go of its parse memory (wasm memory never shrinks, so the instances go)
   else if (m.type === 'pqGroup') pqGroupJob(m);
   else if (m.type === 'pqCol') pqColJob(m);
@@ -2130,7 +2131,7 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
 let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
-async function importWithEncoding(m) { tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
+async function importWithEncoding(m) { if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
@@ -2428,7 +2429,7 @@ async function importOnce(m) {
   let name = null, writable = null, closed = false, helper = null;
   const t0 = performance.now(), t = { readMs: 0, parseMs: 0, packMs: 0, writeMs: 0 };
   try {
-    await Promise.all([loadCore(), LfcPack.init()]); warmSave(); warmFilters(); warmMods();
+    await Promise.all([loadCore(), LfcPack.init()]); warmSave(); warmFilters(); warmMods(); sortHelperStart();
     const { IngestError, detectDelimiter } = core;
     const file = m.file; if (!file) throw new IngestError('No file was provided.');
     let delimiter = m.delimiter || 'auto';
@@ -2677,6 +2678,38 @@ const MAX_DECODE_ROWS = 1000000;          // fallback path (decodes every row): 
 const MAX_WARM_ROWS = 10000000;   // background decode of the number columns: 10 million rows at most, and not on devices that report 4 GB of memory or less
 const FIRST_PAGE_ROWS = 1000;   // a sort answers with this many rows first
 const ensureFull = () => { if (view.pending) { const f = view.pending.full(); view.indices = f; view.pending = null; } };
+// The deferred full order of a number sort goes to a helper thread as soon as the first page is answered, so the next step (a summary, say) runs here
+// meanwhile and a Save or a far page finds it done. The helper compiles the sort loops while the import runs (they ran uncompiled the first time: cloud
+// Chromium e-commerce, 129,330 rows, 50 ms cold against 5 ms compiled). Same function, same rows: the same order. Any failure falls back to the sort here.
+let sortHelper = null, sortSeq = 0; const sortWait = new Map();
+function sortHelperStart() {
+  if (sortHelper || !sortHelperOn) return; try { sortHelper = mkWorker(); } catch { sortHelper = null; return; }
+  sortHelper.onmessage = (e) => { const d = e.data || {}, p = sortWait.get(d.rid); if (!p) return; sortWait.delete(d.rid); if (d.error || !d.idx) p.rej(new Error(d.error || 'no order')); else p.res(d.idx); };
+  sortHelper.onerror = () => { for (const p of sortWait.values()) p.rej(new Error('sort helper failed')); sortWait.clear(); sortHelper = null; };
+  sortHelper.postMessage({ type: 'sortPrime' });
+}
+let sortHelperOn = false;   // off by default: on the 4-core cloud box the helper's import-time start cost about what Save gained; the laptop race tester's 'Sort on a helper thread' leg (import flag sortHelper) measures it on 8+ threads
+async function sortJob(m) {
+  try { colMod ||= MODS() || await import('../src/query/columnar.mjs');
+    if (m.type === 'sortPrime') { if (colMod.primeSort) colMod.primeSort(); return; }
+    const idx = colMod.fullSortJob(m.j, m.n); self.postMessage({ rid: m.rid, idx }, [idx.buffer]);
+  } catch (err) { self.postMessage({ rid: m.rid, error: String(err && err.message || err) }); }
+}
+function sortAway(r, n) {   // the full order on the helper thread; null when it cannot go there
+  const j = r.job; if (!sortHelper || !j || !colMod || !colMod.fullSortJob) return null;
+  const rid = ++sortSeq, tr = []; const shared = (a) => typeof SharedArrayBuffer !== 'undefined' && a.buffer instanceof SharedArrayBuffer;
+  let src, base = null;   // a filtered sort sends only the kept rows' values (1 MB for e-commerce, not the 4.3 MB column); the helper sorts their positions and maps them back
+  if (j.base) { const b = j.base, len = b.length, s = j.src; src = new Float64Array(len); for (let k = 0; k < len; k++) src[k] = s[b[k]]; base = b.slice(); tr.push(src.buffer, base.buffer); }
+  else if (shared(j.src)) src = j.src; else { src = j.src.slice(); tr.push(src.buffer); }
+  const p = new Promise((res, rej) => sortWait.set(rid, { res, rej }));
+  try { sortHelper.postMessage({ type: 'sortJob', rid, n: base ? base.length : n, j: { base, src, type: j.type, decimals: j.decimals, sign: j.sign } }, tr); } catch { sortWait.delete(rid); return null; }
+  p.catch(() => {}); return p;
+}
+async function ensureFullA() {   // the async form: waits for the helper's order (falls back to sorting here)
+  const pd = view && view.pending; if (!pd) return;
+  if (pd.away) { let f = null; try { f = await pd.away; } catch { f = null; } if (view.pending !== pd) return; if (f && f.length === view.indices.length) { view.indices = f; view.pending = null; return 'h'; } }
+  ensureFull(); return 'f';
+}
 const MAX_COLUMN_ROWS = 20000000;   // column path: only the filtered and sorted columns are decoded, one block at a time
 let view = null, queryMod = null, colMod = null;
 function scheduleWarm(m, total, delay) {
@@ -3130,8 +3163,9 @@ async function queryView(m) {
     if (m.sort && !m.filters[m.sort.col] && !m.stream) { const dk = await dateKeys(m.sort.col); if (dk && dk.length === view.total) { cols[m.sort.col] = dk; qcols = view.columns.map((c) => (c.name === m.sort.col ? Object.assign({}, c, { type: 'number' }) : c)); } }   // a date column sorts as numbers (epoch values read straight from the file), not as 3 million text values parsed one by one
     const tLoad = Math.round(performance.now() - t0), tq0 = performance.now(), tq = useTsFilters(tsF, cols, qcols, m.filters), r = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters, sort: m.sort, top: m.noFirst ? 0 : FIRST_PAGE_ROWS }, { codes, base, fuse: !isFirefox && !m.noFuse });   // fused dictionary + number pass: Chromium Wikimedia filter 108-218 to 105-122 ms with warmFilters; Firefox was faster without it
     if (r.first) {   // first page first: the best rows now, the full order only when a page beyond them (or an export) needs it
-      view.indices = new Uint32Array(r.count); view.indices.set(r.first); view.pending = { topN: r.first.length, full: r.full }; view.filtered = true;
-      return send('queried', m.id, { count: r.count, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, firstPage: r.first.length, loadMs: tLoad, selMs: Math.round(performance.now() - tq0) });
+      view.indices = new Uint32Array(r.count); view.indices.set(r.first); const pd = view.pending = { topN: r.first.length, full: r.full, away: null }; view.filtered = true;
+      send('queried', m.id, { count: r.count, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, firstPage: r.first.length, loadMs: tLoad, selMs: Math.round(performance.now() - tq0) });
+      pd.away = sortAway(r, view.total); return;   // handed over after the answer: the copy for the helper is not in the sort's time
     }
     view.indices = r.indices; view.filtered = true; if (!m.sort && active.length && !Object.keys(r.errors).length) view.sel = { key: selKey, idx: r.indices.slice() }; else if (!base) view.sel = null;
     return send('queried', m.id, { count: r.indices.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, loadMs: tLoad, posError: view.posError });
@@ -3155,7 +3189,7 @@ async function pageView(m) {
     if (view.derived && view.derived.size) overlayDerived(objs, (i) => m.start + i);
     out = objs.map((r) => view.columns.map((c) => cellText(r[c.name], c))); numbers = objs.map((_, i) => m.start + i + 1);
   } else {
-    if (view.pending && m.start + m.count > view.pending.topN) ensureFull();
+    if (view.pending && m.start + m.count > view.pending.topN) await ensureFullA();
     const end = Math.min(view.indices.length, m.start + m.count), objs = await rowsAt(view.indices, m.start, end);
     out = objs.map((r) => view.columns.map((c) => cellText(r[c.name], c))); numbers = Array.from(view.indices.subarray(m.start, end), (i) => i + 1);
   }
@@ -3168,7 +3202,7 @@ async function exportView(m) {
   opBusy++;
   try {
     const { csvHeader, csvLines } = MODS() || await import('../src/export/csv.mjs'), d = m.delim || ',', BATCH = view.filtered && !view.rows ? 100000 : 5000;   // scattered rows: a big batch decodes each block once
-    ensureFull();
+    await ensureFullA();
     if (!m.noFast) await warmAll();   // columns decoded together on helper threads (when not already), then the CSV is written straight from them
     const count = view.filtered ? view.indices.length : view.total, parts = [...(m.bom ? ['\uFEFF'] : []), csvHeader(view.columns, d)];
     // Text kept as bytes from the import (see keepText) and dictionary columns: only the exported rows' cells are made into strings, in row order, so the fast path below runs without decoding
@@ -3491,8 +3525,8 @@ async function exportLfcp(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
-    const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); ensureFull();
-    const t0 = performance.now(), PH = { wait: Math.round(tE0 - (m.__a || tE0)), dates: m.__d ? Math.round(m.__d2 - m.__d) : 0, init: Math.round(tE1 - tE0), sort: Math.round(t0 - tE1) };   // Save's split before its own clock starts: queued, waiting for a date column, the deferred full sort
+    const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); const sortBy = await ensureFullA();
+    const t0 = performance.now(), PH = { wait: Math.round(tE0 - (m.__a || tE0)), dates: m.__d ? Math.round(m.__d2 - m.__d) : 0, init: Math.round(tE1 - tE0), sort: Math.round(t0 - tE1), sortBy };   // Save's split before its own clock starts: queued, waiting for a date column, the deferred full sort
     const cols0 = view.columns, LV = view.live || view.liveL || null, liveB = !m.noLiveBytes && !!(LV && LV.gather) && (cols0.length > 128 || !m.noBytesSave) && cols0.every((c) => view.cols.has(c.name) || LV.isText(c.name));   // a wide table still held as imported chunks: its text cells go to LFC-pack as bytes, so no column is turned into strings first
     const tsSkip = (c) => !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(c.name) && !!(view.tsCache && view.tsCache.get(c.name));   // epoch seconds already made from the kept bytes: no date text is needed
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
