@@ -59,7 +59,7 @@ let dateWait = null;   // the date columns of a live import still being made, ea
 const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const names = m.type === 'derive' ? [m.source] : m.type === 'query' ? [...Object.keys(m.filters || {}), ...(m.sort && m.sort.col != null ? [m.sort.col] : [])] : [...dateWait.keys()]; const ps = names.map((n) => dateWait.get(n)).filter(Boolean); if (ps.length) dateHurry = true; return ps.length ? Promise.all(ps) : null; };
 let dateHurry = false;   // an op waits for a date column: the column being made is finished without turns for other messages
 self.onmessage = async (e) => {
-  const m = e.data || {};
+  const m = e.data || {}; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
   if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
@@ -83,7 +83,7 @@ self.onmessage = async (e) => {
   else if (m.type === 'verify') verify(m);
   else if (m.type === 'gen') genBig(m);
   else if (m.type === 'genclean') store.remove('scratch-big.csv').then(() => send('cleaned', m.id, {}));
-  else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) dateNeeds(m).then(() => self.onmessage({ data: m }));
+  else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
   else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
   else if (m.type === 'open') openView(m);
   else if (m.type === 'query') queryView(m);
@@ -3427,14 +3427,14 @@ async function exportLfcp(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
-    await LfcPack.init(); ensureFull();
-    const t0 = performance.now();
+    const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); ensureFull();
+    const t0 = performance.now(), PH = { wait: Math.round(tE0 - (m.__a || tE0)), dates: m.__d ? Math.round(m.__d2 - m.__d) : 0, init: Math.round(tE1 - tE0), sort: Math.round(t0 - tE1) };   // Save's split before its own clock starts: queued, waiting for a date column, the deferred full sort
     const cols0 = view.columns, LV = view.live || view.liveL || null, liveB = !m.noLiveBytes && !!(LV && LV.gather) && (cols0.length > 128 || !m.noBytesSave) && cols0.every((c) => view.cols.has(c.name) || LV.isText(c.name));   // a wide table still held as imported chunks: its text cells go to LFC-pack as bytes, so no column is turned into strings first
     const tsSkip = (c) => !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(c.name) && !!(view.tsCache && view.tsCache.get(c.name));   // epoch seconds already made from the kept bytes: no date text is needed
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
     const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
-    writable = await store.create(name, !m.noSync);   // Save writes through a sync access handle where there is one: no swap file to copy at close
+    PH.warm = Math.round(performance.now() - t0); writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
@@ -3515,12 +3515,12 @@ async function exportLfcp(m) {
       tm.text += performance.now() - ts; ts = performance.now(); await write(packer2.push(enc.encode(text))); tm.pack += performance.now() - ts;
     }
     if (pool) { const ts = performance.now(); while (pending > 0 || results.size) { if (failed) throw failed; await drain(); if (pending > 0) await new Promise((r) => { wake = r; }); } tm.pack += performance.now() - ts; if (kept) { self.__keepBusy = false; if (self.__keepDrop) dropKeep(); else self.__keepT = setTimeout(dropKeep, 60000); } else if (lent) { const l = lent; lent = null; l.L.give(l.ws); } else if (par) { for (const w of pool) w.onmessage = () => {}; } else pool.forEach((w) => w.terminate()); }   // spare helpers stay for the next Save
-    await write(packer2.finish()); await writable.close(); closed = true; writable = null;
+    PH.loop = Math.round(performance.now() - t0); await write(packer2.finish()); await writable.close(); closed = true; writable = null; PH.close = Math.round(performance.now() - t0);
     const outCols = cols.map((c) => { const o = Object.assign({}, c); delete o.derived; delete o.from; delete o.fn; return o; }), srcName = view.name;
     // the footer check, the catalog read and the file handle are asked for together (in Firefox each waits its turn behind an import that is still storing its copy)
     const [v, blob] = await catEdit((cat, x) => { if (!x[0].ok) return null; cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }, async () => { const f = await store.file(name); return [await validate(name, count, f), f]; });   // one file handle serves the check and the reply
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    send('exportedLfcp', m.id, { par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
+    PH.cat = Math.round(performance.now() - t0); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
     if (lent) { const l = lent; lent = null; l.L.want(() => {}); const back = []; for (const w of l.ws) { if (!l.wp.get(w)) back.push(w); else w.onmessage = () => { l.wp.set(w, l.wp.get(w) - 1); if (!l.wp.get(w)) l.L.give([w]); }; } l.L.give(back); }   // a failed Save: each borrowed worker goes back once its last Save job has answered (a late answer must not reach the import)
