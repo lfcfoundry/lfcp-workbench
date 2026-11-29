@@ -318,6 +318,47 @@ const dupSlab = (c) => { const b = c.slab.slice(0), extra = [], o = { n: c.n, by
 // Chunk merging: every hand-back to the character parser ends the fast chunk and starts a small slow chunk, so a piece with thousands of hand-backs travels as thousands of tiny chunks (each a few buffers to
 // transfer, copy, hold and pack). Consecutive small chunks of the same shape are joined here, before the piece is posted; same rows in the same order, same values.
 const MERGE_SMALL = 2048, MERGE_MAX = 16384;
+// Epoch seconds (UTC) of one chunk's fixed-width 'YYYY-MM-DD HH:MM:SS[.000000]' text column: { v, W } (W = the width of its first non-empty cell, -1 when none), or null when a cell does not fit.
+// The same rules and values as the import worker's tsColumnGen, which takes these when every chunk of the column has one with the same W; the parse helpers make them, side by side, so the
+// import worker no longer spends a turn per date column on it (taxi, cloud: 65-104 ms per column, waited for by add-column and Save).
+const TS_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function tsChunk(x, n) {
+  let W = -1, lastKey = -1, lastDays = 0;
+  const days = (Y, M, D) => { const yy = M <= 2 ? Y - 1 : Y, era = Math.floor(yy / 400), yoe = yy - era * 400, doy = Math.floor((153 * (M + (M > 2 ? -3 : 9)) + 2) / 5) + D - 1; return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468; };
+  const one = (b, a, e) => {
+    const w = e - a; if (w === 0) return NaN; if (W < 0) W = w; if (w !== W || w < 19 || b[a + 4] !== 45 || b[a + 10] !== 32) return undefined;
+    for (let q = 19; q < w; q++) { if (q === 19 ? b[a + q] !== 46 : b[a + q] !== 48) return undefined; }
+    const c0 = b[a] - 48, c1 = b[a + 1] - 48, c2 = b[a + 2] - 48, c3 = b[a + 3] - 48, c5 = b[a + 5] - 48, c6 = b[a + 6] - 48, c8 = b[a + 8] - 48, c9 = b[a + 9] - 48, c11 = b[a + 11] - 48, c12 = b[a + 12] - 48, c14 = b[a + 14] - 48, c15 = b[a + 15] - 48, c17 = b[a + 17] - 48, c18 = b[a + 18] - 48;
+    if ((c0 >>> 0) > 9 || (c1 >>> 0) > 9 || (c2 >>> 0) > 9 || (c3 >>> 0) > 9 || (c5 >>> 0) > 9 || (c6 >>> 0) > 9 || (c8 >>> 0) > 9 || (c9 >>> 0) > 9 || (c11 >>> 0) > 9 || (c12 >>> 0) > 9 || (c14 >>> 0) > 9 || (c15 >>> 0) > 9 || (c17 >>> 0) > 9 || (c18 >>> 0) > 9) return undefined;
+    if (c11 * 10 + c12 > 23 || c14 > 5 || c17 > 5) return undefined;
+    const key = (((c0 * 10 + c1) * 10 + c2) * 10 + c3) * 10000 + (c5 * 10 + c6) * 100 + c8 * 10 + c9; if (key !== lastKey) { const Y = c0 * 1000 + c1 * 100 + c2 * 10 + c3, M = c5 * 10 + c6, D = c8 * 10 + c9; if (M < 1 || M > 12 || D < 1 || D > (M === 2 && Y % 4 === 0 && (Y % 100 !== 0 || Y % 400 === 0) ? 29 : TS_MONTH[M - 1])) return undefined; lastKey = key; lastDays = days(Y, M, D); }
+    return (lastDays * 24 + c11 * 10 + c12) * 3600 + (c14 * 10 + c15) * 60 + c17 * 10 + c18;
+  };
+  const out = new Float64Array(n);
+  if (x.codes) { const lb = x.lb, v = new Float64Array(lb.start.length); for (let q = 0; q < v.length; q++) { const r = one(lb.bytes, lb.start[q], lb.end[q]); if (r === undefined) return null; v[q] = r; } for (let r = 0; r < n; r++) out[r] = v[x.codes[r]]; return { v: out, W }; }
+  const b = x.bytes, st = x.start, en = x.end; let pa = -1;
+  for (let r = 0; r < n; r++) {
+    const a = st[r], e = en[r], w = e - a;
+    if (w === W && pa >= 0 && b[a] === b[pa] && b[a + 1] === b[pa + 1] && b[a + 2] === b[pa + 2] && b[a + 3] === b[pa + 3] && b[a + 4] === b[pa + 4] && b[a + 5] === b[pa + 5] && b[a + 6] === b[pa + 6] && b[a + 7] === b[pa + 7] && b[a + 8] === b[pa + 8] && b[a + 9] === b[pa + 9] && b[a + 10] === 32) {
+      if (w > 19) { let bad = b[a + 19] !== 46; for (let q = 20; q < w; q++) if (b[a + q] !== 48) bad = true; if (bad) return null; }
+      const c11 = b[a + 11] - 48, c12 = b[a + 12] - 48, c14 = b[a + 14] - 48, c15 = b[a + 15] - 48, c17 = b[a + 17] - 48, c18 = b[a + 18] - 48;
+      if ((c11 >>> 0) > 9 || (c12 >>> 0) > 9 || (c14 >>> 0) > 5 || (c15 >>> 0) > 9 || (c17 >>> 0) > 5 || (c18 >>> 0) > 9 || c11 * 10 + c12 > 23) return null;
+      out[r] = (lastDays * 24 + c11 * 10 + c12) * 3600 + (c14 * 10 + c15) * 60 + c17 * 10 + c18; continue;
+    }
+    const v = one(b, a, e); if (v === undefined) return null; out[r] = v; if (v === v) pa = a;
+  }
+  return { v: out, W };
+}
+// a chunk's text columns whose first non-empty cell has the date shape get their seconds (ch.ts[k]); a column that fails is simply left out (the import worker then reads it the old way)
+function tsChunks(chunks) {
+  for (const ch of chunks) {
+    for (let k = 0; k < ch.cols.length; k++) {
+      const x = ch.cols[k]; if (!x || ArrayBuffer.isView(x)) continue; const b = x.codes ? x.lb.bytes : x.bytes, st = x.codes ? x.lb.start : x.start, en = x.codes ? x.lb.end : x.end; if (!b || !st) continue;
+      let i = 0; while (i < st.length && en[i] === st[i]) i++; if (i >= st.length) continue; const a = st[i], w = en[i] - a; if (w < 19 || b[a + 4] !== 45 || b[a + 10] !== 32) continue;
+      const t = tsChunk(x, ch.n); if (t) (ch.ts ||= {})[k] = t;
+    }
+  }
+}
 const colShape = (x) => (x.codes ? 2 : x.bytes ? 1 : 0);
 const mergeable = (c, ref) => {
   if (!c.cols || c.n >= MERGE_SMALL || c.slab && false) return false;
@@ -687,11 +728,12 @@ async function packBlockJob(m) {
 async function segJob(m) {
   try {
     const r = await parseSegment(m);
-    if (r.chunks && m.merge !== false) r.chunks = mergeSmall(r.chunks);   // Firefox too: on the 10,000-hand-back stand-in import + first filter + sort -22%, first rows -25% (import itself +10%: the text decode now lands inside it)
+    if (r.chunks && m.merge !== false) r.chunks = mergeSmall(r.chunks);
+    if (r.chunks && m.tsChunks) tsChunks(r.chunks);   // Firefox too: on the 10,000-hand-back stand-in import + first filter + sort -22%, first rows -25% (import itself +10%: the text decode now lands inside it)
     if (m.dup) r.chunks2 = r.chunks.map(dupChunk);   // live columns: a second copy made here, in parallel, so the import worker keeps one and forwards the other to the pack workers
     // A piece with many small buffers (a wide table: 36,000 per piece) is copied into one slab so it travels as one transfer; a piece with few (a narrow table) travels as it is: the slab copy was 20% of the helpers' time on a 4-column list.
     if (r.chunks && r.chunks.length) { let nb = 0; for (const c of r.chunks) nb += c.slab ? 1 : chunkBuffers(c).length; if (nb > 1024 || m.slabAll) { r.chunks = r.chunks.map(slabChunk); if (r.chunks2) r.chunks2 = r.chunks2.map(slabChunk); } }
-    self.postMessage({ type: 'segdone', rid: m.rid, r }, r.pieces.map((b) => b.buffer).concat(...r.chunks.map(chunkBuffers), ...(r.chunks2 || []).map(chunkBuffers)));
+    self.postMessage({ type: 'segdone', rid: m.rid, r }, r.pieces.map((b) => b.buffer).concat(r.chunks ? r.chunks.flatMap((c) => (c.ts ? Object.values(c.ts).map((t) => t.v.buffer) : [])) : [], ...r.chunks.map(chunkBuffers), ...(r.chunks2 || []).map(chunkBuffers)));
   } catch (err) { self.postMessage({ type: 'segdone', rid: m.rid, r: { error: String(err && err.message || err), mixed: !!(err && err.mixed), col: err && err.col != null ? err.col : -1 } }); }
 }
 
@@ -748,7 +790,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
       while (!quit && nextD < total) {
         if (nextD >= nextP + SEG_WINDOW + nh - 2) { await wait(); continue; }
         const k = nextD++, s = hdrEnd + k * SEGB, e = Math.min(file.size, s + SEGB);
-        done.set(k, await rpc(h, { collect: !!(col && col.demote), file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), cancelled: !!(err && err.cancelled) })));
+        done.set(k, await rpc(h, { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), cancelled: !!(err && err.cancelled) })));
         signal();
       }
     };
@@ -759,10 +801,10 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
       let r = done.get(k); done.delete(k); nextP = k + 1; signal(); stop(job);
       if (r.error || r.startPos !== expect) {   // a guessed start sat inside quotes: parse this piece again from the verified spot
         t.redos = (t.redos || 0) + 1;
-        r = await rpc(redoOn(k), { collect: !!(col && col.demote), file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) }));
+        r = await rpc(redoOn(k), { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) }));
         stop(job);
         // from a verified start: the file really has a text-like cell in a number column. A wide live table turns that column to text in place and reads the piece again; any other import starts over.
-        for (let g = 0; r.mixed && g < headers.length && col && col.demote && await col.demote(r.col); g++) { t.demotes = (t.demotes || 0) + 1; r = await rpc(redoOn(k), { collect: !!(col && col.demote), file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!col.dup, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) })); stop(job); }
+        for (let g = 0; r.mixed && g < headers.length && col && col.demote && await col.demote(r.col); g++) { t.demotes = (t.demotes || 0) + 1; r = await rpc(redoOn(k), { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!col.dup, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) })); stop(job); }
         if (r.mixed) throw mixedErr(r.col);
         if (r.error || r.startPos !== expect) { serial = true; t.segWhy = 'k=' + k + ' ' + (r.error || ('start ' + r.startPos + ' expected ' + expect)); break; }
       }
@@ -2086,7 +2128,8 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   const zs = await unzipFile(file, name, false, true);
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
-async function importWithEncoding(m) { if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
+let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
+async function importWithEncoding(m) { tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
@@ -2384,7 +2427,7 @@ async function importOnce(m) {
   let name = null, writable = null, closed = false, helper = null;
   const t0 = performance.now(), t = { readMs: 0, parseMs: 0, packMs: 0, writeMs: 0 };
   try {
-    await Promise.all([loadCore(), LfcPack.init()]); warmSave(); warmFilters();
+    await Promise.all([loadCore(), LfcPack.init()]); warmSave(); warmFilters(); warmMods();
     const { IngestError, detectDelimiter } = core;
     const file = m.file; if (!file) throw new IngestError('No file was provided.');
     let delimiter = m.delimiter || 'auto';
@@ -2848,6 +2891,11 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     tsColumn(nm) { const g = this.tsColumnGen(nm); let r; while (!(r = g.next()).done); return r.value; },
     *tsColumnGen(nm) {   // (yields every 8 chunks: the import worker answers queued messages, such as an open or a first summary, in between) a fixed-width 'YYYY-MM-DD HH:MM:SS[.000000]' text column as epoch seconds (UTC), read straight from the kept bytes; null when any cell does not fit (then Save uses the text path)
       const k = headers.indexOf(nm), out = f64(rows); let at = 0, W = -1, lastKey = -1, lastDays = 0, nk = 0;
+      if (chunks.length && chunks.every((ch) => ch.ts && ch.ts[k])) {   // every chunk's seconds were made by the parse helpers (tsChunks): same values, checked for one width across the column
+        let w0 = -1, okW = true; for (const ch of chunks) { const w = ch.ts[k].W; if (w >= 0) { if (w0 < 0) w0 = w; else if (w !== w0) { okW = false; break; } } }
+        if (okW) { for (const ch of chunks) { out.set(ch.ts[k].v, at); at += ch.n; } out.fmt = w0 < 0 ? null : 'YYYY-MM-DD HH:MM:SS' + (w0 > 19 ? '.' + 'f'.repeat(w0 - 20) : ''); return out; }
+        if (!okW) return null;   // two widths in one column: the old way gives null too (a cell of another width)
+      }
       const days = (Y, M, D) => { const yy = M <= 2 ? Y - 1 : Y, era = Math.floor(yy / 400), yoe = yy - era * 400, doy = Math.floor((153 * (M + (M > 2 ? -3 : 9)) + 2) / 5) + D - 1; return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468; };
       const one = (b, a, e) => {
         const w = e - a; if (w === 0) return NaN; if (W < 0) W = w; if (w !== W || w < 19 || b[a + 4] !== 45 || b[a + 10] !== 32) return undefined;
@@ -3426,6 +3474,11 @@ let filterWarm = false;
 function warmFilters() {   // the first filter after an import started on uncompiled loops (columnar.mjs primeFilters): compiled here while the import runs
   if (filterWarm || isFirefox) return; filterWarm = true;
   setTimeout(async () => { try { colMod ||= MODS() || await import('../src/query/columnar.mjs'); if (colMod.primeFilters) colMod.primeFilters(); } catch {} }, 0);
+}
+let modsWarm = false;
+function warmMods() {   // the query modules a table's first summary, add-column, filter or sort needs, fetched and compiled while the import runs (this thread mostly waits on its helpers then); Firefox spent 55-59 ms importing them inside the first summary (cloud, H4)
+  if (modsWarm || MODS()) return; modsWarm = true;
+  setTimeout(async () => { try { const [q, c, g, d] = await Promise.all([import('../src/query/query.mjs'), import('../src/query/columnar.mjs'), import('../src/query/groupby.mjs'), import('../src/query/derive.mjs')]); queryMod ||= q; colMod ||= c; groupMod ||= g; deriveMod ||= d; } catch { modsWarm = false; } }, 0);
 }
 let saveWarm = false;
 function warmSave() {
@@ -4080,7 +4133,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   try { for (let i = 0; i < nw; i++) helpers.push(mkWorker()); } catch { closeAll(); throw new Error('Parquet files need worker threads, and this page cannot start them.'); }
   // Pack pool (owner laptop runs: taxi 16 cores k=4 best, SBA 16 cores k=8 best): a decoded group is cut into k row ranges, k = min(floor(workers / row groups), POOL_K_MAX), and no range may hold fewer than POOL_CELLS (4M, chosen from training data: taxi and the SBA-shaped stand-in; held-out files only confirmed it) cells (rows x columns). The decode worker already cuts and copies the ranges, so the page and importing worker never copy them. Constants, not settings.
   // above 8 threads at most 4 pack helpers per group (owner laptop Firefox 161, 16 threads, stamp 1524: one-group file, 8 helpers ran out of memory and 4 finished in 6.82 s; cloud Firefox 16 emulated threads: about 0.4-0.5 GB lower peak, not slower)
-  const POOL_K_MAX = poolK > 0 ? Math.min(8, poolK) : hw > 8 ? 4 : 8, POOL_CELLS = 2e6, canPool = !col && hw > 4 && (!!forcePool || !(self.navigator && navigator.deviceMemory && navigator.deviceMemory < 8));   // memory reported under 8 GB: no pack pool; memory not reported (Firefox, Safari) keeps it on (Ryzen Firefox 8 threads, one group: 15.7 s without, 8.6 s with)
+  const POOL_K_MAX = poolK > 0 ? Math.min(8, poolK) : hw > 8 && groups.length > 1 ? 4 : 8, POOL_CELLS = 2e6, canPool = !col && hw > 4 && (!!forcePool || !(self.navigator && navigator.deviceMemory && navigator.deviceMemory < 8));   // memory reported under 8 GB: no pack pool; memory not reported (Firefox, Safari) keeps it on (Ryzen Firefox 8 threads, one group: 15.7 s without, 8.6 s with)
   const kBase = canPool ? Math.min(POOL_K_MAX, Math.floor((hw - 1) / groups.length)) : 1, partsFor = (g) => Math.max(1, Math.min(kBase, Math.floor(((g && g.rows) || 0) * cols.length / POOL_CELLS)));
   const spare = kBase > 1 ? Math.min(hw - 1 - nw, nw * (kBase - 1)) : 0;
   const dispatch = () => { while (partQ.length && (idle.length || ph.length < spare)) { let h = idle.shift(); if (!h) { try { h = mkWorker(); } catch { return; } h.onmessage = (e) => { const d = e.data || {}; if (d.type !== 'pqpartdone') return; if (d.error) failAll(new Error(d.error)); else { (partsIn.get(d.grp) || partsIn.set(d.grp, new Map()).get(d.grp)).set(d.p, d); idle.push(h); dispatch(); } signal(); }; h.onerror = (e) => { failAll(new Error('A Parquet helper failed: ' + (e && e.message || 'unknown error'))); signal(); }; ph.push(h); } const q = partQ.shift(), trf = []; for (const nm in q.named) { const c = q.named[nm]; if (c instanceof Float64Array) trf.push(c.buffer); else if (c.kind === 'ts') trf.push(c.values.buffer); else if (c.kind === 'dict') trf.push(c.ids.buffer); else trf.push(c.bytes.buffer, c.start.buffer, c.end.buffer); } h.postMessage({ type: 'pqPackPart', grp: q.grp, p: q.p, rows: q.rows, named: q.named, o: q.o }, trf); } };
