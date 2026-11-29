@@ -1,0 +1,73 @@
+# CODEX-2026.11.29: how Codex can help on LFCP Workbench
+
+Written 10:36 AM Detroit (Sun Nov 29, 2026) by the Workbench repo-owner thread. Claude compute for the week is nearly gone and Claude work stops until Thursday 12.3. This file is self-contained: a Codex session should be able to start from it alone. Plain American English throughout.
+
+Repo: `lfcfoundry/lfcp-workbench` (public). Hosted page and race tester: https://lfcfoundry.github.io/lfcp-workbench/laptop-race-tester/
+
+State when this was written: main is `53ba193` (PR 201), tester version `2026.11.29.1006`, Pages deploy succeeded. 80 of 80 Node checks pass (`node tests/run.mjs`).
+
+## 1. What Workbench is
+
+LFCP Workbench is a browser app for importing, querying and saving tabular data (CSV, zipped CSV, Parquet, gzip text, and LFCP files), local-first, no server. It stores data in LFC-pack columns in the browser's private file system (OPFS). The app is `app/` (page `app/index.html`, main worker `app/worker.js`, grid `app/app.js`) on the ingestion and query core in `src/` (notably `src/query/columnar.mjs`). Vendored builds are in `vendor/`.
+
+The project goal: beat DuckDB-Wasm on **total time start to finish** for import, add column, filter, sort, summarize and Save, in a real browser, on real files. Workbench time is counted "when usable" (the time the owner can use the result), and the stored copy finishing later is shown separately. Chromium and Firefox come first. WebKitGTK (the Safari engine on Linux) must also pass every gate.
+
+On the owner's 9:00 AM laptop run (tester `2026.11.29.0858`, Firefox 161, 16 threads) Workbench won every total: H6 1.92 s vs DuckDB 6.73 s, e-commerce 1.17 s vs 3.05 s, taxi CSV 1.57 s vs 6.44 s, taxi zip 2.19 s vs 6.75 s, H4 2.81 s vs 15.39 s. Individual Save steps on e-commerce and H4 are still lost to DuckDB (see section 3).
+
+## 2. How to build, run and gate
+
+There is no build step and no dependencies. Everything is static files.
+
+- **Node checks (not speed):** `node tests/run.mjs` (80 checks). Needs about 1 GB free disk because it copies the site to `/tmp`. Never quote Node timing as a speed result.
+- **Release flow:** every merge restamps FOUR files with a tester version `YYYY.MM.DD.HHMM` (Detroit time, `TZ=America/Detroit date +%Y.%m.%d.%H%M`): `app/app.js`, `app/index.html`, `site/laptop-race-tester/index.html`, and line 2 of `app/worker.js` (`/* build STAMP */`). Then copy `app/worker.js` (and any changed `src/*.mjs`) into `site/laptop-race-tester/wb/` and regenerate the list:
+  `cd site/laptop-race-tester/wb && find . -type f ! -name files.txt | sed 's#^\./##' | sort > files.txt`
+  The tester loads Workbench from that `wb/` mirror. If the mirror is stale the tester stops and says "Refresh the page (Ctrl+F5)".
+- **Git rules:** commits as `git -c user.name=JNFoo -c user.email=45110762+JNFoo@users.noreply.github.com`; PR bodies say "Requested by the owner" (never the owner's real name); squash-merge. Thread branch name in Claude sessions was `claude/project-thread-tb9b0d`; Codex may use its own branch name.
+- **After every merge:** check the Pages run for the merge SHA succeeded. Rerun a failed deploy at most ONCE (a second rerun fails with "Multiple artifacts named github-pages"; push the next merge instead). Then curl the live page, `wb/app/worker.js` (first 3 lines show `build ...`) and `wb/files.txt` with `?t=RANDOM` and confirm the new tester version.
+- **The 3-browser gate (cloud):** harness scripts are saved in `/mnt/project-files/lfc-workbench/gate-harness-2026.11.29/` (`pw2.cjs` Chromium via Playwright, `run2*.sh` Firefox headless, `wkrun.py` WebKitGTK, gate scripts `w10.sh` taxi + e-commerce, `w12.sh` H6, `w13.sh` H4 + canaries, plus `srv2.cjs` and the `t_*.html` test pages). They expect `/tmp/tcr` and `/tmp/fd` layouts, two builds named `bw_old` (main) and `bw_new` (patch) under `/tmp/tcr/site2/` and `/tmp/fd/site/`, and real data files (taxi.csv, ecom.csv, exo.csv, h4.txt) which are the gunzipped copies of `site/laptop-race-tester/data/*`. Browsers were at `/root/browsers/` (Firefox 158, ungoogled Chromium 156, WebKitGTK 2.52.6 via xvfb). These paths are from the Claude cloud machine; adjust for Codex's machine.
+- **Gate rules:** alternate old and new in the same session, 4 rounds minimum per browser (8 for anything that looks over 5%), report total time and Save step. Cloud noise is 10 to 20% on a 4-core box, so judge against an A/A arm and rerun any cell over 5% with more rounds before calling it real. Nothing more than 5% slower on total time merges without an owner decision.
+- **The laptop race tester** (`site/laptop-race-tester/index.html`) is what the owner runs on a 16-thread Windows laptop (Firefox 161, Chrome 158) and an Android phone (Chrome 158). It prints a "Raw:" block with per-run JSON; read `save.ph` (Save's own split: wait, dates, init, sort, sortBy, warm, create, prep, loop, close, cat). `?auto=pqmem` runs the Parquet memory check.
+
+## 3. Open tasks in priority order
+
+1. **Read the owner's run on tester `2026.11.29.1006`** (may already be in the project chat). It carries: Save file made ahead (PR 201, `prepSave` in `app/worker.js`, about line 2729, called at the live view around line 2974), the sort-helper leg at 6 alternating runs a side, and the three-row-group Parquet leg at 3 runs. Check: (a) Firefox H6 total vs the 9:00 run (an early 4-round cloud run showed +14% that an 8-round rerun did not repeat, cloud median -8%); (b) `ph.create` should be about 0 and `ph.prep` 1 in Save raw lines; (c) e-commerce Save step.
+2. **The two Save cells still lost to DuckDB:** e-commerce (Workbench 0.33 s vs DuckDB 0.31 s base, 0.26 s threaded) and H4 (0.11 s vs 0.01 s). The H4 Save is already tiny, so the gap is fixed costs: file make, footer check, catalog write. Work is in `exportLfcp` (`app/worker.js` about line 3536) and the catalog queue. The DuckDB thread's folder `/mnt/project-files/duckdb-race/part3-2026.11.29/` has its measurements and the harness it used.
+3. **Sort-helper decision (off by default).** Import flag `sortHelper` computes the deferred full sort order on a helper thread (`sortHelperStart`, `ensureFullA`, `ph.sortBy` is `h` or `f`; `src/query/columnar.mjs` `fullSortJob`). The 9:00 AM laptop run was inconclusive (on 1.10/1.12 s vs off 1.44/1.12 s total, with one outlier). Read the new 6-run leg. Turn it on at 8+ threads only if the owner run shows a clean total-time gain with no cost, and that needs an owner card.
+4. **Three-row-group Parquet +8% flag:** 16 threads, made-up three-row-group file (`site/laptop-race-tester/data/standin-3groups.parquet`, labeled stand-in), one run each: old 6.47 s, new 7.00 s. The default is `POOL_K_MAX = poolK > 0 ? Math.min(8, poolK) : hw > 8 && groups.length > 1 ? 4 : 8` in `parseParquet` (about line 4083). The new leg now runs it 3 times. If it holds above 5% on the laptop, try 8 helpers for multi-group files too. The old 8-helper out-of-memory on the owner's laptop (tester 1524, Firefox) is unexplained; revert to 4 on any crash report.
+5. **Adopting the new LFCP format later:** the owner chose a full LFCP rewrite (see `/mnt/project-files/js-modules-research/lfcp-redesign-2026.11.29/`). Workbench should adopt it only after the format thread ships it; keep old files readable or refuse them cleanly. Do not start this without the format thread's release.
+6. **Watch items:** H6 total was +5% on two noisy runs earlier; date seconds in parse helpers is on at 8+ threads (owner-approved); dictionary ids are off in Chrome, on in Firefox (owner choice).
+7. **Housekeeping:** stray remote branch `claude/big-file-pack-worker` should be deleted by hand (cloud delete fails).
+
+## 4. Long or compute-heavy gate runs Codex can take on
+
+- A full 3-browser gate of any patch: `w10.sh` (taxi + e-commerce), `w12.sh` (H6), `w13.sh` (H4 + canaries), about 4 to 12 minutes each on 4 cores. Take the 8-round version when a cell is over 5%.
+- The **6+ and 8+ thread paths** (parallel Save, date seconds, 8-helper Parquet, sort helper) cannot be verified on a 4-core box. If Codex has a machine with 16 threads and the three browsers, run the tester there (`?auto=...` modes are in `site/laptop-race-tester/index.html`) and compare with the owner's laptop numbers. The owner's laptop run remains the real test.
+- Memory stress: `?auto=pqmem` (5 runs, one-group stand-in and real taxi Parquet), watching for failed runs.
+- Held-out checks: any gain tuned on H6, e-commerce or taxi should also be run on a different file (the 232-column FY2025 assistance file was used by the DuckDB thread; SEC and SBA sets exist under `/mnt/project-files/` data folders).
+- **The machine-restart trap (Claude cloud):** the cloud box reboots after about 13 minutes of idle and kills background jobs (it killed gate runs at 9:09 and 9:32 AM today). Run gates under `safe-run start NAME --min N --mem GB -- CMD` (`--min` is the timeout in minutes; a 4-minute timeout killed one run), keep the session busy with `safe-run wait NAME N`, and check `safe-run status NAME` for `DEAD (machine restarted ...)`. Resume with the same command, rerunning only the missing part. Also watch disk: the cloud disk filled once from old test builds; delete your own `/tmp` builds, never anything in `/mnt/project-files`.
+
+## 5. Where to hunt bugs, and what a bug looks like
+
+- **Save output differs from main:** compare saved files cell by cell (the harness has `cmpd.cjs` under `/mnt/project-files/duckdb-race/`). Footers differ per run (view name); cells must match. Look at wide tables (over 128 columns), text columns kept as numbers, dictionary ids, and date columns.
+- **Import edge cases:** quoted newlines at chunk cuts, Latin-1 files (e-commerce is Latin-1), mixed number/text columns (the "m.collect / numTextCol" switch), 3-decimal columns that must stay numbers, empty strings, rows with more or fewer fields.
+- **Races in Save and import:** Save starting while the import is still storing (`self.__lend`, `kept` workers), `prepSave` file made ahead and never used (an unused file must be removed; `orphans()` at `app/worker.js` line 28 should not list empty `.json.lfc` files), `list()` or `openView()` right after Save missing the entry (they wait for the catalog queue now; test this in all 3 browsers).
+- **Firefox memory:** the 8-helper out-of-memory on a one-row-group Parquet; Wasm memory never shrinks, so reuse buffers.
+- **Browser differences:** WebKitGTK starts new Workers with cold JavaScriptCore (new threads are slow), Chromium is slow with 64-bit remainder and float-to-int64 in hot loops, V8 plain arrays are about 10x slower than typed arrays.
+- **Stale worker file:** GitHub Pages sends max-age=600, so a browser can keep an old `worker.js` for 10 minutes after a deploy. The tester now refuses to run on a mismatch, but always confirm the live worker's first lines before sending a link, and tell the owner to wait 10 minutes if a merge just happened.
+- A bug looks like: a wrong row count (tester prints "Rows: N (expected N)"), "Save wrote N rows" not matching the filter count, a `werr` in a run, a failed run in the pqmem summary, or total time more than 5% worse in any browser.
+
+## 6. The owner's rules (do not break)
+
+- **Test browsers:** Chromium and Firefox first, WebKitGTK required in every gate. No Node speed figures, ever; only real-browser results.
+- **Real data only.** The one exception is the made-up Parquet stand-in, which must be labeled as a memory stress test. Tuning on a training set is not a win until it is confirmed on held-out data and reported beside the training number.
+- **Nothing more than 5% slower on total time** without an owner decision card. Merges are automatic only when: the result is invisible or 99.5% matching or an approved look, AND 3 browsers pass, AND nothing is over 5% slower, AND there is no new setting.
+- **Redesigns and format rebuilds that raise quality and performance are chosen without a card** (owner rule 11.29), but still measure in 3 browsers and card a real loss.
+- **Privacy:** never the owner's real name or device names in any public text (PR bodies, commits, code, files). Say "the owner". GitHub login `JNFoo` is fine.
+- No characters above U+00FF in shipped files. American English. Credit outside ideas with a live-checked link. Say "I don't know" when true.
+- In anything the owner reads, say "tester version" or "the new tester", never "stamp".
+- One owner laptop run at a time, on a tester version that contains every pending fix and has passed the cloud gate, with the full link and what it does and does not include. Never merge while an owner run is in flight (a merge swaps the live build).
+- Questions to the owner go on a decision card with your recommendation first, never in plain text.
+
+## 7. How to report back
+
+Lead with the result, then the numbers (total time per browser per file, new against old, rounds, A/A spread), then what you did not verify. Attach logs. Put new patch folders in `/mnt/project-files/lfc-workbench/NAME-DATE/` (a `.diff` on current main plus a README) so the repo owner thread can gate and merge them. For the DuckDB race details, read the Claude thread "Beat DuckDB on Save and import, part 3" and its handoff `/mnt/project-files/duckdb-race/HANDOFF-beat-duckdb-part3-2026.11.29.md`.
