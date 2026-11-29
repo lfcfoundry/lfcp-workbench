@@ -137,8 +137,10 @@ export function radixSortNumbers(idx, src, key, sign) {
       out.set(bad, n); out.set(empty, n + bad.length); return out;
     }
   }
-  let hi = new Uint32Array(len), lo = new Uint32Array(len), id = new Uint32Array(len), n = 0, sorted = true, ph = 0, pl = 0;
+  const hi = new Uint32Array(len), lo = new Uint32Array(len), id = new Uint32Array(len); let n = 0, sorted = true, ph = 0, pl = 0;
   const bad = [], empty = [];
+  // the three digit counts of the high word are made in the same pass
+  const c0 = new Uint32Array(2048), c1 = new Uint32Array(2048), c2 = new Uint32Array(1024);
   for (let k = 0; k < len; k++) {
     const i = idx[k], v = src[i];
     if (v == null || v === '') { empty.push(i); continue; }
@@ -149,21 +151,31 @@ export function radixSortNumbers(idx, src, key, sign) {
     if (desc) { h = ~h >>> 0; l = ~l >>> 0; }
     if (sorted && n && (h < ph || (h === ph && l < pl))) sorted = false;
     ph = h; pl = l; hi[n] = h; lo[n] = l; id[n] = i; n++;
+    c0[h & 2047]++; c1[(h >>> 11) & 2047]++; c2[h >>> 22]++;
   }
-  const done = () => { const out = new Uint32Array(len); out.set(id.subarray(0, n), 0); out.set(bad, n); out.set(empty, n + bad.length); return out; };
-  if (sorted) return done();   // already in order (an id column, say): ties keep file order, so nothing to move
-  let hi2 = new Uint32Array(n), lo2 = new Uint32Array(n), id2 = new Uint32Array(n);
-  const count = new Uint32Array(65536);
-  for (let pass = 0; pass < 4; pass++) {
-    const word = pass < 2 ? lo : hi, shift = (pass & 1) * 16;
-    count.fill(0);
-    for (let k = 0; k < n; k++) count[(word[k] >>> shift) & 65535]++;
-    if (n && count[(word[0] >>> shift) & 65535] === n) continue;   // every row has this digit: nothing to move
-    let sum = 0; for (let d = 0; d < 65536; d++) { const c = count[d]; count[d] = sum; sum += c; }
-    for (let k = 0; k < n; k++) { const d = (word[k] >>> shift) & 65535, to = count[d]++; hi2[to] = hi[k]; lo2[to] = lo[k]; id2[to] = id[k]; }
-    let t = hi; hi = hi2; hi2 = t; t = lo; lo = lo2; lo2 = t; t = id; id = id2; id2 = t;
+  const out = new Uint32Array(len);
+  if (sorted) { out.set(id.subarray(0, n), 0); out.set(bad, n); out.set(empty, n + bad.length); return out; }   // already in order (an id column, say): ties keep file order, so nothing to move
+  // Stable sort by the high word: three passes of 11, 11 and 10 bits (2,048 counters stay in cache, where 65,536 did not), moving the high word and
+  // each row's place in hi/lo/id; a pass whose digit is the same for every row is skipped. Then rows with the same high word and different low words
+  // (values within about one part in a million of each other) are put in low-word order, stably: the same order as a stable sort on all 64 bits.
+  let H = hi, P = new Uint32Array(n); for (let k = 0; k < n; k++) P[k] = k;
+  let H2 = new Uint32Array(n), P2 = new Uint32Array(n);
+  const cs = [c0, c1, c2], sh = [0, 11, 22], mk = [2047, 2047, 1023];
+  for (let pass = 0; pass < 3; pass++) {
+    const count = cs[pass], s = sh[pass], m = mk[pass];
+    if (count[(H[0] >>> s) & m] === n) continue;   // every row has this digit: nothing to move
+    let sum = 0; for (let d = 0; d <= m; d++) { const c = count[d]; count[d] = sum; sum += c; }
+    for (let k = 0; k < n; k++) { const h = H[k], to = count[(h >>> s) & m]++; H2[to] = h; P2[to] = P[k]; }
+    let t = H; H = H2; H2 = t; t = P; P = P2; P2 = t;
   }
-  return done();
+  for (let a = 0; a < n;) {   // runs of one high word: almost always one value, so their low words agree and nothing moves
+    const h = H[a], l0 = lo[P[a]]; let b = a + 1, same = true;
+    while (b < n && H[b] === h) { if (lo[P[b]] !== l0) same = false; b++; }
+    if (!same) { const run = Array.from(P.subarray(a, b)); run.sort((x, y) => (lo[x] < lo[y] ? -1 : lo[x] > lo[y] ? 1 : x - y)); P.set(run, a); }
+    a = b;
+  }
+  for (let k = 0; k < n; k++) out[k] = id[P[k]];
+  out.set(bad, n); out.set(empty, n + bad.length); return out;
 }
 
 // First page first: the best `k` rows of a sort in one scan, same order and tie rule as the full sort above (empties last, then values that are not
