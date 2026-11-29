@@ -2,8 +2,18 @@
 
 ## Current state
 
-LFCP Workbench is a browser-based data multitool project for ingestion, pipelining, and analysis. The repository is in the documentation and feasibility stage. It has no production application, package/build system, or general query and transformation engine. Statements in architecture documents distinguish established direction from proposals.
+LFCP Workbench is a browser-based data multitool for ingestion, pipelining, and analysis. It has a working import page (`app/`) that imports local CSV, TSV and other formats into LFCP datasets in OPFS, with browsing, sort, filter, group-by, derived columns, CSV export, and Save to an LFCP file. There is no build step: the page is a classic Worker plus plain HTML. A hosted laptop race tester (`site/laptop-race-tester/`) races Workbench against DuckDB-Wasm on real files and is published through GitHub Pages. Statements in architecture documents distinguish established direction from proposals.
 
+Browser coverage: Chromium and Firefox are the priority and are checked before every merge; WebKitGTK is checked too, but it has no OPFS, so there the page keeps data in memory for the tab. The 3-browser check, the 5% total-time rule and the alternating old/new comparison method are described in [`DEVELOPMENT.md`](DEVELOPMENT.md).
+
+## Recent changes (2026-11-27 to 2026-11-28)
+
+- Date filters compare epoch seconds, so date-only filters no longer shift with the browser time zone and run in tens of milliseconds.
+- Save borrows the import's idle pack workers, gathers rows and writes with synchronous file handles, and warms up for a failed Save; on pages that are cross-origin isolated with 6 or more threads it uses parallel Save with shared memory (tables over 5 million rows skip the shared copies to keep memory down).
+- Dictionary ids (text columns kept as codes when up to 35% of values are distinct) are on by default; number and date columns keep the 5% rule.
+- Filters: the filter loops are warmed up at import start (not in Firefox), a dictionary filter plus a number filter run in one pass, and a rare-value filter switches to an exact-size pass after a 1,024-row sample.
+- Parse helpers by device: phones with 6 or more threads and 8 GB use 4 parse helpers; Parquet pack helpers are capped at 4 per group above 8 threads, because 8 helpers ran out of memory on a 16-thread Firefox laptop.
+- The tester raw lines show Save's own split (gather, pack, warm, parallel on or off).
 ## Completed work
 
 - Established project purpose, intended browser-local/offline direction, architecture boundaries, and open decisions.
@@ -21,18 +31,18 @@ The LFC-pack investigation is a separate engineering workstream, not the entire 
 
 ## Tests and verification
 
-Two Node.js regression scripts cover the empty-string fix candidate and variable-length string round trips. Their scope is the LFC-pack investigation, not Workbench functionality. The browser harnesses exercise synthetic cases and retain JSON reports. The repository has no general Workbench unit, integration, or end-to-end test suite, CI workflow, or build command.
+The repository has Node test files under `tests/` (run each with `node --test tests/NAME.test.mjs`) covering ingestion, queries, sort, export, decimals, dictionary and null planes, group-by and more, plus browser runs through `tests/browser-run.py`. CI is limited to two GitHub workflows: Pages (deploys the site and tester) and auto-release. There is no build command. Speed claims come from alternating old/new runs in Chromium, Firefox and WebKitGTK on the cloud test box and from owner runs on a laptop and an Android phone; the cloud box has 4 threads, so branches that need 6 or more threads are only verified by owner runs.
 
 Run instructions and the results of migration-time checks are in [`DEVELOPMENT.md`](DEVELOPMENT.md). A test expected to reproduce a vendor defect must be interpreted using its documented expected result, not simply as a pass/fail indicator.
 
 ## Technical debt and limitations
 
-- The prototype is not production code and does not provide SQL, planning, visual transformations, general expressions, random-access LFCP reads, or bounded whole-operation memory.
+- The Workbench does not provide SQL, planning, visual transformations, general expressions, or bounded whole-operation memory. Memory limits were hit in Firefox on very large files (Wikimedia 15.3 million rows, a one-row-group Parquet file), and the fixes are caps by row count and helper count, not a general memory budget.
 - OPFS storage is origin-local and subject to browser permissions, quota, and eviction. There is no durable checkpoint/recovery contract or cross-browser guarantee.
 - LFCP schema, compatibility, streaming, integrity, and completion semantics are unsettled.
 - Browser evidence is narrow and does not establish production scale or broad compatibility.
 - The canonical vendor build's historical Wasm build process is undocumented in the examined source snapshot. The proposed corrected candidate does not reproduce the old Wasm.
-- The project has no dependency policy beyond the current pin, no CI, and no product-level test suite.
+- The project has no dependency policy beyond the current pin, and its CI is limited to the Pages and auto-release workflows (no test workflow); Node tests and browser runs are run by hand before each merge.
 
 ## Open architectural decisions
 
