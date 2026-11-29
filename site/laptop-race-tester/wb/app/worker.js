@@ -270,14 +270,15 @@ function makeColW(headers, plan, trackers, delimiter, sink, dict, dictOn, lenien
 }
 // Lines the wasm builder leaves to the character parser, collected until the next wasm chunk (or the end) and turned into a chunk of the same shape.
 function slowRows(headers, plan, trackers, typedCell, typedDecimal, sink, dictOn) {
-  const n = headers.length, kind = headers.map((_, c) => (plan && plan[c] === true ? 1 : plan && plan[c] === 'f' ? 3 : plan && typeof plan[c] === 'number' && plan[c] > 0 ? plan[c] : 0)), isInt = headers.map((_, c) => !!(plan && plan[c] === true));   // a column of 1 decimal has kind 1 too: isInt tells it from a whole-number column
+  const mixc = MIXC;   // a piece of a wide live table (m.collect): a number column that meets a text-like cell becomes text in this piece from here on and is listed, so the import worker turns it to text everywhere instead of reading the piece again
+  const n = headers.length, kind = headers.map((_, c) => (plan && plan[c] === true ? 1 : plan && plan[c] === 'f' ? -1 : plan && typeof plan[c] === 'number' && plan[c] > 0 ? plan[c] : 0)), isInt = headers.map((_, c) => !!(plan && plan[c] === true));   // a column of 1 decimal has kind 1 too: isInt tells it from a whole-number column
   let vals = headers.map(() => []), rows = 0, bytes = 0;
   return {
     get n() { return rows; },
     add(f) {
       for (let c = 0; c < n; c++) {
         const raw = f[c]; trackers[c].add(raw); bytes += raw.length + 1;
-        if (kind[c]) { const v = isInt[c] ? typedCell(raw) : kind[c] === 3 ? freeCell(raw) : typedDecimal(raw, kind[c]); if (v === null) vals[c].push(NaN); else if (typeof v === 'number') vals[c].push(v); else throw mixedErr(c); } else vals[c].push(raw);
+        if (kind[c]) { const v = isInt[c] ? typedCell(raw) : kind[c] === -1 ? freeCell(raw) : typedDecimal(raw, kind[c]); if (v === null) vals[c].push(NaN); else if (typeof v === 'number') vals[c].push(v); else if (mixc) { const d = isInt[c] || kind[c] === -1 ? 0 : kind[c]; mixc.add(c); kind[c] = 0; isInt[c] = false; vals[c] = vals[c].map((x) => (x === x ? (d ? formatScaled(x, d) : String(x)) : '')); vals[c].push(raw); } else throw mixedErr(c); } else vals[c].push(raw);
       }
       rows++;
     },
@@ -590,8 +591,11 @@ function pickStart(b, ncols, dl, nq) {
   }
   return -1;
 }
+let MIXC = null;
+// numbers back to their text, as the import worker's demote does (numText): a scaled decimal through formatScaled, any other through String; an empty cell (NaN) is empty
+function numTextCol(x, d) { const n = x.length, off = new Int32Array(n + 1); let buf = new Uint8Array(n * 8 + 32), at = 0; for (let i = 0; i < n; i++) { const v = x[i]; off[i] = at; if (v === v) { const tx = d ? formatScaled(v, d) : String(v); if (at + tx.length > buf.length) { const nb = new Uint8Array(buf.length * 2 + tx.length); nb.set(buf.subarray(0, at)); buf = nb; } for (let q = 0; q < tx.length; q++) buf[at++] = tx.charCodeAt(q); } } off[n] = at; return { bytes: buf.slice(0, at), start: off.subarray(0, n), end: off.subarray(1, n + 1) }; }
 async function parseSegment(m) {
-  await loadCore();
+  await loadCore(); MIXC = m.collect && m.headers ? new Set() : null;
   const { DelimitedParser, IngestError, cleanHeaders, TypeTracker, typedCell } = core;
   let file = m.file; const size = file.size, SL = 1048576;
   if (file.mem) { const mf = file; file = { size: mf.size, slice: (x, y) => ({ arrayBuffer: async () => { if (x < mf.base || (y > mf.base + mf.buf.byteLength && mf.base + mf.buf.byteLength < mf.size)) throw new Error('MEM_RANGE'); return mf.buf.slice(x - mf.base, Math.min(y, mf.base + mf.buf.byteLength) - mf.base); } }) }; }
@@ -655,8 +659,13 @@ async function parseSegment(m) {
   }
   if (!finished) { end = size; parser.feed(dec.decode(), true); }
   await flushOut();
+  const demotedCols = MIXC && MIXC.size ? [...MIXC] : null; MIXC = null;
+  if (demotedCols) for (const c of demotedCols) {   // the piece's chunks made before the switch: that column back to the file's text (decimals are kept scaled: 12.30 with 2 decimals is 1230)
+    const p = plan[c], d = p === true || p === 'f' ? 0 : p;
+    for (const ch of chunks) if (ch.cols && ArrayBuffer.isView(ch.cols[c])) ch.cols[c] = numTextCol(ch.cols[c], d);
+  }
   const snap = trackers ? trackers.map((x) => ({ n: x.n, empty: x.empty, int: x.int, num: x.num, bool: x.bool, date: x.date })) : null;
-  return { pad: padN, tru: truN, stray: strayN + ((F && F.stray) || 0), mixedCols: mixedCols ? [...mixedCols] : null, startPos: start, endPos: end, pieces, chunks, rows: rows + (F ? F.rows : 0), fast: F ? F.rows : 0, lines: parser.line - 1, header, sample, trackers: snap, eof: !finished };
+  return { pad: padN, tru: truN, stray: strayN + ((F && F.stray) || 0), mixedCols: mixedCols ? [...mixedCols] : null, demoted: demotedCols, startPos: start, endPos: end, pieces, chunks, rows: rows + (F ? F.rows : 0), fast: F ? F.rows : 0, lines: parser.line - 1, header, sample, trackers: snap, eof: !finished };
 }
 
 // Pack worker side (LFC-pack 0.7.0): pack one chunk of JSON lines into block bytes; the importer appends the results in order with pushPacked.
@@ -739,7 +748,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
       while (!quit && nextD < total) {
         if (nextD >= nextP + SEG_WINDOW + nh - 2) { await wait(); continue; }
         const k = nextD++, s = hdrEnd + k * SEGB, e = Math.min(file.size, s + SEGB);
-        done.set(k, await rpc(h, { file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), cancelled: !!(err && err.cancelled) })));
+        done.set(k, await rpc(h, { collect: !!(col && col.demote), file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), cancelled: !!(err && err.cancelled) })));
         signal();
       }
     };
@@ -750,13 +759,14 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
       let r = done.get(k); done.delete(k); nextP = k + 1; signal(); stop(job);
       if (r.error || r.startPos !== expect) {   // a guessed start sat inside quotes: parse this piece again from the verified spot
         t.redos = (t.redos || 0) + 1;
-        r = await rpc(redoOn(k), { file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) }));
+        r = await rpc(redoOn(k), { collect: !!(col && col.demote), file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) }));
         stop(job);
         // from a verified start: the file really has a text-like cell in a number column. A wide live table turns that column to text in place and reads the piece again; any other import starts over.
-        for (let g = 0; r.mixed && g < headers.length && col && col.demote && await col.demote(r.col); g++) { t.demotes = (t.demotes || 0) + 1; r = await rpc(redoOn(k), { file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!col.dup, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) })); stop(job); }
+        for (let g = 0; r.mixed && g < headers.length && col && col.demote && await col.demote(r.col); g++) { t.demotes = (t.demotes || 0) + 1; r = await rpc(redoOn(k), { collect: !!(col && col.demote), file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!col.dup, startAt: expect, hdrEnd, s: expect, e: Math.min(file.size, hdrEnd + (k + 1) * SEGB) }).catch((err) => ({ error: String(err && err.message || err) })); stop(job); }
         if (r.mixed) throw mixedErr(r.col);
         if (r.error || r.startPos !== expect) { serial = true; t.segWhy = 'k=' + k + ' ' + (r.error || ('start ' + r.startPos + ' expected ' + expect)); break; }
       }
+      if (r.demoted) for (const c of r.demoted) { if (!col.isText(c) && !(await col.demote(c))) throw mixedErr(c); t.demotes = (t.demotes || 0) + 1; t.pieceDemotes = (t.pieceDemotes || 0) + 1; }   // the piece made these columns text when it met a text-like cell: so does every chunk read before and after it
       for (const b of r.pieces) await packBytes(b);
       if (col) for (let q = 0; q < r.chunks.length; q++) await col.push(r.chunks[q], r.chunks2 && r.chunks2[q]);
       if (r.stray) t.stray = (t.stray || 0) + r.stray; if (r.pad) t.padN = (t.padN || 0) + r.pad; if (r.tru) t.truN = (t.truN || 0) + r.tru; if (r.mixedCols) for (const c of r.mixedCols) (t.mixedCols ||= new Set()).add(c); rows += r.rows; t.fastRows = (t.fastRows || 0) + (r.fast || 0); r.trackers.forEach((x, i) => agg[i].merge(x)); for (const rec of r.sample) if (sample.length < 20) sample.push(rec);
@@ -2496,7 +2506,7 @@ async function importOnce(m) {
           return true;
         };
         const release = () => { if (!held) return; held = false; for (const c of liveChunks) { if (cq.length && cqRows + c.n > 1024 && cqBytes >= WIDE_MIN) { const list = cq; cq = []; cqBytes = 0; cqRows = 0; blockQ.push(qAdd(list)); } cq.push(dupChunk(c)); cqBytes += c.bytes; cqRows += c.n; if (cqBytes >= colBlock && cqRows >= 256) { const list = cq; cq = []; cqBytes = 0; cqRows = 0; blockQ.push(qAdd(list)); } } pump(); };
-        col = { demote, release, begin: async (h) => { colHeaders = h; if (h.length > 128) { t.wide = true; if (!m.colBlockBytes) colBlock = 16777216; } },   /* wide tables: LFC-pack has a fixed cost per column per block, so fewer, larger blocks (measured on a 703-column table) */ get dup() { return !!liveChunks && !dupOff && qBytes < DUP_AHEAD; }, set dup(v) { dupOff = !v; }, push: async (c, c2) => { stop(job); if (liveChunks) { if (demoted.size) retext(c); liveChunks.push(c); pvStarts.push(pvStarts[pvStarts.length - 1] + c.n); if (pvOn) { try { pvTick(); } catch { pvOn = false; if (view && view.preview) { view = null; send('liveclosed', m.id, {}); } } } if (held) return; if (t.wide && cq.length && cqRows + c.n > 1024 && cqBytes >= WIDE_MIN) await sendCols(); if (!c2) c.pend = true; cq.push(c2 || { lazy: c, n: c.n, bytes: c.bytes }); } else cq.push(c); cqBytes += c.bytes; cqRows += c.n; if (cqBytes >= colBlock && cqRows >= (colHeaders.length > 128 ? 256 : 4096)) await sendCols(); } };
+        col = { demote, isText: (k) => demoted.has(k), release, begin: async (h) => { colHeaders = h; if (h.length > 128) { t.wide = true; if (!m.colBlockBytes) colBlock = 16777216; } },   /* wide tables: LFC-pack has a fixed cost per column per block, so fewer, larger blocks (measured on a 703-column table) */ get dup() { return !!liveChunks && !dupOff && qBytes < DUP_AHEAD; }, set dup(v) { dupOff = !v; }, push: async (c, c2) => { stop(job); if (liveChunks) { if (demoted.size) retext(c); liveChunks.push(c); pvStarts.push(pvStarts[pvStarts.length - 1] + c.n); if (pvOn) { try { pvTick(); } catch { pvOn = false; if (view && view.preview) { view = null; send('liveclosed', m.id, {}); } } } if (held) return; if (t.wide && cq.length && cqRows + c.n > 1024 && cqBytes >= WIDE_MIN) await sendCols(); if (!c2) c.pend = true; cq.push(c2 || { lazy: c, n: c.n, bytes: c.bytes }); } else cq.push(c); cqBytes += c.bytes; cqRows += c.n; if (cqBytes >= colBlock && cqRows >= (colHeaders.length > 128 ? 256 : 4096)) await sendCols(); } };
       }
       const take = (n) => { const out = new Uint8Array(n); let at = 0; while (at < n) { const p = parts[0], need = n - at; if (p.length <= need) { out.set(p, at); at += p.length; parts.shift(); } else { out.set(p.subarray(0, need), at); parts[0] = p.subarray(need); at = n; } } plen -= n; return out; };
       packBytes = async (bytes) => {
