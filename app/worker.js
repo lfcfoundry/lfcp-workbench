@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.11.29.1006 */
+/* build 2026.11.30.2203 */
 'use strict';
 importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
 
@@ -2131,7 +2131,7 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
 let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
-async function importWithEncoding(m) { if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
+async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
@@ -2726,7 +2726,9 @@ function scheduleWarm(m, total, delay) {
 // The next Save's file is made ready ahead, while the table is being looked at (OPFS create plus its sync handle took 31-41 ms of each Save on the owner's
 // Windows laptop, Firefox 161, stamp 0817 raw lines). The name is the one Save would pick. An unused one is closed and removed when the table changes.
 let nextSave = null;
+let noSaveAhead = false;   // import flag (tester link switch wbx={"noSaveAhead":true}): no Save file made ahead, and Save answers after its catalog write, as before 2026.11.30.2203
 function prepSave() {
+  if (noSaveAhead) return;
   if (!OPFS || !view || !view.name || (nextSave && nextSave.key === view.name)) return; dropNextSave();
   const name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc', p = store.create(name, true);
   const n = { key: view.name, name, p, ready: false }; p.then(() => { n.ready = true; }, () => {}); nextSave = n;
@@ -3634,7 +3636,7 @@ async function exportLfcp(m) {
     // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
     const blob = await store.file(name), v = await validate(name, count, blob);
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    catEdit((cat) => { cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }).catch(() => {});
+    const catP = catEdit((cat) => { cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }); if (noSaveAhead) await catP; else catP.catch(() => {});
     PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs

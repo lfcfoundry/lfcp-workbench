@@ -43,7 +43,7 @@ label{display:block;margin:4px 0}
 .key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 </style></head><body>
 <header><div class="in"><div class="tag">LFC Foundry tester</div><h1>LFCP Workbench against DuckDB</h1>
-<p>Races Workbench against DuckDB-WASM on this device, same files, taking turns, and draws the result as it goes. Measure only; nothing is sent anywhere. <span id="ver">version 2026.11.29.1006, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
+<p>Races Workbench against DuckDB-WASM on this device, same files, taking turns, and draws the result as it goes. Measure only; nothing is sent anywhere. <span id="ver">version 2026.11.30.2203, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
 <main><div class="in">
 <div class="bar"><button id="start" class="primary">Quick run<small>about 3 to 6 minutes</small></button><button id="startfull">Full run<small>about 3 times longer</small></button><button id="startpq">Parquet only<small>3 runs each, about 4 minutes</small></button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button><button id="save" disabled>Download<small>as .txt file</small></button></div>
 <div class="card"><div id="panel">Ready. Close other tabs and keep the screen on, then tap Quick run. The page fetches its test files itself (about 180 MB, once; the real-file races add about 36 MB).</div><div class="prog"><i id="bar"></i></div><div id="copied" role="status"></div></div>
@@ -171,13 +171,15 @@ const dataOf = { ecom: 'lt-ecom.csv', taxi: 'lt-taxi.csv', taxz: 'lt-taxi.zip', 
 async function dropData(keep) { try { const d = await navigator.storage.getDirectory(); for (const k in dataOf) { if (k === keep) continue; await d.removeEntry(dataOf[k]).catch(() => {}); await d.removeEntry(dataOf[k] + '.ok').catch(() => {}); } } catch (e) { /* none */ } }   // a small-storage browser keeps one test file at a time
 async function storageQuotaMB() { try { const e = await navigator.storage.estimate(); return Math.round((e.quota || 0) / 1048576); } catch (e) { return 0; } }
 // ---- Workbench: the app's own worker, the same messages as the app (import live, open, group, add column, filter, sort, summarize, Save) ----
+let wbLast = '';   // the last message type from the Workbench worker and when, printed when a run stalls
+const WBX = (() => { try { return JSON.parse(Q.get('wbx') || '{}'); } catch (e) { return {}; } })();   // a link switch: extra Workbench import flags, e.g. wbx={"noSaveAhead":true}
 async function wbRun(file, c, extra, chart) {
   // "usable first": like the app, the table is used as soon as the worker says it is read ('live'); the stored copy finishes in the background and its time is reported separately
   const w = new Worker('./wb/app/worker.js'); let seq = 0; const waiters = new Map(), steps = {}; let ecKey = '', liveWork = null, liveName = null, liveRes = null; const t00 = performance.now(); let storedAt = 0;
   const liveP = new Promise((r) => { liveRes = r; });
   const call = (msg) => new Promise((res) => { const id = 'j' + (++seq); waiters.set(id, res); w.postMessage(Object.assign({ id }, msg)); });
   const ok = (r) => { if (r.type === 'error' || r.type === 'cancelled') throw new Error(r.message || r.type); return r; };
-  w.onmessage = (e) => { const m = e.data || {};
+  w.onmessage = (e) => { const m = e.data || {}; wbLast = m.type + '@' + Math.round(performance.now() - t00) + 'ms';
     if (m.type === 'earlyChart') { if (m.key) ecKey = m.key; return; }
     if (['progress', 'preview', 'previewGrow', 'notice', 'liveclosed'].includes(m.type)) return;
     if (m.type === 'live') { if (!liveName) { liveName = m.name; steps.import = Math.round(performance.now() - t00); liveRes(m); if (chart && ecKey) liveWork = call({ type: 'groupby', key: ecKey, aggs: [{ fn: 'count' }], filters: {} }); } return; }   // the blue chart's count, as the page does
@@ -185,7 +187,7 @@ async function wbRun(file, c, extra, chart) {
   w.onerror = (e) => { for (const g of waiters.values()) g({ type: 'error', message: 'worker error: ' + (e.message || '?') }); };
   const T = async (name, f) => { if (ST) { ST.stage = 'Workbench ' + name; saveState(); } const s0 = performance.now(); const r = await f(); steps[name] = Math.round(performance.now() - s0); return r; };
   try {
-    const impP = call(Object.assign({ type: 'import', file, delimiter: 'auto', live: true }, extra || {})).then((r) => { storedAt = Math.round(performance.now() - t00); return r; });
+    ST.stage = 'Workbench import'; const impP = call(Object.assign({ type: 'import', file, delimiter: 'auto', live: true }, extra || {}, WBX)).then((r) => { storedAt = Math.round(performance.now() - t00); return r; });
     const first = await Promise.race([liveP, impP]);   // 'live' normally comes first; a file too big to keep answers 'done' only
     let dsName = liveName;
     if (!liveName) { const d0 = ok(first).dataset; dsName = d0.name; steps.import = storedAt; }
@@ -367,9 +369,9 @@ const FILES = { ecom: () => getEcom(), taxi: () => getTaxiCsv(), taxz: () => get
 async function runNext() {
   while (ST.idx < ST.jobs.length && !ST.stopped) {
     const job = ST.jobs[ST.idx]; curLabel = job.label; panel(); ST.cur = ST.idx; ST.stage = ''; saveState();   // marks the run as started: if the page dies mid-run (out of memory), the reload sees the mark and records that run as crashed
-    const watchdog = setTimeout(() => { ST.results.push({ i: ST.idx, err: 'stalled for more than ' + job.to + ' s' + (job.eng === 'thr' ? ' (last stage reached: ' + duckStage + ')' : '') + ', the page was reloaded and the test went on' }); ST.idx++; ST.last = job.label + ' FAILED (timeout)'; saveState(); location.reload(); }, (job.to || 420) * 1000);
+    const watchdog = setTimeout(() => { ST.results.push({ i: ST.idx, err: 'stalled for more than ' + job.to + ' s' + (job.eng === 'thr' ? ' (last stage reached: ' + duckStage + ')' : ' (last step: ' + (ST.stage || 'none') + (wbLast ? '; last Workbench message: ' + wbLast : '') + ')') + ', the page was reloaded and the test went on' }); ST.idx++; ST.last = job.label + ' FAILED (timeout)'; saveState(); location.reload(); }, (job.to || 420) * 1000);
     let res;
-    try { await wipe(); if (ST.low) await dropData(job.ds); const file = await FILES[job.ds](), c = CFG[job.ds]; const r = PQW[job.eng] ? await pqRun(PQW[job.eng][0], file, job.ds, PQW[job.eng][1]) : job.eng === 'wb' ? await wbRun(file, c, job.extra, job.chart) : await duckRunSafe(job.eng === 'thr' ? 'threaded' : 'base', file, c, job.extra); res = { i: ST.idx, r }; ST.last = job.label + ': ' + sec(r.total); }
+    try { ST.stage = 'clearing storage'; await wipe(); if (ST.low) await dropData(job.ds); ST.stage = 'getting the test file'; const file = await FILES[job.ds](), c = CFG[job.ds]; ST.stage = 'test file ready'; const r = PQW[job.eng] ? await pqRun(PQW[job.eng][0], file, job.ds, PQW[job.eng][1]) : job.eng === 'wb' ? await wbRun(file, c, job.extra, job.chart) : await duckRunSafe(job.eng === 'thr' ? 'threaded' : 'base', file, c, job.extra); res = { i: ST.idx, r }; ST.last = job.label + ': ' + sec(r.total); }
     catch (e) { res = { i: ST.idx, err: String(e && e.message || e).slice(0, 160) }; ST.last = job.label + ' FAILED ' + res.err; }
     clearTimeout(watchdog); ST.results.push(res); ST.idx++; saveState(); showReport(false);
     if (ST.idx < ST.jobs.length && !ST.stopped) { $('panel').textContent = 'Finished ' + job.label + '. Starting a fresh page for the next run...'; await sleep(400); location.reload(); return; }   // a page turn between runs: nothing is kept in memory from the run before
@@ -419,7 +421,10 @@ async function start(fullFlag, pqOnly) {
     }
   } catch (e) { $('panel').textContent = 'Could not get the test files: ' + (e && e.message || e) + '. Use the "my own files" box instead.'; $('panel').className = 'bad'; dl.on = false; busy(false); return; }
   if (!hasWiki && !hasExo && !hasPq2 && !rfSets.length) { $('panel').textContent = 'Tick at least one race, or pick a file.'; busy(false); return; }
-  const jobs = buildJobs(full, hasWiki, hasExo, hasPq2, pqSets, rfSets);
+  let jobs = buildJobs(full, hasWiki, hasExo, hasPq2, pqSets, rfSets);
+  if (Q.get('ds')) {   // a link switch for checking one dataset (ds=ecom): its Workbench runs only, each run twice in a row, with the 1006 Save fixes and without them (noSaveAhead), 90 s limit so a hang moves on
+    jobs = jobs.filter((j) => j.ds === Q.get('ds') && j.eng === 'wb' && !/^so-/.test(j.grp || '')).flatMap((j) => [Object.assign({}, j, { to: 90, label: j.label + ' [Save fixes on]' }), Object.assign({}, j, { to: 90, label: j.label + ' [Save fixes off]', grp: (j.grp || '') + '-sfoff', extra: Object.assign({}, j.extra || {}, { noSaveAhead: true }) })]);
+  }
   ST = { running: true, full, jobs, results: [], idx: 0, t0: Date.now(), tRace: Date.now(), wTot: jobs.reduce((a, j) => a + j.w, 0), stopped: false, ua: navigator.userAgent, cores: navigator.hardwareConcurrency, mem: navigator.deviceMemory, threaded: threadedOk, ver: document.getElementById('ver').textContent, last: '', low, qmb, skipped };
   saveState(); $('stop').disabled = false; await runNext();
 }
