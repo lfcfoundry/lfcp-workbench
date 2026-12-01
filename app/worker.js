@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.11.30.2203 */
+/* build 2026.11.30.2258 */
 'use strict';
 importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
 
@@ -2618,10 +2618,12 @@ async function importOnce(m) {
     if (view && view.live && view.name === name) { try { const f2 = await store.file(name), R2 = await LfcPack.open(f2); const L0 = view.live; Object.assign(view, { dictCols: keptDict.get(name) || null, R: R2, f: f2, flat: isFlatFile(R2), live: null }); liveChunks = null; if (m.keepText !== false && !(self.navigator && self.navigator.deviceMemory && self.navigator.deviceMemory < 8) && L0 && L0.keepText) { try { view.liveT = L0.keepText(view); } catch { view.liveT = null; } } textFromChunks(view); } catch { /* keep reading the kept columns */ } }   // the saved file takes over from the kept columns (same rows, same order)
     if (NOQ && (t.stray || t.padN || t.truN)) { const bits = []; if (t.stray) bits.push('some cells held a quote mark inside plain text, so they were read as written'); if (t.padN) bits.push(t.padN + ' short row' + (t.padN === 1 ? ' was' : 's were') + ' filled with empty cells'); if (t.truN) bits.push(t.truN + ' row' + (t.truN === 1 ? ' had' : 's had') + ' more cells than the header, and the extra cells were left out'); send('notice', m.id, { text: bits[0].charAt(0).toUpperCase() + bits.join('; ').slice(1) + '.' }); }
     else if (t.stray && !m.normalized) send('notice', m.id, { text: 'Some cells held a quote mark inside plain text, so they were read as written.' });   // nothing is rewritten on this path: the notice says only what happened
+    if (storingCopy) { storingCopy = false; setTimeout(prepSave, 0); }
     send('done', m.id, { dataset: { name, source: file.name, rows, bytes: outBytes, storage: STORAGE, delimiter: delimiter === '\t' ? 'TAB' : delimiter, columns: cols, sample, validation: v, ms: Math.round(performance.now() - t0), timing: { readMs: Math.round(t.readMs), parseMs: Math.round(t.parseMs), packMs: Math.round(t.packMs), writeMs: Math.round(t.writeMs), pieces: (res && res.pieces) || 0, redos: t.redos || 0, fastRows: t.fastRows || 0, columns: !!t.cols }, plan: plan ? plan.map(Boolean) : null, parallel: !!helper || !!(res && res.pieces), segmented: !!(res && res.pieces), serialTail: !!t.serialTail, redos: t.redos || 0, segWhy: t.segWhy } });
     if (tsJobs) { const jobs = tsJobs; setTimeout(async () => { for (const [v, nm, L] of jobs) { await yieldNow(); if (view !== v || (v.tsCache && v.tsCache.has(nm))) continue; try { (v.tsCache ||= new Map()).set(nm, L.tsColumn(nm)); } catch { /* Save parses the text instead */ } } if (view === jobs[0][0] && view.liveT) { try { await view.liveT.L.slim(view.liveT); } catch { view.liveT = null; } } }, 0); }
     else if (view && view.liveT && view.name === name) { const v = view; setTimeout(async () => { if (view === v && v.liveT) { try { await v.liveT.L.slim(v.liveT); } catch { v.liveT = null; } } }, 0); }   // the kept text is copied out of the chunk buffers once the import has answered
   } catch (err) {
+    storingCopy = false;
     if (view && (view.live || view.preview) && view.name === name) { view = null; spareDrop(); send('liveclosed', m.id, {}); }
     if (writable && !closed) { try { await writable.abort(); } catch {} }
     if (name) await store.remove(name);
@@ -2726,9 +2728,10 @@ function scheduleWarm(m, total, delay) {
 // The next Save's file is made ready ahead, while the table is being looked at (OPFS create plus its sync handle took 31-41 ms of each Save on the owner's
 // Windows laptop, Firefox 161, stamp 0817 raw lines). The name is the one Save would pick. An unused one is closed and removed when the table changes.
 let nextSave = null;
-let noSaveAhead = false;   // import flag (tester link switch wbx={"noSaveAhead":true}): no Save file made ahead, and Save answers after its catalog write, as before 2026.11.30.2203
+let storingCopy = false;   // an import is still storing its copy: no file is made ahead, and a Save then takes exactly the pre-1006 path (own file, answer after the catalog write)
+let noSaveAhead = false;   // import flag (tester link switch wbx={"noSaveAhead":true}): no Save file made ahead, and Save answers after its catalog write, as before 2026.11.30.2258
 function prepSave() {
-  if (noSaveAhead) return;
+  if (noSaveAhead || storingCopy) return;
   if (!OPFS || !view || !view.name || (nextSave && nextSave.key === view.name)) return; dropNextSave();
   const name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc', p = store.create(name, true);
   const n = { key: view.name, name, p, ready: false }; p.then(() => { n.ready = true; }, () => {}); nextSave = n;
@@ -2973,7 +2976,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     },
   };
   view = { name, R: null, f: null, total: rows, rows: null, columns: colsMeta, indices: null, filtered: false, cols: nums, flat: true, cache: new Map(), live: L };
-  setTimeout(prepSave, 0);   // the table is usable now: the Save file is asked for at once (Firefox queues it behind the import's own storage calls; asked at the first query it took up to 266 ms on H4)
+  storingCopy = true;   // the table is usable now; the next Save's file is asked for when the stored copy is done (made during the storing, a Save on the owner's Ryzen, Firefox 161, hung or crashed in 4 of 6 e-commerce runs, tester 2203): the Save file is asked for at once (Firefox queues it behind the import's own storage calls; asked at the first query it took up to 266 ms on H4)
   send('live', id, { name, total: rows, columns: colsMeta });
   if (sharedOk() && rows <= SHARED_MAX_ROWS && !self.__noSpare) setTimeout(() => spareStart(L), 0);   // spare helpers (a quarter of the threads, up to 4) made ready for a parallel Save while the table is live
   if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); setTimeout(step, 0); } }; setTimeout(step, 0); }
@@ -3547,7 +3550,8 @@ async function exportLfcp(m) {
     const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     // a file made ahead that is still waiting behind the import's own storage calls is not waited for (Firefox H4: up to 459 ms): Save makes its own, as before
-    PH.warm = Math.round(performance.now() - t0); if (nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } if (!writable) writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
+    const oldPath = storingCopy;   // a Save while the import still stores its copy: no made-ahead file (there is none), answer after the catalog write, as before 1006
+    PH.warm = Math.round(performance.now() - t0); if (!oldPath && nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } if (!writable) writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
@@ -3636,7 +3640,7 @@ async function exportLfcp(m) {
     // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
     const blob = await store.file(name), v = await validate(name, count, blob);
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    const catP = catEdit((cat) => { cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }); if (noSaveAhead) await catP; else catP.catch(() => {});
+    const catP = catEdit((cat) => { cat.push({ name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE }); return cat; }); if (noSaveAhead || oldPath) await catP; else catP.catch(() => {});
     PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
