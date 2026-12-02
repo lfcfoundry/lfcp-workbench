@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const { hasCellFailure } = require('./cell-status.cjs');
 
 const root = path.resolve(process.env.TCR_ROOT || '/tmp/tcr');
 const tag = process.env.GATE_TAG || `${Date.now()}_${process.pid}`;
@@ -59,12 +60,16 @@ const gotoTimeout = Number(process.env.PW_GOTO_TIMEOUT_MS || 30000);
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    console.log(fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : 'No event log was created.');
+    const eventText = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+    console.log(eventText || 'No event log was created.');
     if (!complete) {
       const message = `RUNNER_TIMEOUT after ${waitMs} ms; event log preserved at ${logFile}`;
       console.error(message);
       fs.appendFileSync(browserLog, message + '\n');
       process.exitCode = 124;
+    } else if (hasCellFailure(eventText)) {
+      console.error(`CELL_FAILED; event log preserved at ${logFile}`);
+      process.exitCode = 1;
     }
   } catch (error) {
     console.error('RUNNER_ERROR', error.stack || error.message || error);

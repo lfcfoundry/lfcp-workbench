@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { buildPathMap, getRoots } = require('./setup-gate.cjs');
 const { createServer, parseArgs } = require('./ffserve.cjs');
+const { hasCellFailure } = require('./cell-status.cjs');
 
 function rawRequest(port, method, requestPath, body) {
   return new Promise((resolve, reject) => {
@@ -36,6 +37,12 @@ test('maps exact baseline and candidate arms to both documented roots', () => {
     logFile: '/tmp/fd/run.jsonl',
     csvFile: '/tmp/tcr/site2/h4.txt'
   });
+});
+
+test('distinguishes an ended failed cell from a successful cell', () => {
+  assert.equal(hasCellFailure('{"END":1,"cellOk":false,"importType":"error"}\n'), true);
+  assert.equal(hasCellFailure('{"END":1,"cellOk":true,"importType":"done"}\n'), false);
+  assert.equal(hasCellFailure('{"END":1}\n'), false);
 });
 
 test('WebKit server serves site files, the explicit CSV, and appends runner logs on loopback', async (t) => {

@@ -15,10 +15,10 @@ const blob=await (await fetch('/ecom.csv')).blob();
 const file=new File([blob],'ecom.csv');
 const T0=performance.now();
 const w=new Worker('/'+(q.get('wb')||'wb')+'/app/worker.js');
-let seq=0,ecKey='',liveRes;
+let seq=0,ecKey='',liveRes,importId='',cellFailed=false;
 const wt=new Map();
 const liveP=new Promise((resolve)=>{liveRes=resolve});
-const call=(m)=>new Promise((resolve)=>{const id='j'+(++seq);wt.set(id,resolve);w.postMessage(Object.assign({id},m))});
+const call=(m)=>new Promise((resolve)=>{const id='j'+(++seq);if(m.type==='import')importId=id;wt.set(id,resolve);w.postMessage(Object.assign({id},m))});
 let lw=null;
 w.onmessage=(e)=>{
  const m=e.data||{};
@@ -27,7 +27,8 @@ w.onmessage=(e)=>{
   return;
  }
  if(m.type==='earlyChart'){if(m.key)ecKey=m.key;return}
- if(['progress','preview','previewGrow','notice','liveclosed'].includes(m.type))return;
+ if(m.type==='progress'&&m.id===importId){post({importProgress:true,at:new Date().toISOString(),elapsedMs:Math.round(performance.now()-T0),bytes:m.bytes,total:m.total,rows:m.rows});return}
+ if(['preview','previewGrow','notice','liveclosed'].includes(m.type))return;
  if(m.type==='live'){
   liveRes(m);post({liveMs:Math.round(performance.now()-T0)});
   if(!q.get('nochart')&&ecKey)lw=call({type:'groupby',key:ecKey,aggs:[{fn:'count'}],filters:{}}).then((r)=>post({lw:r.type,msg:r.message,ecKey}));
@@ -45,6 +46,7 @@ const operations=(async()=>{
  const timed=async(name,fn)=>{
   const started=performance.now();
   const result=await fn();
+  if(result&&result.type==='error')cellFailed=true;
   await post({step:name,ms:Math.round(performance.now()-started),type:result&&result.type,msg:result&&result.message});
   return result;
  };
@@ -59,11 +61,13 @@ const operations=(async()=>{
 
 const candidate=q.get('wb')==='bw_new';
 const flags=candidate?{__saveAheadTest:true,__saveAheadDuringCopy:true}:{};
+await post({importStarted:true,at:new Date().toISOString()});
 const imp=call(Object.assign({type:'import',file,delimiter:'auto',live:true},flags));
 const result=await imp;
+if(result.type!=='done')cellFailed=true;
 await post({doneMs:Math.round(performance.now()-T0),imp:result.type,msg:result.message,stack:result.stack,ecKey});
 if(result.type!=='done')liveRes({failed:true});
 await operations;
 if(lw)await lw;
-await post({END:1});
+await post({END:1,cellOk:!cellFailed,importType:result.type});
 </script>

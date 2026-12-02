@@ -48,3 +48,7 @@ if [ "$complete" -ne 1 ]; then
   echo "RUNNER_TIMEOUT tag=$tag seconds=$timeout_s; event log=$log browser log=$browser_log server log=$server_log" >&2
   exit 124
 fi
+if grep -q '"cellOk":false' "$log"; then
+  echo "CELL_FAILED tag=$tag; event log=$log browser log=$browser_log server log=$server_log" >&2
+  exit 1
+fi
