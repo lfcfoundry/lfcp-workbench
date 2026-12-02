@@ -1,18 +1,69 @@
-<!doctype html><script type="module">
-const q=new URLSearchParams(location.search);const post=(o)=>fetch('/post',{method:'POST',body:JSON.stringify(o)});
-const zip=q.get('zip');const blob=await (await fetch(zip?'/ecom.csv':'/ecom.csv')).blob();const file=new File([blob],zip?'taxi.zip':'taxi.csv');const T0=performance.now();
-const w=new Worker('/'+(q.get('wb')||'wb')+'/app/worker.js');let seq=0;const wt=new Map();let ecKey='',liveRes;const liveP=new Promise(r=>liveRes=r);
-const call=(m)=>new Promise(r=>{const id='j'+(++seq);wt.set(id,r);w.postMessage(Object.assign({id},m))});
+<!doctype html><link rel="icon" href="data:,"><script type="module">
+const q=new URLSearchParams(location.search);
+let eventQueue=Promise.resolve();
+const post=(o)=>{
+ eventQueue=eventQueue.then(()=>fetch('/post',{method:'POST',body:JSON.stringify(o)}));
+ return eventQueue;
+};
+window.addEventListener('error',(event)=>{post({pageError:event.message,source:event.filename,line:event.lineno});});
+window.addEventListener('unhandledrejection',(event)=>{post({unhandledRejection:String(event.reason&&event.reason.stack||event.reason)});});
+const originalConsoleError=console.error.bind(console);
+console.error=(...args)=>{post({consoleError:args.map((arg)=>String(arg&&arg.stack||arg)).join(' ').slice(0,2000)});originalConsoleError(...args);};
+const originalConsoleWarn=console.warn.bind(console);
+console.warn=(...args)=>{post({consoleWarning:args.map(String).join(' ').slice(0,2000)});originalConsoleWarn(...args);};
+const blob=await (await fetch('/ecom.csv')).blob();
+const file=new File([blob],'ecom.csv');
+const T0=performance.now();
+const w=new Worker('/'+(q.get('wb')||'wb')+'/app/worker.js');
+let seq=0,ecKey='',liveRes;
+const wt=new Map();
+const liveP=new Promise((resolve)=>{liveRes=resolve});
+const call=(m)=>new Promise((resolve)=>{const id='j'+(++seq);wt.set(id,resolve);w.postMessage(Object.assign({id},m))});
 let lw=null;
-w.onmessage=(e)=>{const m=e.data||{};if(m.type==='saveAheadTestEvent'){if(m.paused)w.postMessage({type:'__saveAheadTestContinue',stage:m.stage});return}if(m.type==='earlyChart'){if(m.key)ecKey=m.key;return}if(['progress','preview','previewGrow','notice','liveclosed'].includes(m.type))return;
- if(m.type==='live'){liveRes(m);post({liveMs:Math.round(performance.now()-T0)});if(!q.get('nochart')&&ecKey)lw=call({type:'groupby',key:ecKey,aggs:[{fn:'count'}],filters:{}}).then(r=>post({lw:r.type,msg:r.message,ecKey}));return}
- const g=wt.get(m.id);if(g){wt.delete(m.id);g(m)}};
+w.onmessage=(e)=>{
+ const m=e.data||{};
+ if(m.type==='saveAheadTestEvent'){
+  if(m.paused)w.postMessage({type:'__saveAheadTestContinue',stage:m.stage});
+  return;
+ }
+ if(m.type==='earlyChart'){if(m.key)ecKey=m.key;return}
+ if(['progress','preview','previewGrow','notice','liveclosed'].includes(m.type))return;
+ if(m.type==='live'){
+  liveRes(m);post({liveMs:Math.round(performance.now()-T0)});
+  if(!q.get('nochart')&&ecKey)lw=call({type:'groupby',key:ecKey,aggs:[{fn:'count'}],filters:{}}).then((r)=>post({lw:r.type,msg:r.message,ecKey}));
+  return;
+ }
+ const resolve=wt.get(m.id);
+ if(resolve){wt.delete(m.id);resolve(m)}
+};
 w.onerror=(e)=>post({werr:e.message});
-const CF={derive:{source:'tpep_pickup_datetime',fn:'hour',name:'hour'},f:{payment_type:'=1',trip_distance:'>=5'},sort:{col:'tip_amount',dir:'desc'},key:'PULocationID',aggs:[{fn:'count'}]};
-(async()=>{const m=await liveP;const T=async(n,f)=>{const t=performance.now();const r=await f();await post({step:n,ms:Math.round(performance.now()-t),type:r&&r.type,msg:r&&r.message});return r};
- await T('open',()=>call({type:'open',name:m.name}));await T('sf',()=>call({type:'groupby',key:CF.key,aggs:CF.aggs,filters:{}}));await T('derive',()=>call(Object.assign({type:'derive'},CF.derive)));
- await T('filter',()=>call({type:'query',filters:CF.f,sort:null}));await T('sort',()=>call({type:'query',filters:CF.f,sort:CF.sort}));await T('sum',()=>call({type:'groupby',key:CF.key,aggs:CF.aggs,filters:{}}));await T('save',()=>call({type:'exportLfcp'}));})();
-const gateCandidate=q.get('wb')==='bw_new', importFlags=gateCandidate?{__saveAheadTest:true,__saveAheadDuringCopy:true}:{};const imp=call(Object.assign({type:'import',file,delimiter:'auto',live:true},importFlags));
-const r=await imp;await post({doneMs:Math.round(performance.now()-T0),imp:r.type,msg:r.message,stack:r.stack,ecKey});
-if(lw)await lw;await post({END:1});
+
+const CF={derive:{source:'InvoiceDate',fn:'hour',name:'hour'},f:{Quantity:'>=5'},sort:{col:'UnitPrice',dir:'desc'},key:'Country',aggs:[{fn:'count'}]};
+const operations=(async()=>{
+ const m=await liveP;
+ if(m&&m.failed)return;
+ const timed=async(name,fn)=>{
+  const started=performance.now();
+  const result=await fn();
+  await post({step:name,ms:Math.round(performance.now()-started),type:result&&result.type,msg:result&&result.message});
+  return result;
+ };
+ await timed('open',()=>call({type:'open',name:m.name}));
+ await timed('sf',()=>call({type:'groupby',key:CF.key,aggs:CF.aggs,filters:{}}));
+ await timed('derive',()=>call(Object.assign({type:'derive'},CF.derive)));
+ await timed('filter',()=>call({type:'query',filters:CF.f,sort:null}));
+ await timed('sort',()=>call({type:'query',filters:CF.f,sort:CF.sort}));
+ await timed('sum',()=>call({type:'groupby',key:CF.key,aggs:CF.aggs,filters:{}}));
+ await timed('save',()=>call({type:'exportLfcp'}));
+})();
+
+const candidate=q.get('wb')==='bw_new';
+const flags=candidate?{__saveAheadTest:true,__saveAheadDuringCopy:true}:{};
+const imp=call(Object.assign({type:'import',file,delimiter:'auto',live:true},flags));
+const result=await imp;
+await post({doneMs:Math.round(performance.now()-T0),imp:result.type,msg:result.message,stack:result.stack,ecKey});
+if(result.type!=='done')liveRes({failed:true});
+await operations;
+if(lw)await lw;
+await post({END:1});
 </script>

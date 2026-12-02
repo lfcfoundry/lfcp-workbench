@@ -9,8 +9,13 @@ const { createGunzip } = require('zlib');
 
 const HARNESS = __dirname;
 const REPO = path.resolve(HARNESS, '../..');
-const TCR = '/tmp/tcr';
-const FD = '/tmp/fd';
+function getRoots(env = process.env) {
+  return {
+    tcr: path.resolve(env.TCR_ROOT || '/tmp/tcr'),
+    fd: path.resolve(env.FD_ROOT || '/tmp/fd')
+  };
+}
+const { tcr: TCR, fd: FD } = getRoots();
 const MAX_BUFFER = 256 * 1024 * 1024;
 
 function buildPathMap(tcrRoot = TCR, fdRoot = FD) {
@@ -94,7 +99,7 @@ async function setup(baseRef, candidateRef) {
   const base = resolveCommit(repo, baseRef);
   const candidate = resolveCommit(repo, candidateRef);
   if (fs.existsSync(TCR) || fs.existsSync(FD)) {
-    throw new Error('Refusing to replace /tmp/tcr or /tmp/fd; inspect and preserve existing contents.');
+    throw new Error('Refusing to replace a configured output root; choose new TCR_ROOT and FD_ROOT paths that do not exist.');
   }
 
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'lfcp-wb-gate-'));
@@ -178,4 +183,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildPathMap, resolveCommit };
+module.exports = { buildPathMap, getRoots, resolveCommit };

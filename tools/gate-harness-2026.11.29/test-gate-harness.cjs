@@ -4,7 +4,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { buildPathMap } = require('./setup-gate.cjs');
+const { buildPathMap, getRoots } = require('./setup-gate.cjs');
 const { createServer, parseArgs } = require('./ffserve.cjs');
 
 function rawRequest(port, method, requestPath, body) {
@@ -22,6 +22,9 @@ function rawRequest(port, method, requestPath, body) {
 }
 
 test('maps exact baseline and candidate arms to both documented roots', () => {
+  assert.deepEqual(getRoots({ TCR_ROOT: '/tmp/unique-tcr', FD_ROOT: '/tmp/unique-fd' }), {
+    tcr: '/tmp/unique-tcr', fd: '/tmp/unique-fd'
+  });
   const paths = buildPathMap('/tmp/tcr', '/tmp/fd');
   assert.deepEqual(paths, {
     bw_old: { tcr: '/tmp/tcr/site2/bw_old', fd: '/tmp/fd/site/bw_old' },

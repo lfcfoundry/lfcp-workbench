@@ -1,6 +1,6 @@
 # LFCP Workbench three-browser gate
 
-This repository-owned harness compares two exact Workbench commits using the same local data and browser versions. Its final output roots are `/tmp/tcr` and `/tmp/fd`; it uses and removes a temporary staging directory under `/tmp`. It never edits a checkout, downloads data, or changes app files. It refuses to replace either output tree if it already exists.
+This repository-owned harness compares two exact Workbench commits using the same local data and browser versions. By default its output roots are `/tmp/tcr` and `/tmp/fd`; set `TCR_ROOT` and `FD_ROOT` to new, unique paths to keep earlier builds, data, and logs untouched. It uses and removes only a temporary staging directory under `/tmp`. It never edits a checkout, downloads data, or changes app files. Setup refuses to replace either configured output tree if it already exists.
 
 ## Requirements
 
@@ -17,8 +17,11 @@ Refresh refs before setup. Pass full commit SHAs, not moving branch names. For P
 git fetch origin main
 BASE=$(git rev-parse origin/main)
 CANDIDATE=$(git rev-parse HEAD)
-node tools/gate-harness-2026.11.29/setup-gate.cjs "$BASE" "$CANDIDATE"
+TCR_ROOT=/tmp/tcr-pr207-unique FD_ROOT=/tmp/fd-pr207-unique \
+  node tools/gate-harness-2026.11.29/setup-gate.cjs "$BASE" "$CANDIDATE"
 ```
+
+Choose two new paths for each setup; do not remove, rename, or reuse existing roots. The same environment variables select roots for all shell runners and `wkrun.py`. The setup script copies its current harness files and pages into those roots, so no manual page placement is needed.
 
 `setup-gate.cjs` archives `app/`, `src/` and `vendor/` from those exact commits into:
 
@@ -65,6 +68,19 @@ fish -c 'source ~/.config/fish/conf.d/lfcfoundry-js-modules.fish; env FIREFOX_PA
 ```
 
 `wkrun.py` launches `ffserve.cjs` with `(port, site-root, log-file, CSV-file)`. The server binds only to `127.0.0.1`; it serves static files only from the real path under the supplied site root, maps `/data.csv` to the explicitly supplied CSV file, and appends page POSTs to the supplied log. It does not enable CORS or expose arbitrary local paths.
+
+For an e-commerce-only diagnostic, run `diagnose-ecom.sh` from this checkout after setup. It runs Chromium and Firefox sequentially, first with a short smoke configuration if requested, then with A/A and alternating A/B rounds. A/A repeats the guarded baseline; A/B alternates the guarded baseline and candidate. Each cell gets unique event, browser, and server logs; existing logs are opened exclusively or appended only within that cell. Chromium captures page console errors, page errors, failed requests, and HTTP errors. Firefox's page records console errors/warnings, uncaught errors, rejected promises, and worker errors into the event log; the runner also preserves Firefox stdout/stderr. The server records each HTTP method, path, status, and response size. Missing `END` is an explicit nonzero timeout, and incomplete event logs are retained.
+
+```sh
+TCR_ROOT=/tmp/tcr-pr207-unique \
+  BROWSERS=chromium AA_ROUNDS=0 AB_ROUNDS=1 PW_WAIT_MS=30000 \
+  RUN_TIMEOUT_SECS=30 bash tools/gate-harness-2026.11.29/diagnose-ecom.sh
+TCR_ROOT=/tmp/tcr-pr207-unique \
+  BROWSERS=firefox AA_ROUNDS=0 AB_ROUNDS=1 RUN_TIMEOUT_SECS=30 \
+  bash tools/gate-harness-2026.11.29/diagnose-ecom.sh
+```
+
+For the full e-commerce diagnostic, leave `AA_ROUNDS=4` and `AB_ROUNDS=4` (the defaults). To stop at the first incomplete cell, keep `STOP_ON_INCOMPLETE=1` (the default). These diagnostics do not replace the full three-browser gate or an owner-device run.
 
 The gate's original cloud scripts were written for older browser versions. A run on newer installed browsers is valid as a same-version comparison when both arms use those exact executables, but timing remains specific to those versions and this machine. If a runner rejects an installed version or a check fails, report that result as a diagnostic; do not call the gate passed.
 
