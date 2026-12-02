@@ -7,6 +7,7 @@ const test = require('node:test');
 const { buildPathMap, getRoots } = require('./setup-gate.cjs');
 const { createServer, parseArgs } = require('./ffserve.cjs');
 const { hasCellFailure } = require('./cell-status.cjs');
+const { gitBlobSha1, instrumentWorker } = require('./instrument-baseline-worker.cjs');
 
 function rawRequest(port, method, requestPath, body) {
   return new Promise((resolve, reject) => {
@@ -43,6 +44,31 @@ test('distinguishes an ended failed cell from a successful cell', () => {
   assert.equal(hasCellFailure('{"END":1,"cellOk":false,"importType":"error"}\n'), true);
   assert.equal(hasCellFailure('{"END":1,"cellOk":true,"importType":"done"}\n'), false);
   assert.equal(hasCellFailure('{"END":1}\n'), false);
+});
+
+test('instruments only a diagnostic copy with import finalization stage errors', () => {
+  const baseline = fs.readFileSync(path.resolve(__dirname, '../../app/worker.js'));
+  const source = baseline.toString('utf8');
+  const diagnostic = instrumentWorker(source);
+  assert.equal(gitBlobSha1(baseline), gitBlobSha1(Buffer.from(source)));
+  assert.equal(diagnostic.includes('__pr207CaptureImportStage(__pr207Stage, err)'), true);
+  const stages = ['packing-finish', 'file-write', 'file-close', 'validation', 'catalog-update', 'reopen-file', 'reopen-lfcp', 'reopen-view'];
+  let last = -1;
+  for (const stage of stages) {
+    assert.ok(diagnostic.includes("__pr207Stage = '" + stage + "'"), 'missing diagnostic stage ' + stage);
+    const position = diagnostic.indexOf("__pr207Stage = '" + stage + "'");
+    assert.ok(position > last, 'diagnostic stage order changed at ' + stage);
+    last = position;
+  }
+  assert.equal(source.includes('__pr207CaptureImportStage'), false);
+});
+
+test('timestamps page and worker startup errors in the e-commerce diagnostic page', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, 't_ec.html'), 'utf8');
+  assert.match(page, /workerStart:\{url:workerUrl,at:new Date\(\)\.toISOString\(\),elapsedMs:/);
+  assert.match(page, /workerCreateError:\{url:workerUrl,message:/);
+  assert.match(page, /pageError:event\.message,source:event\.filename,line:event\.lineno,at:new Date\(\)\.toISOString\(\),elapsedMs:/);
+  assert.match(page, /w.onerror=\(e\)=>post\(\{werr:e\.message,source:e\.filename,line:e\.lineno,column:e\.colno,at:/);
 });
 
 test('WebKit server serves site files, the explicit CSV, and appends runner logs on loopback', async (t) => {

@@ -71,6 +71,24 @@ fish -c 'source ~/.config/fish/conf.d/lfcfoundry-js-modules.fish; env FIREFOX_PA
 
 For an e-commerce-only diagnostic, run `diagnose-ecom.sh` from this checkout after setup. It runs Chromium and Firefox sequentially, first with a short smoke configuration if requested, then with A/A and alternating A/B rounds. A/A repeats the guarded baseline; A/B alternates the guarded baseline and candidate. Each cell gets unique event, browser, and server logs; existing logs are opened exclusively or appended only within that cell. The page records timestamped import progress and marks a cell failed if import or an operation returns an error. Chromium captures page console errors, page errors, failed requests, and HTTP errors. Firefox's page records console errors/warnings, uncaught errors, rejected promises, and worker errors into the event log; the runner also preserves Firefox stdout/stderr. The server records each HTTP method, path, status, and response size. Missing `END` is an explicit nonzero timeout; a completed but failed cell also exits nonzero, and both kinds of event logs are retained.
 
+For a single Firefox baseline cell where an import error or wait needs stage detail, instrument a separate copy of the exact baseline worker inside a new temporary root. Do not overwrite `worker.js`:
+
+```sh
+BASELINE_BLOB=$(git rev-parse "$BASE:app/worker.js")
+node tools/gate-harness-2026.11.29/instrument-baseline-worker.cjs \
+  "$TCR_ROOT/site2/bw_old/app/worker.js" \
+  "$TCR_ROOT/site2/bw_old/app/worker.diagnostic.js" \
+  "$BASELINE_BLOB"
+TCR_ROOT="$TCR_ROOT" RUN_TIMEOUT_SECS=90 FIREFOX_PATH=/usr/bin/firefox \
+  GATE_LOG_FILE="$TCR_ROOT/worker-stage-firefox.txt" \
+  GATE_SERVER_LOG="$TCR_ROOT/worker-stage-server.jsonl" \
+  BROWSER_LOG="$TCR_ROOT/worker-stage-browser.log" \
+  bash "$TCR_ROOT/run2e.sh" firefox worker-stage-firefox \
+  'wb=bw_old&diagworker=1&nochart=1'
+```
+
+The script verifies the source blob against the selected baseline, writes only an adjacent `worker.diagnostic.js` beneath the system temp root, and labels failures around pack finish, write, close, validation, catalog update, and saved-file reopen. Each stage event includes the error message and stack. The e-commerce page separately timestamps page errors, worker construction, worker startup errors, and worker errors. If the worker request never reaches the server and no import-stage event is recorded, the trace has not entered the instrumented import path; retain that as an unresolved startup failure rather than attributing it to finalization.
+
 ```sh
 TCR_ROOT=/tmp/tcr-pr207-unique \
   BROWSERS=chromium AA_ROUNDS=0 AB_ROUNDS=1 PW_WAIT_MS=30000 \
