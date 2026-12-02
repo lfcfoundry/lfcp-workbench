@@ -1,0 +1,78 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { buildPathMap } = require('./setup-gate.cjs');
+const { createServer, parseArgs } = require('./ffserve.cjs');
+
+function rawRequest(port, method, requestPath, body) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port, method, path: requestPath, agent: false, headers: { Connection: 'close' } }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    request.on('error', reject);
+    request.setTimeout(3000, () => request.destroy(new Error('request timed out: ' + method + ' ' + requestPath)));
+    if (body != null) request.write(body);
+    request.end();
+  });
+}
+
+test('maps exact baseline and candidate arms to both documented roots', () => {
+  const paths = buildPathMap('/tmp/tcr', '/tmp/fd');
+  assert.deepEqual(paths, {
+    bw_old: { tcr: '/tmp/tcr/site2/bw_old', fd: '/tmp/fd/site/bw_old' },
+    bw_new: { tcr: '/tmp/tcr/site2/bw_new', fd: '/tmp/fd/site/bw_new' }
+  });
+  assert.deepEqual(parseArgs(['4612', '/tmp/fd/site', '/tmp/fd/run.jsonl', '/tmp/tcr/site2/h4.txt']), {
+    port: 4612,
+    siteRoot: '/tmp/fd/site',
+    logFile: '/tmp/fd/run.jsonl',
+    csvFile: '/tmp/tcr/site2/h4.txt'
+  });
+});
+
+test('WebKit server serves site files, the explicit CSV, and appends runner logs on loopback', async (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lfcp-wb-gate-test-'));
+  const site = path.join(temp, 'site');
+  const sibling = path.join(temp, 'site-sibling');
+  fs.mkdirSync(site);
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(site, 'wt.html'), 'gate-page');
+  fs.writeFileSync(path.join(sibling, 'secret.txt'), 'outside');
+  const csv = path.join(temp, 'ecom.csv');
+  const log = path.join(temp, 'run.jsonl');
+  fs.writeFileSync(csv, 'a,b\n1,2\n');
+  fs.writeFileSync(log, '');
+  try { fs.symlinkSync(path.join(sibling, 'secret.txt'), path.join(site, 'linked-secret.txt')); } catch (error) {
+    fs.rmSync(temp, { recursive: true, force: true });
+    throw error;
+  }
+
+  const server = createServer({ siteRoot: site, logFile: log, csvFile: csv });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+
+  const address = server.address();
+  assert.equal(address.address, '127.0.0.1');
+  assert.equal((await rawRequest(address.port, 'GET', '/wt.html')).body, 'gate-page');
+  assert.equal((await rawRequest(address.port, 'GET', '/data.csv')).body, 'a,b\n1,2\n');
+  const post = await rawRequest(address.port, 'POST', '/log', '{"step":"END"}');
+  assert.equal(post.status, 200);
+  assert.equal(fs.readFileSync(log, 'utf8'), '{"step":"END"}\n');
+
+  for (const escaped of ['/%2e%2e%2fsite-sibling/secret.txt', '/linked-secret.txt']) {
+    const response = await rawRequest(address.port, 'GET', escaped);
+    assert.ok(response.status === 400 || response.status === 404, escaped + ' returned ' + response.status);
+    assert.notEqual(response.body, 'outside');
+  }
+});

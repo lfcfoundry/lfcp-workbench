@@ -8,7 +8,8 @@ tmo=int(os.environ.get('TMO','240'))
 port=9600+os.getpid()%90; logf=f'{D}/wkout_{tag}.jsonl'; open(logf,'w').close()
 srv=subprocess.Popen(['node',D+'/ffserve.cjs',str(port),D+'/site',logf,csv]); time.sleep(0.6)
 dport=4700+os.getpid()%90
-drv=subprocess.Popen(['WebKitWebDriver','--port=%d'%dport],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+webdriver=os.environ.get('WEBKIT_WEBDRIVER_PATH','WebKitWebDriver')
+drv=subprocess.Popen([webdriver,'--port=%d'%dport],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def call(method,path,body=None,wait=60):
     req=urllib.request.Request('http://127.0.0.1:%d%s'%(dport,path),method=method,headers={'Content-Type':'application/json'},data=json.dumps(body).encode() if body is not None else None)
     try: return json.load(urllib.request.urlopen(req,timeout=wait))['value']
