@@ -4,7 +4,7 @@ const zip=q.get('zip');const blob=await (await fetch(zip?'/taxi.zip':'/data.csv'
 const w=new Worker('/'+(q.get('wb')||'wb')+'/app/worker.js');let seq=0;const wt=new Map();let ecKey='',liveRes;const liveP=new Promise(r=>liveRes=r);
 const call=(m)=>new Promise(r=>{const id='j'+(++seq);wt.set(id,r);w.postMessage(Object.assign({id},m))});
 let lw=null;
-w.onmessage=(e)=>{const m=e.data||{};if(m.type==='earlyChart'){if(m.key)ecKey=m.key;return}if(['progress','preview','previewGrow','notice','liveclosed'].includes(m.type))return;
+w.onmessage=(e)=>{const m=e.data||{};if(m.type==='saveAheadTestEvent'){if(m.paused)w.postMessage({type:'__saveAheadTestContinue',stage:m.stage});return}if(m.type==='earlyChart'){if(m.key)ecKey=m.key;return}if(['progress','preview','previewGrow','notice','liveclosed'].includes(m.type))return;
  if(m.type==='live'){liveRes(m);post({liveMs:Math.round(performance.now()-T0)});if(!q.get('nochart')&&ecKey)lw=call({type:'groupby',key:ecKey,aggs:[{fn:'count'}],filters:{}}).then(r=>post({lw:r.type,msg:r.message,ecKey}));return}
  const g=wt.get(m.id);if(g){wt.delete(m.id);g(m)}};
 w.onerror=(e)=>post({werr:e.message});
@@ -12,7 +12,7 @@ const CF={derive:{source:'tpep_pickup_datetime',fn:'hour',name:'hour'},f:{paymen
 (async()=>{const m=await liveP;const T=async(n,f)=>{const t=performance.now();const r=await f();await post({step:n,ms:Math.round(performance.now()-t),type:r&&r.type,msg:r&&r.message});return r};
  await T('open',()=>call({type:'open',name:m.name}));await T('sf',()=>call({type:'groupby',key:CF.key,aggs:CF.aggs,filters:{}}));await T('derive',()=>call(Object.assign({type:'derive'},CF.derive)));
  await T('filter',()=>call({type:'query',filters:CF.f,sort:null}));await T('sort',()=>call({type:'query',filters:CF.f,sort:CF.sort}));await T('sum',()=>call({type:'groupby',key:CF.key,aggs:CF.aggs,filters:{}}));await T('save',()=>call({type:'exportLfcp'}));})();
-const imp=call({type:'import',file,delimiter:'auto',live:true});
+const gateCandidate=q.get('wb')==='bw_new', importFlags=gateCandidate?{__saveAheadTest:true,__saveAheadDuringCopy:true}:{};const imp=call(Object.assign({type:'import',file,delimiter:'auto',live:true},importFlags));
 const r=await imp;await post({doneMs:Math.round(performance.now()-T0),imp:r.type,msg:r.message,stack:r.stack,ecKey});
 if(lw)await lw;await post({step:'END'});
 </script>

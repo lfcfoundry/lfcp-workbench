@@ -1,6 +1,44 @@
 #!/bin/bash
-which=$1; tag=$2; q=$3; port=$((9300+RANDOM%500)); log=/tmp/tcr/o2_$tag.txt
-node /tmp/tcr/srv2.cjs $port /tmp/tcr/site2 $log & srv=$!; sleep 0.5; prof=$(mktemp -d)
+set -u
+which=${1:?browser is required}
+tag=${2:?tag is required}
+q=${3:?query string is required}
+TCR_ROOT=${TCR_ROOT:-/tmp/tcr}
+port=$((9300 + RANDOM % 500))
+log=${GATE_LOG_FILE:-$TCR_ROOT/o2_$tag.txt}
+server_log=${GATE_SERVER_LOG:-$TCR_ROOT/server_$tag.jsonl}
+browser_log=${BROWSER_LOG:-$TCR_ROOT/browser_$tag.log}
+timeout_s=${RUN_TIMEOUT_SECS:-60}
+FIREFOX_PATH=${FIREFOX_PATH:-/usr/bin/firefox}
+CHROMIUM_PATH=${CHROMIUM_PATH:-/usr/bin/chromium}
+
+GATE_SERVER_LOG="$server_log" node "$TCR_ROOT/srv2.cjs" "$port" "$TCR_ROOT/site2" "$log" \
+  >"$TCR_ROOT/server_stdout_$tag.log" 2>&1 &
+srv=$!
+sleep 0.5
+prof=$(mktemp -d)
 url="http://127.0.0.1:$port/t_h4.html?$q"
-if [ $which = firefox ]; then /root/browsers/firefox/firefox --headless --no-remote --profile $prof "$url" >/dev/null 2>&1 & else /root/browsers/ungoogled-chromium-156.0.8078.79-1-x86_64_linux/chrome --headless=new --no-sandbox --disable-gpu --user-data-dir=$prof "$url" >/dev/null 2>&1 & fi
-b=$!; t0=$(date +%s); while ! grep -q END $log && [ $(( $(date +%s)-t0 )) -lt 60 ]; do sleep 1; done; kill $b $srv 2>/dev/null; cat $log | cut -c1-500; rm -rf $prof
+if [ "$which" = firefox ]; then browser=$FIREFOX_PATH; else browser=$CHROMIUM_PATH; fi
+"$browser" --version >&2
+if [ "$which" = firefox ]; then
+  "$browser" --headless --no-remote --profile "$prof" "$url" >"$browser_log" 2>&1 &
+else
+  "$browser" --headless=new --no-sandbox --disable-gpu --user-data-dir="$prof" "$url" >"$browser_log" 2>&1 &
+fi
+b=$!
+t0=$(date +%s)
+complete=0
+while [ $(( $(date +%s) - t0 )) -lt "$timeout_s" ]; do
+  if grep -q '"END":1' "$log" 2>/dev/null; then complete=1; break; fi
+  if ! kill -0 "$b" 2>/dev/null; then break; fi
+  sleep 1
+done
+kill "$b" "$srv" 2>/dev/null || true
+wait "$b" 2>/dev/null || true
+wait "$srv" 2>/dev/null || true
+rm -rf "$prof"
+cat "$log" 2>/dev/null || true
+if [ "$complete" -ne 1 ]; then
+  echo "RUNNER_TIMEOUT tag=$tag seconds=$timeout_s; event log=$log browser log=$browser_log server log=$server_log" >&2
+  exit 124
+fi
