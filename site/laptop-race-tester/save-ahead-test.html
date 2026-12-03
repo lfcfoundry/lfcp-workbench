@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Workbench Save-ahead test</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}body{max-width:850px;margin:0 auto;padding:1rem;color:CanvasText;background:Canvas}h1{line-height:1.2}section{border:1px solid #8888;border-radius:12px;padding:1rem;margin:1rem 0}button,select{font:inherit;padding:.55rem .8rem;margin:.25rem}button{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:CanvasText;color:Canvas;padding:.8rem;border-radius:8px}small{opacity:.8}.good{color:#18733c}.bad{color:#b42318}.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+</style>
+</head>
+<body>
+<header><p>LFC Foundry tester</p><h1>LFCP Workbench Save-ahead experiment</h1>
+<p>Candidate tester version 2026.12.01.2033. This test page uses the tester worker only. The normal Workbench app worker is unchanged. Use a dedicated Firefox profile and do not clear its storage between runs.</p></header>
+<main>
+<section aria-labelledby="run-title">
+<h2 id="run-title">Run one e-commerce import and Save</h2>
+<p>Each run uses the real e-commerce CSV served with the race tester. The expected row count is 541,909. Run one page at a time. A selected stop pauses at that point; close this tab to leave the storage state for inspection.</p>
+<div class="row"><label for="mode">Path</label><select id="mode"><option value="guarded">Current guarded path</option><option value="candidate">Candidate: prepare during import</option></select>
+<label for="stopAt">Stop at</label><select id="stopAt"><option value="">No forced stop</option><option value="prepared">Prepared file</option><option value="write">First Save bytes written</option><option value="post-close-before-catalog">Closed and validated, before catalog</option></select>
+<button id="run" type="button" disabled>Start fresh run</button></div>
+<p id="status" role="status" aria-live="polite">Ready. The experiment requires OPFS.</p>
+<button id="continue" type="button" hidden>Continue paused step</button>
+<pre id="log" aria-live="polite"></pre>
+</section>
+<section aria-labelledby="inspect-title">
+<h2 id="inspect-title">Inspect storage after reload</h2>
+<p>Use this after closing a paused run and reopening this page. It reads the catalog and reports unlisted files. Opening a listed file checks the row count.</p>
+<button id="inspect" type="button">List saved and incomplete files</button>
+<pre id="inventory"></pre>
+<div id="openers"></div>
+</section>
+<section>
+<h2>Test limits</h2>
+<p>This candidate exercises file preparation and Save ordering. It does not change the production app or the default guard. A successful run is not a performance comparison; record owner-device timings separately.</p>
+</section>
+</main>
+<script>
+'use strict';
+const EXPECTED_ROWS = 541909, CANDIDATE_VERSION = '2026.12.01.2033', LAST_STOP = 'lfc-save-ahead-test-last-stop';
+const $ = (id) => document.getElementById(id), q = new URLSearchParams(location.search);
+const modeEl = $('mode'), stopEl = $('stopAt'), statusEl = $('status'), logEl = $('log');
+modeEl.value = q.get('mode') === 'candidate' ? 'candidate' : 'guarded';
+stopEl.value = ['prepared','write','post-close-before-catalog'].includes(q.get('stopAt')) ? q.get('stopAt') : '';
+let activeWorker = null, continueManual = null, workerSeq = 0;
+const isolationReady = (async () => {
+  if (!self.crossOriginIsolated && 'serviceWorker' in navigator) {
+    try {
+      await navigator.serviceWorker.register('./coi-sw.js'); await navigator.serviceWorker.ready;
+      let tried = false; try { tried = sessionStorage.getItem('saveAheadCoiTried') === '1'; sessionStorage.setItem('saveAheadCoiTried', '1'); } catch (e) { /* none */ }
+      if (!self.crossOriginIsolated && !tried) { location.reload(); return new Promise(() => {}); }
+    } catch (e) { /* the check below reports the missing isolation */ }
+  }
+  if (!self.crossOriginIsolated) throw new Error('Cross-origin isolation is unavailable. Do not run this test without it.');
+})();
+isolationReady.then(() => { $('run').disabled = false; statusEl.textContent = 'Ready. OPFS and cross-origin isolation are required.'; }, (e) => { statusEl.textContent = e.message; });
+function log(s) { logEl.textContent += (logEl.textContent ? '\n' : '') + s; }
+function makeWorker() {
+  const w = new Worker('./wb/app/worker.js?candidate=' + CANDIDATE_VERSION), pending = new Map(), events = [], eventWaiters = [];
+  w.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.type === 'saveAheadTestEvent') onTestEvent(w, m);
+    if (m.id && pending.has(m.id)) {
+      const p = pending.get(m.id);
+      if (p.types.has(m.type)) { pending.delete(m.id); clearTimeout(p.timer); p.resolve(m); }
+    }
+    if (m.type === 'live' || m.type === 'saveAheadTestReady') { events.push(m); eventWaiters.splice(0).forEach((r) => r()); }
+  };
+  w.onerror = (e) => { for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(e.message || 'Worker error')); } pending.clear(); };
+  return { w, call(type, data, types) {
+    const id = 't' + (++workerSeq), want = new Set(types || [type]);
+    return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error(type + ' timed out after 90 seconds')); }, 90000); pending.set(id, { resolve, reject, types: want, timer }); w.postMessage(Object.assign({ id, type }, data || {})); });
+  }, event(type) {
+    const i = events.findIndex((m) => m.type === type); if (i >= 0) return Promise.resolve(events.splice(i, 1)[0]);
+    return new Promise((resolve) => { const poll = () => { const j = events.findIndex((m) => m.type === type); if (j >= 0) resolve(events.splice(j, 1)[0]); else eventWaiters.push(poll); }; poll(); });
+  }, close() { w.terminate(); for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error('Worker stopped')); } pending.clear(); } };
+}
+function continueStage(w, stage) { w.postMessage({ type: '__saveAheadTestContinue', stage }); }
+function onTestEvent(w, m) {
+  if (m.stage === 'save-start') {
+    log('Save reached file setup; oldPath=' + m.oldPath + ', storingCopy now=' + m.storingCopy + ', prepared file ready=' + m.prepared + '.');
+    continueStage(w, 'save-start'); continueStage(w, 'prepared'); return;
+  }
+  if (!m.paused) { log('Checkpoint observed: ' + m.stage + (m.storingCopy == null ? '' : '; storingCopy=' + m.storingCopy) + '.'); return; }
+  if (m.stage === 'prepared' && modeEl.value === 'candidate' && stopEl.value !== 'prepared') { log('Candidate preparation gate held until Save setup.'); return; }
+  const record = { stage: m.stage, name: m.name || '', bytes: m.bytes || 0, rows: m.rows || null, oldPath: m.oldPath, storingCopy: m.storingCopy, time: new Date().toISOString() };
+  try { localStorage.setItem(LAST_STOP, JSON.stringify(record)); } catch (e) { /* displayed below */ }
+  statusEl.textContent = 'Paused at ' + m.stage + '. Close this tab now to stop and preserve the files, or continue to finish the run.';
+  $('continue').hidden = false;
+  $('continue').onclick = () => {
+    $('continue').hidden = true; continueStage(w, m.stage);
+    if (m.stage === 'prepared' && continueManual) { const r = continueManual; continueManual = null; r(); }
+  };
+  log('Paused at ' + m.stage + '; file=' + (m.name || '(not named)') + '; bytes=' + (m.bytes || 0) + (m.oldPath == null ? '' : '; oldPath=' + m.oldPath) + (m.storingCopy == null ? '' : '; storingCopy=' + m.storingCopy) + '. Close the tab to preserve this state.');
+}
+async function loadEcom() {
+  const r = await fetch('./data/ecom-latin1.csv.gz', { cache: 'no-store' });
+  if (!r.ok || !r.body) throw new Error('Could not fetch the tester e-commerce file: HTTP ' + r.status);
+  const dir = await navigator.storage.getDirectory(), name = 'lt-save-ahead-ecom.csv';
+  try { const f = await (await dir.getFileHandle(name)).getFile(), mark = await (await dir.getFileHandle(name + '.ok')).getFile(); if (f.size && mark.size) return f; } catch (e) { /* fetch a fresh copy */ }
+  const w = await (await dir.getFileHandle(name, { create: true })).createWritable({ keepExistingData: false });
+  await r.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(w);
+  const mark = await (await dir.getFileHandle(name + '.ok', { create: true })).createWritable({ keepExistingData: false }); await mark.write('1'); await mark.close();
+  return (await dir.getFileHandle(name)).getFile();
+}
+async function runOne() {
+  $('run').disabled = true; $('continue').hidden = true; logEl.textContent = ''; statusEl.textContent = 'Checking OPFS and loading the real e-commerce file...';
+  const mode = modeEl.value, stopAt = stopEl.value, client = makeWorker(); activeWorker = client.w;
+  try {
+    await isolationReady;
+    const fx = /Firefox\/([\d.]+)/.exec(navigator.userAgent);
+    if (!fx || !fx[1].startsWith('161.') || navigator.hardwareConcurrency !== 8) throw new Error("This card requires Firefox 161 on the owner's 8-thread Ryzen. Actual: " + navigator.userAgent + '; threads=' + navigator.hardwareConcurrency + '.');
+    const estimate = await navigator.storage.estimate();
+    log('Candidate version ' + CANDIDATE_VERSION + '; browser=' + fx[1] + '; platform=' + navigator.platform + '; logical threads=' + navigator.hardwareConcurrency + '; storage usage/quota bytes=' + (estimate.usage || 0) + '/' + (estimate.quota || 0) + '.');
+    const src = await (await fetch('./wb/app/worker.js?check=' + CANDIDATE_VERSION, { cache: 'no-store' })).text();
+    if (!src.includes('function saveAheadTestGate') || !src.includes('__saveAheadTestContinue')) throw new Error('The candidate tester worker is missing or stale.');
+    const pre = await client.call('list', {}, ['list']);
+    if (!String(pre.storage || '').includes('OPFS')) throw new Error('OPFS is unavailable; this run cannot test persistent file recovery.');
+    const file = await loadEcom();
+    const flags = { __saveAheadTest: true, __saveAheadDuringCopy: mode === 'candidate', __saveAheadStopAt: stopAt };
+    statusEl.textContent = 'Importing e-commerce. Save will start at the first usable live table.';
+    const doneP = client.call('import', Object.assign({ file, delimiter: 'auto', live: true }, flags), ['done','error','cancelled']);
+    await client.event('live');
+    log('Live table arrived. Candidate path=' + (mode === 'candidate') + '.');
+    let ready = null;
+    if (mode === 'candidate') {
+      ready = await client.event('saveAheadTestReady');
+      log('Prepared file ready during import: ' + ready.name + '; storingCopy=' + ready.storingCopy + '.');
+      if (stopAt === 'prepared') await new Promise((resolve) => { continueManual = resolve; });
+    }
+    statusEl.textContent = 'Saving and checking the file...';
+    const saveP = client.call('exportLfcp', {}, ['exportedLfcp','error','cancelled']);
+    const pair = await Promise.all([doneP, saveP]);
+    if (pair[0].type !== 'done') throw new Error(pair[0].message || pair[0].type);
+    if (pair[1].type !== 'exportedLfcp') throw new Error(pair[1].message || pair[1].type);
+    const imported = pair[0].dataset, saved = pair[1];
+    const listing = await client.call('list', {}, ['list']);
+    const entry = (listing.datasets || []).find((x) => x.name === saved.name);
+    const opened = entry ? await client.call('open', { name: saved.name }, ['opened','error']) : null;
+    const openRows = opened && opened.type === 'opened' ? opened.total : null;
+    const result = { expectedRows: EXPECTED_ROWS, importedRows: imported.rows, savedRows: saved.rows, listed: !!entry, openedRows: openRows, prep: saved.ph && saved.ph.prep, createMs: saved.ph && saved.ph.create, catalogMs: saved.ph && saved.ph.cat, storage: listing.storage, incomplete: listing.incomplete || [] };
+    log('Result: ' + JSON.stringify(result));
+    const passed = imported.rows === EXPECTED_ROWS && saved.rows === EXPECTED_ROWS && !!entry && openRows === EXPECTED_ROWS;
+    statusEl.textContent = (passed ? 'PASS' : 'CHECK') + ': import, Save, catalog, and open row counts ' + (passed ? 'match.' : 'need review.');
+    try { localStorage.removeItem(LAST_STOP); } catch (e) { /* none */ }
+  } catch (e) { statusEl.textContent = 'Run stopped or failed: ' + (e && e.message || e); log(statusEl.textContent); }
+  finally { if (activeWorker) activeWorker.terminate(); activeWorker = null; $('run').disabled = false; }
+}
+async function inspect() {
+  $('inspect').disabled = true; $('inventory').textContent = 'Reading the OPFS catalog...'; $('openers').textContent = '';
+  const c = makeWorker();
+  try {
+    const r = await c.call('list', {}, ['list']);
+    $('inventory').textContent = JSON.stringify({ storage: r.storage, saved: r.datasets || [], incomplete: r.incomplete || [] }, null, 2);
+    for (const item of r.datasets || []) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Open ' + item.name;
+      b.onclick = async () => { b.disabled = true; try { const o = await c.call('open', { name: item.name }, ['opened','error']); b.textContent = o.type === 'opened' ? item.name + ' opened: ' + o.total + ' rows' : 'Open failed: ' + (o.message || o.type); } catch (e) { b.textContent = 'Open failed: ' + e.message; } };
+      $('openers').appendChild(b);
+    }
+    const last = (() => { try { return JSON.parse(localStorage.getItem(LAST_STOP) || 'null'); } catch (e) { return null; } })();
+    if (last) log('Previous stopped run: ' + JSON.stringify(last));
+    statusEl.textContent = 'Storage inspected. Listed files can be opened above; incomplete entries are not catalogued datasets.';
+  } catch (e) { $('inventory').textContent = 'Inspection failed: ' + (e.message || e); }
+  finally { c.close(); $('inspect').disabled = false; }
+}
+$('run').addEventListener('click', runOne);
+$('inspect').addEventListener('click', inspect);
+try { const prev = JSON.parse(localStorage.getItem(LAST_STOP) || 'null'); if (prev) { statusEl.textContent = 'Previous page stopped at ' + prev.stage + '. Inspect storage or start another run after recording it.'; log('Previous checkpoint: ' + JSON.stringify(prev)); } } catch (e) { /* none */ }
+</script>
+</body>
+</html>
