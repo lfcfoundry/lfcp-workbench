@@ -13,3 +13,4 @@ src/query/positions.mjs
 src/query/query.mjs
 src/query/topn.mjs
 vendor/lfcp/0.14.10/lfc-pack.js
+vendor/lfcp/1.4.1/lfc-pack-format1.js
