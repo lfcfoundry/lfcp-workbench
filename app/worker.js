@@ -3,7 +3,8 @@
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
-let msgEpoch = 0;   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
+let msgEpoch = 0;
+function idleRun(f) { if (self.__noIdleWarm || !isChromium) return setTimeout(f, 0); let e = msgEpoch; const tick = () => { if (msgEpoch === e && !opBusy) f(); else { e = msgEpoch; setTimeout(tick, 15); } }; setTimeout(tick, 15); }   // a warm-up runs only after 15 ms with no new message (it was landing right in front of the first summarize); Chromium only: Firefox totals read about 7% slower with it, WebKitGTK's e-commerce import 70-85 ms slower   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
 const NOTRIAL = { numberTrial: false };   // lfc-pack 1.4.1: the internal import copy and Save are packed without the number-format trial (about 14% of pack time; files are bigger there); a repack when idle can use the default. Ignored by the older library.
 
 const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
@@ -3049,11 +3050,11 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     },
   };
   view = { name, R: null, f: null, total: rows, rows: null, columns: colsMeta, indices: null, filtered: false, cols: nums, flat: true, cache: new Map(), live: L };
-  if (OPFS) setTimeout(() => { if (!view || view.name !== name) return; try { const p = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false }); p.push(enc.encode('{"a":1,"b":"x"}\n'.repeat(64))); p.finish(); } catch {} }, 0);   // the Save packer on this thread is used first by a small Save (under 2 batches, no helpers): pack a few rows now so its first real Save runs warm
+  if (OPFS) idleRun(() => { if (!view || view.name !== name) return; try { const p = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false }); p.push(enc.encode('{"a":1,"b":"x"}\n'.repeat(64))); p.finish(); } catch {} });   // the Save packer on this thread is used first by a small Save (under 2 batches, no helpers): pack a few rows now so its first real Save runs warm
   storingCopy = true; storedWait = new Promise((r) => { storedRes = r; });   // the table is usable now; the next Save's file is asked for when the stored copy is done (made during the storing, a Save on the owner's Ryzen, Firefox 161, hung or crashed in 4 of 6 e-commerce runs, tester 2203): the Save file is asked for at once (Firefox queues it behind the import's own storage calls; asked at the first query it took up to 266 ms on H4)
   send('live', id, { name, total: rows, columns: colsMeta });
   if (sharedOk() && rows <= SHARED_MAX_ROWS && !self.__noSpare) setTimeout(() => spareStart(L), 0);   // spare helpers (a quarter of the threads, up to 4) made ready for a parallel Save while the table is live
-  if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); setTimeout(step, 0); } }; setTimeout(step, 0); }
+  if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); idleRun(step); } }; idleRun(step); }
   // The text columns the import does not keep as dictionary ids are made from the kept chunks as soon as the import has finished (see textFromChunks): a Save as LFCP or a text sort
   // right after the import finds them in memory instead of decoding them from the file (6 columns: 0.7-0.9 s). Done after, not during, the import so the import time does not change.
   const restK = []; for (let k = 0; k < n; k++) if (!kindOf[k] && !chunks.every((c) => c.cols[k].codes)) restK.push(k);
