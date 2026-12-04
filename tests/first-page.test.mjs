@@ -18,7 +18,7 @@ for (let round = 0; round < 60; round++) {
     const sort = { col, dir }, filters = rnd() < 0.3 ? { n: '>5' } : {};
     const full = runColumnQuery(cols, n, columns, { filters, sort }).indices;
     const r = runColumnQuery(cols, n, columns, { filters, sort, top: k });
-    if (!r.first) { assert.ok(full.length <= k); continue; }
+    if (!r.first) { assert.ok(full.length <= k || (col !== 't' && full.length <= 65536)); continue; }   // since 12.4 a number sort over 65,536 filtered rows or fewer takes the full radix sort, not the first-page heap (text still uses the heap)
     assert.equal(r.count, full.length);
     assert.deepEqual(Array.from(r.first), Array.from(full.subarray(0, r.first.length)), `${col} ${dir} k=${k}`);
     assert.deepEqual(Array.from(r.full()), Array.from(full)); cases++;
