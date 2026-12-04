@@ -6,6 +6,15 @@ LFCP Workbench is a browser-based data multitool for ingestion, pipelining, and 
 
 Browser coverage: Chromium and Firefox are the priority and are checked before every merge; WebKitGTK is checked too, but it has no OPFS, so there the page keeps data in memory for the tab. The 3-browser check, the 5% total-time rule and the alternating old/new comparison method are described in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
+## Recent changes (2026-12-03 to 2026-12-04)
+
+- LFC-pack 1.4.1 (format-1 build) replaces 0.14.10 in the import and helper workers. The import copy, Parquet imports and Save pack without the number trial (same bytes as before, old speed); after a Save to browser storage and 3 s of quiet, an idle repack with the trial on makes the file smaller (e-commerce Save file 6.9% smaller, every cell identical) and stops at once on any page message. The older library stays for the tester links `lib=old` and `lib=cmp`.
+- Save fixes: the Save builds its file in memory while the import stores; spare helper warm-up answers no longer count as Save blocks (this stalled Save on many-thread Firefox); the import's pack workers can hand over during a Save (Chromium Save 15% to 28% faster).
+- Parquet: files with decimal columns show their table before the stored copy finishes; faster date text; the tester races DuckDB on Parquet.
+- Small number sorts (65,536 filtered rows or fewer) take the full radix sort; the first group-by on a text key while the import stores builds its ids in a small wasm module (Chromium about 40% faster).
+- Backed out: a JS version of the group-by ids (slower on a quiet machine). Not merged: idle warm-ups for all browsers (Firefox e-commerce about 7% slower); a Chromium-only version is gated and waits for the owner's laptop run.
+- Details, gate numbers and test methods: `CODEX-2026.11.29.md`.
+
 ## Recent changes (2026-11-27 to 2026-11-28)
 
 - Date filters compare epoch seconds, so date-only filters no longer shift with the browser time zone and run in tens of milliseconds.
