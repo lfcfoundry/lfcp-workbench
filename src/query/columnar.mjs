@@ -194,6 +194,7 @@ export function radixSortNumbers(idx, src, key, sign) {
 // Returns the k row numbers in display order. The full order (runColumnQuery) is still needed to scroll past row k.
 export function topSortIndices(idx, src, key, sign, text, k) {
   const len = idx.length; if (k >= len) return null;
+  if (!text && len <= 65536) return null;   // a small filtered set of numbers: the full sort (radix) is quicker than the first-page heap, whose cold code took 19 ms for 3,769 rows (Chromium, H4)
   if (!text) {   // a column already in order (an id column) or strictly reversed: the full sort turns it around at once, and a heap would churn on every row
     let prev = 0, up = true, down = true, first = true;
     for (let t = 0; t < len; t++) { const v = src[idx[t]]; if (v == null || v === '') continue; const x = key(v); if (x !== x) continue; if (!first) { if (x < prev) up = false; if (x >= prev) down = false; if (!up && !down) break; } first = false; prev = x; }
