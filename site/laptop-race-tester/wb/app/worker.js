@@ -1,7 +1,10 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.03.0223 */
+/* build 2026.12.03.2133 */
 'use strict';
-importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
+const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
+importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
+let msgEpoch = 0;   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
+const NOTRIAL = { numberTrial: false };   // lfc-pack 1.4.1: the internal import copy and Save are packed without the number-format trial (about 14% of pack time; files are bigger there); a repack when idle can use the default. Ignored by the older library.
 
 const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
 const enc = new TextEncoder(), jobs = new Map();
@@ -60,7 +63,7 @@ let dateWait = null;   // the date columns of a live import still being made, ea
 const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const names = m.type === 'derive' ? [m.source] : m.type === 'query' ? [...Object.keys(m.filters || {}), ...(m.sort && m.sort.col != null ? [m.sort.col] : [])] : [...dateWait.keys()]; const ps = names.map((n) => dateWait.get(n)).filter(Boolean); if (ps.length) dateHurry = true; return ps.length ? Promise.all(ps) : null; };
 let dateHurry = false;   // an op waits for a date column: the column being made is finished without turns for other messages
 self.onmessage = async (e) => {
-  const m = e.data || {}; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
+  const m = e.data || {}; if (m.type !== 'list') msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
   if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
@@ -2442,7 +2445,7 @@ async function importOnce(m) {
     name = safe(file.name) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     writable = await store.create(name);
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: m.parquet ? 'parquet' : delimiter === '\t' ? 'tsv' : 'csv', sourceName: String(file.name).slice(0, 200), sourceBytes: file.size, tables: [{ name: 'rows', rows: 0, columns: [] }] };
-    let packer = LfcPack.packStream(Object.assign({ level: m.level || 3 }, { blockBytes: m.blockBytes || 2097152, share: !m.parquet, meta }));
+    let packer = LfcPack.packStream(Object.assign({ level: m.level || 3 }, { blockBytes: m.blockBytes || 2097152, share: !m.parquet, meta }, NOTRIAL));
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { stop(job); const s = performance.now(); await writable.write(p); t.writeMs += performance.now() - s; outBytes += p.byteLength; } };
     let inlScan = null, packBytes = async (bytes) => { stop(job); const s = performance.now(); if (t.scanPack && !t.flatPack) { inlScan ||= flatTransform(); const sc = inlScan.scan(bytes); for (const k of sc.keys) (t.keys ||= new Set()).add(k); if (sc.maybeBig) { inlScan.reset(0); const tb = inlScan(bytes), bg = inlScan.big(); if (bg) { t.big = (t.big || 0) + bg; bytes = tb; } } } const parts = packer.push(bytes); t.packMs += performance.now() - s; await write(parts); };
@@ -2453,7 +2456,7 @@ async function importOnce(m) {
     let pws = null;   // pack threads; some pages (a downloaded file on Chrome) cannot start a worker from inside a worker, then packing stays on this thread
     dropKeep(); if (packWorkers > 0 && (useSegments(m, file) || (m.parquet && columnsOk(m)))) { try { pws = []; for (let i = 0; i < packWorkers; i++) pws.push(mkWorker()); } catch { if (pws) pws.forEach((w) => w.terminate()); pws = null; } }
     if (pws) {   // blocks packed by worker threads, appended here in file order (LFC-pack 0.7.0 packBlock / pushPacked)
-      const bb = m.blockBytes || 2097152, popts = Object.assign({ level: m.level || 3 }, { blockBytes: bb, share: false });
+      const bb = m.blockBytes || 2097152, popts = Object.assign({ level: m.level || 3 }, { blockBytes: bb, share: false }, NOTRIAL);
       packer = LfcPack.packStream(Object.assign({}, popts, { meta }));
       const ws = [], idle = [], done = new Map(); dkBlocks = new Map(); let seq = 0, emit = 0, parts = [], plen = 0, wake = null, wchain = Promise.resolve(), failed = null;
       const pump = () => { if (wake) { const r = wake; wake = null; r(); } }; let lendTo = null;
@@ -2737,7 +2740,7 @@ let nextSave = null;
 let storedWait = Promise.resolve(), storedRes = null, persistQ = Promise.resolve();   // storedWait: resolves when the import's stored copy is done; persistQ: Saves made in memory while storing, written to OPFS after it
 const storedDone = () => { if (storedRes) { const r = storedRes; storedRes = null; r(); } };
 let storingCopy = false;   // an import is still storing its copy: no file is made ahead, and a Save then takes exactly the pre-1006 path (own file, answer after the catalog write)
-let noSaveAhead = false;   // import flag (tester link switch wbx={"noSaveAhead":true}): no Save file made ahead, and Save answers after its catalog write, as before 2026.12.03.0223
+let noSaveAhead = false;   // import flag (tester link switch wbx={"noSaveAhead":true}): no Save file made ahead, and Save answers after its catalog write, as before 2026.12.03.2053
 function prepSave() {
   if (noSaveAhead || storingCopy) return;
   if (!OPFS || !view || !view.name || (nextSave && nextSave.key === view.name)) return; dropNextSave();
@@ -3548,7 +3551,8 @@ function warmSave() {
     const o = { level: 3, blockBytes: 2097152, share: false }; await LfcPack.packBlock({ a, t: { bytes: b, start: st, end: en } }, o); } catch {} }, 0);
 }
 async function exportLfcp(m) {
-  if (!view) return send('error', m.id, { message: 'No dataset is open.' });
+  if (!view) return m.repack ? undefined : send('error', m.id, { message: 'No dataset is open.' });
+  const ep = m.repack ? m.__ep : msgEpoch, srcView = view.name;   // ep: the message count at this Save (the idle repack stops as soon as it changes)
   let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
     const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); const sortBy = await ensureFullA();
@@ -3560,12 +3564,12 @@ async function exportLfcp(m) {
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     // a file made ahead that is still waiting behind the import's own storage calls is not waited for (Firefox H4: up to 459 ms): Save makes its own, as before
     const oldPath = storingCopy;   // a Save while the import still stores its copy: no made-ahead file (there is none), answer after the catalog write, as before 1006
-    PH.warm = Math.round(performance.now() - t0); if (!oldPath && nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } const memSave = oldPath && OPFS && !m.noMemSave; let memParts = null; if (memSave) { memParts = []; writable = { write: async (p) => { memParts.push(p.slice()); }, close: async () => {}, abort: async () => {} }; PH.mem = 1; }   // while the import stores its copy, Save makes no OPFS call: the file is built in memory, answered, and stored after (owner's Ryzen, Firefox 161: OPFS calls during the storing hung Save; cloud H4 Firefox: create 20-97 ms, check and catalog 25-280 ms of a 3,769-row Save)
+    PH.warm = Math.round(performance.now() - t0); if (!oldPath && nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } const memSave = oldPath && OPFS && !m.noMemSave && !m.repack; let memParts = null; if (memSave) { memParts = []; writable = { write: async (p) => { memParts.push(p.slice()); }, close: async () => {}, abort: async () => {} }; PH.mem = 1; }   // while the import stores its copy, Save makes no OPFS call: the file is built in memory, answered, and stored after (owner's Ryzen, Firefox 161: OPFS calls during the storing hung Save; cloud H4 Firefox: create 20-97 ms, check and catalog 25-280 ms of a 3,769-row Save)
     if (!writable) writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
-    const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { if (c.derived || (c.type !== 'string' && (view.cols.has(c.name) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[c.name] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => !!LT && LT.names.has(c.name) && !view.cols.has(c.name), allWarm = liveB || cols.every((c) => view.cols.has(c.name) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = { level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false };   // wide tables: 8 MiB blocks, as the import writes them
+    const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { if (c.derived || (c.type !== 'string' && (view.cols.has(c.name) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[c.name] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => !!LT && LT.names.has(c.name) && !view.cols.has(c.name), allWarm = liveB || cols.every((c) => view.cols.has(c.name) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS ? 2 : 13) ? self.__keep : null;
@@ -3594,6 +3598,7 @@ async function exportLfcp(m) {
     if (pool && !par) for (const w of pool) w.onmessage = saveMsg(w);
     let seq = 0;
     for (let start = 0; start < count; start += BATCH) {
+      if (m.repack && msgEpoch !== ep) throw new Error('repack stopped');   // the page did something: the repack stops and removes its file
       const end = Math.min(count, start + BATCH); let ts = performance.now();
       if (allWarm && LfcPack.packBlock) {   // every column is in memory: gather the batch column by column and pack it as columns (no row objects, no JSON text)
         const wJ = par ? par.free() : null, out = {}, n = end - start, fx = view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
@@ -3651,16 +3656,33 @@ async function exportLfcp(m) {
     let blob, v; if (memSave) { let n = 0; for (const q of memParts) n += q.byteLength; const all = new Uint8Array(n); n = 0; for (const q of memParts) { all.set(q, n); n += q.byteLength; } memParts = null; v = await validateBytes(count, all); blob = new Blob([all]); } else { blob = await store.file(name); v = await validate(name, count, blob); }   // a file built in memory is checked on its bytes (no Blob reads)
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
     const entry = { name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE };
+    if (m.repack) { let did = false; if (outBytes < m.__oldBytes && msgEpoch === ep && view.name === srcView) { await catEdit((cat) => { const i = cat.findIndex((c) => c.name === m.repack); if (i < 0) return null; cat[i] = Object.assign({}, entry, { created: cat[i].created }); did = true; return cat; }); } if (did) await store.remove(m.repack); else await store.remove(name); return; }   // the smaller file replaces the Save's file in the library (not smaller, or the page did something meanwhile: it is dropped)
     if (memSave) { const sw = storedWait; persistQ = persistQ.then(() => sw).then(async () => { const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } await catEdit((cat) => { cat.push(entry); return cat; }); }).catch((e) => { store.remove(name); send('notice', m.id, { text: 'The saved view could not be kept in the library: ' + String(e && e.message || e) }); }); }   // stored once the import's copy is done; the answer (with the file) does not wait
     else { const catP = catEdit((cat) => { cat.push(entry); return cat; }); if (noSaveAhead || oldPath) await catP; else catP.catch(() => {}); }
-    PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
+    PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); if (OPFS && !m.noRepack && !m.repack) scheduleRepack(m, entry, ep); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
     if (lent) { const l = lent; lent = null; l.L.want(() => {}); const back = []; for (const w of l.ws) { if (!l.wp.get(w)) back.push(w); else w.onmessage = () => { l.wp.set(w, l.wp.get(w) - 1); if (!l.wp.get(w)) l.L.give([w]); }; } l.L.give(back); }   // a failed Save: each borrowed worker goes back once its last Save job has answered (a late answer must not reach the import)
     if (self.__keepBusy) dropKeep(true);   // a failed Save: the kept threads may hold unfinished jobs, so they go
     if (writable && !closed) { try { await writable.abort(); } catch {} } if (name) await store.remove(name);
-    send('error', m.id, { message: String(err && err.message || err) });
+    if (!m.repack) send('error', m.id, { message: String(err && err.message || err) });
   } finally { opBusy--; }
+}
+// Save fast, shrink when idle (owner's choice 2026-12-03): Save packs without the number trial; once the Save's file is in the library, the import has finished storing and nothing has reached this worker for 3 s, the same view is packed again with the trial and the smaller file replaces it. Any message from the page stops it (and removes its file).
+let repackT = null;
+function scheduleRepack(m, entry, ep) {
+  clearTimeout(repackT);
+  repackT = setTimeout(async () => {
+    try {
+      for (let n = 0; n < 120; n++) {
+        await persistQ; await catQ; if (msgEpoch !== ep || !view) return;
+        if (storingCopy) { await storedWait; continue; }
+        if (opBusy > 0) { await new Promise((r) => setTimeout(r, 1000)); continue; }
+        await new Promise((r) => setTimeout(r, 3000)); if (msgEpoch !== ep || opBusy > 0 || storingCopy) return;
+        return await exportLfcp(Object.assign({}, m, { id: -1, repack: entry.name, __ep: ep, __oldBytes: entry.bytes, noKeep: true, noMemSave: true }));
+      }
+    } catch (e) { /* the file stays as the Save made it */ }
+  }, 0);
 }
 
 // ---- Parquet (flat files): the reader is compression part 7's parquet-reader.js (v1 and v2 pages, PLAIN, dictionary, delta, byte-stream-split, snappy, zstd, uncompressed), unchanged below this line.
@@ -4165,7 +4187,7 @@ async function pqGroupJob(m) {
       self.postMessage({ type: 'pqdone', rid: m.rid, chunk, chunk2, rows: n, sample }, tr); return;
     }
     const named = {}; out.forEach((c, i) => { named[m.cols[i].name] = c instanceof Float64Array || c.kind === 'ts' ? c : c.codes ? { kind: 'dict', labels: { bytes: c.lb.bytes, start: Uint32Array.from(c.lb.start.subarray(0, c.lb.n)), end: Uint32Array.from(c.lb.end.subarray(0, c.lb.n)) }, ids: c.codes } : c; });
-    const popts = { level: m.level || 3, blockBytes: 2097152, share: false }, S = n >= 131072 ? (m.parts || 1) : 1;
+    const popts = Object.assign({ level: m.level || 3, blockBytes: 2097152, share: false }, NOTRIAL), S = n >= 131072 ? (m.parts || 1) : 1;
     if (S > 1) {   // spare cores: cut the decoded group into S row ranges; range 0 is packed here, the others go to pack helpers through the importing worker (blocks stay in (group, range) order)
       const cut = (c, a, b) => c instanceof Float64Array ? c.subarray(a, b) : c.kind === 'ts' ? Object.assign({}, c, { values: c.values.subarray(a, b) }) : c.kind === 'dict' ? { kind: 'dict', labels: c.labels, ids: c.ids.subarray(a, b) } : { bytes: c.bytes, start: c.start.subarray(a, b), end: c.end.subarray(a, b) };
       const dup = (c, trf) => { if (c instanceof Float64Array) { const x = c.slice(); trf.push(x.buffer); return x; } if (c.kind === 'ts') { const x = Object.assign({}, c, { values: c.values.slice() }); trf.push(x.values.buffer); return x; } if (c.kind === 'dict') { const x = { kind: 'dict', labels: c.labels, ids: c.ids.slice() }; trf.push(x.ids.buffer); return x; } const x = { bytes: c.bytes.slice(), start: c.start.slice(), end: c.end.slice() }; trf.push(x.bytes.buffer, x.start.buffer, x.end.buffer); return x; };
