@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.04.0036 */
+/* build 2026.12.04.0057 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -2888,6 +2888,45 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     column(nm) { const g = this.columnGen(nm); let r; while (!(r = g.next()).done); return r.value; },
     isText(nm) { const k = headers.indexOf(nm); return k >= 0 && !kindOf[k]; },
     // a dictionary column's ids and distinct values across all kept chunks (the same shape mergeDicts makes from the packed blocks), made once per column: group by counts by id with no text decoded
+    // a text column that is not kept as dictionary ids (StockCode, PULocationID read as text): ids made straight from the kept bytes, one hash per row and one decode per distinct value,
+    // so the first group by needs no string per row (e-commerce first summarize: the key column's 541,909 strings were most of its time). Same groups as the strings: equal bytes share an id,
+    // and distinct bytes that decode to the same text (malformed UTF-8) are merged afterwards
+    textIds(nm) {
+      const kd = (this._kd ||= new Map()), ck = '\u0001' + nm; if (kd.has(ck)) return kd.get(ck);
+      const k = headers.indexOf(nm); if (k < 0 || kindOf[k] || !chunks.length) { kd.set(ck, null); return null; }
+      let cap = 4096, mask = cap - 1, tab = new Int32Array(cap).fill(-1), nId = 0, kb = [], ks = new Int32Array(1024), ke = new Int32Array(1024), kh = new Int32Array(1024);
+      const ids = new Uint32Array(rows);
+      const intern = (b, s, e) => {
+        let h = 0x811c9dc5 ^ (e - s); for (let i = s; i < e; i++) h = Math.imul(h ^ b[i], 16777619);
+        let p = h & mask;
+        for (;;) {
+          const id = tab[p]; if (id < 0) break;
+          if (kh[id] === h && ke[id] - ks[id] === e - s) { const ob = kb[id], os = ks[id]; let q = 0; const L = e - s; while (q < L && ob[os + q] === b[s + q]) q++; if (q === L) return id; }
+          p = (p + 1) & mask;
+        }
+        const id = nId++;
+        if (id >= ks.length) { const g = (a) => { const x = new Int32Array(a.length * 2); x.set(a); return x; }; ks = g(ks); ke = g(ke); kh = g(kh); }
+        kb.push(b); ks[id] = s; ke[id] = e; kh[id] = h; tab[p] = id;
+        if (nId * 2 > cap) { cap *= 2; mask = cap - 1; tab = new Int32Array(cap).fill(-1); for (let j = 0; j < nId; j++) { let q = kh[j] & mask; while (tab[q] >= 0) q = (q + 1) & mask; tab[q] = j; } }
+        return id;
+      };
+      let at = 0;
+      for (const ch of chunks) {
+        const x = ch.cols[k], n = ch.n; if (!x) { kd.set(ck, null); return null; }
+        if (x.codes) { const lb = x.lb, nl = lb.start.length, remap = new Uint32Array(nl); for (let q = 0; q < nl; q++) remap[q] = intern(lb.bytes, lb.start[q], lb.end[q]); const cd = x.codes; for (let r = 0; r < n; r++) ids[at++] = remap[cd[r]]; continue; }
+        const b = x.bytes, st = x.start, en = x.end;
+        for (let r = 0; r < n; r++) {   // intern() written out in the row loop (hot path)
+          const s0 = st[r], e0 = en[r], L = e0 - s0; let h = 0x811c9dc5 ^ L; for (let i = s0; i < e0; i++) h = Math.imul(h ^ b[i], 16777619);
+          let p = h & mask, id = tab[p];
+          while (id >= 0) { if (kh[id] === h && ke[id] - ks[id] === L) { const ob = kb[id], os = ks[id]; let q = 0; while (q < L && ob[os + q] === b[s0 + q]) q++; if (q === L) break; } p = (p + 1) & mask; id = tab[p]; }
+          ids[at++] = id >= 0 ? id : intern(b, s0, e0);
+        }
+      }
+      let dict = new Array(nId); for (let j = 0; j < nId; j++) dict[j] = dec.decode(kb[j].subarray(ks[j], ke[j]));
+      const seen = new Map(); let merge = null; for (let j = 0; j < nId; j++) { const f = seen.get(dict[j]); if (f === undefined) seen.set(dict[j], j); else (merge ||= new Int32Array(nId).map((_, i) => i))[j] = f; }
+      if (merge) { const keep = new Int32Array(nId).fill(-1), nd = []; for (let j = 0; j < nId; j++) if (merge[j] === j) { keep[j] = nd.length; nd.push(dict[j]); } for (let j = 0; j < nId; j++) merge[j] = keep[merge[j]]; for (let r = 0; r < rows; r++) ids[r] = merge[ids[r]]; dict = nd; }
+      const res = { ids: dict.length <= 65535 ? Uint16Array.from(ids) : ids, dict }; kd.set(ck, res); return res;
+    },
     dictOf(nm) { const kd = (this._kd ||= new Map()); if (kd.has(nm)) return kd.get(nm); let res = null; const k = headers.indexOf(nm); if (k >= 0 && !kindOf[k] && chunks.every((c) => c.cols[k].codes)) { const map = new Map(), dict = [], maps = []; for (const ch of chunks) { const lb = ch.cols[k].lb, nl = lb.start.length, remap = new Uint32Array(nl), all = latin.decode(lb.bytes); for (let q = 0; q < nl; q++) { const a = lb.start[q], b = lb.end[q], key = all.slice(a, b); let id = map.get(key); if (id === undefined) { id = dict.length; map.set(key, id); dict.push(dec.decode(lb.bytes.subarray(a, b))); } remap[q] = id; } maps.push(remap); } const ids = dict.length > 65535 ? new Uint32Array(rows) : new Uint16Array(rows); let at = 0; for (let c = 0; c < chunks.length; c++) { const cd = chunks[c].cols[k].codes, remap = maps[c], n = chunks[c].n; for (let r = 0; r < n; r++) ids[at++] = remap[cd[r]]; } res = { ids, dict }; } kd.set(nm, res); return res; },
     // After the saved file takes over: the text columns that have no strings and no dictionary ids (a tall title column in Chromium) keep their bytes here, so a Save or a first-letter column
     // reads them from memory instead of decoding the saved file; every other column's kept arrays are let go. Returns null when there is no such column.
@@ -3417,7 +3456,7 @@ async function groupView(m) {
     const t0 = performance.now(), aggs = m.aggs || [{ fn: 'count' }], names = [...new Set([m.key].concat(m.key2 ? [m.key2] : [], aggs.filter((a) => a.col).map((a) => a.col)))];
     const active = Object.keys(m.filters || {}).filter((k) => m.filters[k]);
     for (const n of names) if (!view.columns.some((c) => c.name === n)) throw new Error('No column named ' + n + '.');
-    let dcL = null; if (!m.noDict && !view.dictCols && view.live && view.live.dictOf) { dcL = {}; for (const n of names) { const d = view.live.dictOf(n); if (d) dcL[n] = d; } }
+    let dcL = null; if (!m.noDict && !view.dictCols && view.live && view.live.dictOf) { dcL = {}; for (const n of names) { const d = view.live.dictOf(n) || (n === m.key && !m.key2 && !m.noTextIds && view.live.textIds && view.columns.some((c) => c.name === n && c.type === 'string' && !(view.derived && view.derived.has(n))) ? view.live.textIds(n) : null); if (d) dcL[n] = d; } }
     const dc = (!m.noDict && (view.dictCols || dcL)) || {}, useIds = !m.key2 && !!dc[m.key], two = !!m.key2;
     // a column kept as dictionary ids from the import is counted by id: no text is decoded for it (the key, or an equal-to column in a 'share equal to' aggregate)
     const tsF = tsFilters(m.filters, active, null); for (const n of names) delete tsF[n]; const need = Array.from(new Set(names.concat(active))).filter((n) => !((useIds || two) && dc[n] && !active.includes(n)) && !tsF[n]);   // a date filter on seconds needs no date text (tsFilters)
