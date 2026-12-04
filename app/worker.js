@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.03.2357 */
+/* build 2026.12.04.0036 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -3598,6 +3598,7 @@ async function exportLfcp(m) {
     if (pool && !par) for (const w of pool) w.onmessage = saveMsg(w);
     let seq = 0;
     for (let start = 0; start < count; start += BATCH) {
+      if (lent) await yieldNow();   // let the import's pack workers report in: with lfc-pack 1.x packBlock never yields to the message queue, so a lent worker that came free was never seen during the Save
       if (m.repack && msgEpoch !== ep) throw new Error('repack stopped');   // the page did something: the repack stops and removes its file
       const end = Math.min(count, start + BATCH); let ts = performance.now();
       if (allWarm && LfcPack.packBlock) {   // every column is in memory: gather the batch column by column and pack it as columns (no row objects, no JSON text)
