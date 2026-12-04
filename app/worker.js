@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.03.2133 */
+/* build 2026.12.03.2230 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -3580,7 +3580,7 @@ async function exportLfcp(m) {
     if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
     const drain = async () => { while (results.has(emit)) { const r = results.get(emit); results.delete(emit); emit++; await write(packer2.pushPacked(r)); } };
-    function saveMsg(w) { return (e) => { if (lent) lent.wp.set(w, lent.wp.get(w) - 1); const d = e.data || {}; pending--; if (d.error) failed = new Error(d.error); else results.set(d.rid, d.r); if (wake) { const r = wake; wake = null; r(); } }; }
+    function saveMsg(w) { return (e) => { const d = e.data || {}; if (d.rid < 0) return; /* the spare helper's start-up warm-up answer (rid -1) is not a Save block: counting it made pending negative and left a stray result, so the Save looped forever on a many-thread device */ if (lent) lent.wp.set(w, lent.wp.get(w) - 1); pending--; if (d.error) failed = new Error(d.error); else results.set(d.rid, d.r); if (wake) { const r = wake; wake = null; r(); } }; }
     par = null;
     if (parOK) {
       const spec = [], skip = new Set();
@@ -3647,7 +3647,7 @@ async function exportLfcp(m) {
       for (const r of objs) { let line = ''; for (let k = 0; k < cols.length; k++) { const v = r[cols[k].name]; line += keyQ[k] + (v == null ? 'null' : JSON.stringify(v)); } text += line + '}\n'; }
       tm.text += performance.now() - ts; ts = performance.now(); await write(packer2.push(enc.encode(text))); tm.pack += performance.now() - ts;
     }
-    if (pool) { const ts = performance.now(); while (pending > 0 || results.size) { if (failed) throw failed; await drain(); if (pending > 0) await new Promise((r) => { wake = r; }); } tm.pack += performance.now() - ts; if (kept) { self.__keepBusy = false; if (self.__keepDrop) dropKeep(); else self.__keepT = setTimeout(dropKeep, 60000); } else if (lent) { const l = lent; lent = null; l.L.give(l.ws); } else if (par) { for (const w of pool) w.onmessage = () => {}; } else pool.forEach((w) => w.terminate()); }   // spare helpers stay for the next Save
+    if (pool) { const ts = performance.now(); while (pending > 0 || results.size) { if (failed) throw failed; await drain(); if (pending > 0) await new Promise((r) => { wake = r; }); else if (results.size) throw new Error('Save lost track of a packed block.'); } tm.pack += performance.now() - ts; if (kept) { self.__keepBusy = false; if (self.__keepDrop) dropKeep(); else self.__keepT = setTimeout(dropKeep, 60000); } else if (lent) { const l = lent; lent = null; l.L.give(l.ws); } else if (par) { for (const w of pool) w.onmessage = () => {}; } else pool.forEach((w) => w.terminate()); }   // spare helpers stay for the next Save
     PH.loop = Math.round(performance.now() - t0); await write(packer2.finish()); await writable.close(); closed = true; writable = null; PH.close = Math.round(performance.now() - t0);
     const outCols = cols.map((c) => { const o = Object.assign({}, c); delete o.derived; delete o.from; delete o.fn; return o; }), srcName = view.name;
     // the footer check, the catalog read and the file handle are asked for together (in Firefox each waits its turn behind an import that is still storing its copy)
