@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.03.2244 */
+/* build 2026.12.03.2357 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -4034,16 +4034,28 @@ const pqInfl = (s, n, codec) => (codec === 4 ? pqBrotli(s, n) : codec === 2 ? pq
 const pad2 = (x) => (x < 10 ? '0' : '') + x;
 function civil(z) { z += 719468; const era = Math.floor(z / 146097), doe = z - era * 146097, yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365), y = yoe + era * 400, doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100)), mp = Math.floor((5 * doy + 2) / 153), d = doy - Math.floor((153 * mp + 2) / 5) + 1, mo = mp < 10 ? mp + 3 : mp - 9; return [mo <= 2 ? y + 1 : y, mo, d]; }
 // Dates and timestamps become the text the CSV path stores (YYYY-MM-DD, or YYYY-MM-DD HH:MM:SS with a fraction when the row group has one), so lfc-pack types them like any date column.
-function pqDateText(a, kind, unit, force, zone) {
+function pqDateText(a, kind, unit, force, zone) {   // digits written straight into the bytes, one calendar lookup per new day (taxi: 3M rows, a few dozen days)
   const n = a.length, per = kind === 'date' ? 0 : unit === 'ms' ? 1e3 : unit === 'us' ? 1e6 : 1e9, digs = per === 1e3 ? 3 : per === 1e6 ? 6 : 9;
   let frac = !!(per && force); if (per && !frac) for (let i = 0; i < n; i++) { const v = a[i]; if (v === v && ((v % per) + per) % per !== 0) { frac = true; break; } }
   const w = kind === 'date' ? 10 : 19 + (frac ? 1 + digs : 0) + (zone ? 1 : 0), bytes = new Uint8Array(n * w), start = new Int32Array(n), end = new Int32Array(n); let o = 0;
   const put = (s) => { for (let i = 0; i < s.length; i++) bytes[o++] = s.charCodeAt(i); };
+  let lastDay = NaN, d0 = 0, d1 = 0, d2 = 0, d3 = 0, d5 = 0, d6 = 0, d8 = 0, d9 = 0, okDay = false;
   for (let i = 0; i < n; i++) {
     start[i] = o; const v = a[i]; if (v !== v) { end[i] = o; continue; }
-    const secs = kind === 'date' ? v * 86400 : Math.floor(v / per), days = Math.floor(secs / 86400), sod = secs - days * 86400, c = civil(days);
-    put(String(c[0]).padStart(4, '0') + '-' + pad2(c[1]) + '-' + pad2(c[2]));
-    if (kind !== 'date') { put(' ' + pad2(Math.floor(sod / 3600)) + ':' + pad2(Math.floor(sod / 60) % 60) + ':' + pad2(sod % 60)); if (frac) put('.' + String(((v % per) + per) % per).padStart(digs, '0')); if (zone) put('Z'); }
+    const secs = kind === 'date' ? v * 86400 : Math.floor(v / per), days = Math.floor(secs / 86400), sod = secs - days * 86400;
+    if (days !== lastDay) { lastDay = days; const c = civil(days), y = c[0]; okDay = y >= 0 && y <= 9999 && Number.isInteger(y); if (okDay) { d0 = 48 + Math.floor(y / 1000); d1 = 48 + Math.floor(y / 100) % 10; d2 = 48 + Math.floor(y / 10) % 10; d3 = 48 + y % 10; d5 = 48 + Math.floor(c[1] / 10); d6 = 48 + c[1] % 10; d8 = 48 + Math.floor(c[2] / 10); d9 = 48 + c[2] % 10; } }
+    if (!okDay || !(sod >= 0 && sod < 86400 && Number.isInteger(sod))) {   // outside years 0-9999 (or a value the fast path does not cover): the old formatting, unchanged
+      const c = civil(days); put(String(c[0]).padStart(4, '0') + '-' + pad2(c[1]) + '-' + pad2(c[2]));
+      if (kind !== 'date') { put(' ' + pad2(Math.floor(sod / 3600)) + ':' + pad2(Math.floor(sod / 60) % 60) + ':' + pad2(sod % 60)); if (frac) put('.' + String(((v % per) + per) % per).padStart(digs, '0')); if (zone) put('Z'); }
+      end[i] = o; continue;
+    }
+    bytes[o] = d0; bytes[o + 1] = d1; bytes[o + 2] = d2; bytes[o + 3] = d3; bytes[o + 4] = 45; bytes[o + 5] = d5; bytes[o + 6] = d6; bytes[o + 7] = 45; bytes[o + 8] = d8; bytes[o + 9] = d9; o += 10;
+    if (kind !== 'date') {
+      const hh = Math.floor(sod / 3600), mm = Math.floor(sod / 60) % 60, ss = sod % 60;
+      bytes[o] = 32; bytes[o + 1] = 48 + Math.floor(hh / 10); bytes[o + 2] = 48 + hh % 10; bytes[o + 3] = 58; bytes[o + 4] = 48 + Math.floor(mm / 10); bytes[o + 5] = 48 + mm % 10; bytes[o + 6] = 58; bytes[o + 7] = 48 + Math.floor(ss / 10); bytes[o + 8] = 48 + ss % 10; o += 9;
+      if (frac) { let f = ((v % per) + per) % per; if (Number.isInteger(f) && f < per) { bytes[o++] = 46; for (let q = digs - 1; q >= 0; q--) { bytes[o + q] = 48 + f % 10; f = Math.floor(f / 10); } o += digs; } else put('.' + String(((v % per) + per) % per).padStart(digs, '0')); }
+      if (zone) bytes[o++] = 90;
+    }
     end[i] = o;
   }
   return { bytes: bytes.subarray(0, o), start, end };
