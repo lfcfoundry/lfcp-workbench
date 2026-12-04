@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.04.0113 */
+/* build 2026.12.04.0148 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -2863,6 +2863,46 @@ function compactChunk(ch, chunks) {
   const rc = chunks.refc; if (rc) for (const b of old) { const c = rc.get(b); if (c === undefined) continue; if (c <= 1) { rc.delete(b); if (b instanceof ArrayBuffer && !b.detached && b.transfer) { try { b.transfer(0); } catch { /* not detachable */ } } } else rc.set(b, c - 1); }
 }
 async function compactAll(chunks) { for (let i = 0; i < chunks.length; i++) { if (chunks.noCompact) return; compactChunk(chunks[i], chunks); if ((i & 7) === 7) await yieldNow(); } }
+// Ids for a text column straight from its bytes (see textIds): one top-level loop with local state (a closure over the table made V8 keep every variable in memory: 75 ms for 541,909 rows)
+function bytesInternRun(st, b, s0a, e0a, n, out, at) {
+  let tab = st.tab, mask = st.mask, kh = st.kh, ks = st.ks, ke = st.ke, kb = st.kb, nId = st.nId;
+  for (let r = 0; r < n; r++) {
+    const s0 = s0a[r], e0 = e0a[r], L = e0 - s0; let h = 0x811c9dc5 ^ L; for (let i = s0; i < e0; i++) h = Math.imul(h ^ b[i], 16777619);
+    let p = h & mask, id = tab[p];
+    while (id >= 0) { if (kh[id] === h && ke[id] - ks[id] === L) { const ob = kb[id], os = ks[id]; let q = 0; while (q < L && ob[os + q] === b[s0 + q]) q++; if (q === L) break; } p = (p + 1) & mask; id = tab[p]; }
+    if (id < 0) {
+      id = nId++;
+      if (id >= ks.length) { let x = new Int32Array(ks.length * 2); x.set(ks); ks = x; x = new Int32Array(ke.length * 2); x.set(ke); ke = x; x = new Int32Array(kh.length * 2); x.set(kh); kh = x; }
+      kb[id] = b; ks[id] = s0; ke[id] = e0; kh[id] = h; tab[p] = id;
+      if (nId * 2 > tab.length) { const cap = tab.length * 2; mask = cap - 1; tab = new Int32Array(cap).fill(-1); for (let j = 0; j < nId; j++) { let q = kh[j] & mask; while (tab[q] >= 0) q = (q + 1) & mask; tab[q] = j; } }
+    }
+    out[at + r] = id;
+  }
+  st.tab = tab; st.mask = mask; st.kh = kh; st.ks = ks; st.ke = ke; st.nId = nId;
+}
+// wasm id builder for textIds (ids.c, clang -O3 wasm32): the JS byte loop lost to the plain string path
+const IDS_WASM = 'AGFzbQEAAAABFAJgAAF/YAt/f39/f39/f39/fwF/AwMCAAEFAwEAAgYIAX8BQYCIBAsHFwMGbWVtb3J5AgAEYmFzZQAAA3J1bgABCugEAggAQYCIhIAAC9wEAQ1/AkAgA0UNACAGQX9qIQtBACEMA0AgAiAMQQJ0Ig1qKAIAIg4gASANaigCACIPayIQQcW78oh4cyERAkAgDiAPTA0AAkACQCAQQQNxIhINACAPIRMMAQsgDyEUA0AgESAAIBRqLQAAc0GTg4AIbCERIBRBAWoiEyEUIBJBf2oiEg0ACwsgDyAOa0F8Sw0AIA4gE2shEiAAIBNqIRQDQCARIBQtAABzQZODgAhsIBRBAWotAABzQZODgAhsIBRBAmotAABzQZODgAhsIBRBA2otAABzQZODgAhsIREgFEEEaiEUIBJBfGoiEg0ACwsCQAJAIAUgESALcSIVQQJ0aiIUKAIAIhZBAEgNAAJAIBBBAUgNACAAIA9qIRcDQAJAIAcgFkECdCIUaigCACARRw0AIAkgFGooAgAgCCAUaigCACIUayAQRw0AIAAgFGohFCAXIRIgECETA0ACQCAULQAAIBItAABGDQAgE0UNBgwCCyAUQQFqIRQgEkEBaiESIBNBf2oiEw0ADAULCyAFIBVBAWogC3EiFUECdGoiFCgCACIWQX9KDQAMAgsLA0ACQCAHIBZBAnQiFGooAgAgEUcNACAQDQAgCSAUaigCACAIIBRqKAIARg0DCyAFIBVBAWogC3EiFUECdGoiFCgCACIWQX9KDQALCwJAIApBAWoiE0EBdCAGTQ0AQX8PCyAHIApBAnQiEmogETYCACAIIBJqIA82AgAgCSASaiAONgIAIBQgCjYCACAKIRYgEyEKCyAEIA1qIBY2AgAgDEEBaiIMIANHDQALCyAKCwAyBG5hbWUACQhpZHMud2FzbQEMAgAEYmFzZQEDcnVuBxIBAA9fX3N0YWNrX3BvaW50ZXIAOAlwcm9kdWNlcnMBDHByb2Nlc3NlZC1ieQEMVWJ1bnR1IGNsYW5nETE4LjEuMyAoMXVidW50dTEpACwPdGFyZ2V0X2ZlYXR1cmVzAisPbXV0YWJsZS1nbG9iYWxzKwhzaWduLWV4dA==';
+let idsW = null;
+function idsWasm() { if (idsW === null) { try { const bin = Uint8Array.from(atob(IDS_WASM), (c) => c.charCodeAt(0)); idsW = new WebAssembly.Instance(new WebAssembly.Module(bin), {}).exports; } catch { idsW = false; } } return idsW; }
+function bytesIdsWasm(chunks, k, rows) {   // every chunk holds plain text for column k: one copy into wasm memory, one hash pass there; null when wasm is not available
+  const W = idsWasm(); if (!W) return null;
+  let tb = 0; for (const ch of chunks) tb += ch.cols[k].bytes.length;
+  let cap = 65536;
+  for (;;) {
+    const al = (x) => (x + 7) & ~7, bOff = al(W.base()), sOff = al(bOff + tb), eOff = sOff + rows * 4, oOff = eOff + rows * 4, tOff = oOff + rows * 4, hOff = tOff + cap * 4, ksOff = hOff + cap * 2, keOff = ksOff + cap * 2, end = keOff + cap * 2;
+    const mem = W.memory; if (mem.buffer.byteLength < end) mem.grow(Math.ceil((end - mem.buffer.byteLength) / 65536));
+    const buf = mem.buffer, u8 = new Uint8Array(buf), S = new Int32Array(buf, sOff, rows), E = new Int32Array(buf, eOff, rows);
+    let bo = 0, at = 0;
+    for (const ch of chunks) { const x = ch.cols[k], n = ch.n; u8.set(x.bytes, bOff + bo); const st = x.start, en = x.end; for (let r = 0; r < n; r++) { S[at] = st[r] + bo; E[at] = en[r] + bo; at++; } bo += x.bytes.length; }
+    new Int32Array(buf, tOff, cap).fill(-1);
+    const nId = W.run(bOff, sOff, eOff, rows, oOff, tOff, cap, hOff, ksOff, keOff, 0);
+    if (nId < 0) { cap *= 4; continue; }
+    const B = new Uint8Array(mem.buffer), KS = new Int32Array(mem.buffer, ksOff, nId), KE = new Int32Array(mem.buffer, keOff, nId), dec = new TextDecoder();
+    const dict = new Array(nId); for (let j = 0; j < nId; j++) dict[j] = dec.decode(B.subarray(bOff + KS[j], bOff + KE[j]));
+    const O = new Uint32Array(mem.buffer, oOff, rows), ids = nId <= 65535 ? Uint16Array.from(O) : O.slice();
+    return { ids, dict };
+  }
+}
 async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
   queryMod ||= MODS() || await import('../src/query/query.mjs'); colMod ||= MODS() || await import('../src/query/columnar.mjs');
   const n = headers.length, starts = new Uint32Array(chunks.length + 1); for (let i = 0; i < chunks.length; i++) starts[i + 1] = starts[i] + chunks[i].n;
@@ -2888,6 +2928,28 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     column(nm) { const g = this.columnGen(nm); let r; while (!(r = g.next()).done); return r.value; },
     isText(nm) { const k = headers.indexOf(nm); return k >= 0 && !kindOf[k]; },
     // a dictionary column's ids and distinct values across all kept chunks (the same shape mergeDicts makes from the packed blocks), made once per column: group by counts by id with no text decoded
+    // a text column that is not kept as dictionary ids (StockCode, PULocationID read as text): ids made straight from the kept bytes, one hash per row and one decode per distinct value,
+    // so the first group by needs no string per row (e-commerce first summarize: the key column's 541,909 strings were most of its time). Same groups as the strings: equal bytes share an id,
+    // and distinct bytes that decode to the same text (malformed UTF-8) are merged afterwards
+    textIds(nm) {
+      const kd = (this._kd ||= new Map()), ck = '\u0001' + nm; if (kd.has(ck)) return kd.get(ck);
+      const k = headers.indexOf(nm); if (k < 0 || kindOf[k] || !chunks.length) { kd.set(ck, null); return null; }
+      if (!self.__noWasmIds && chunks.every((c) => c.cols[k] && !c.cols[k].codes)) { const w = bytesIdsWasm(chunks, k, rows); if (w) { let dict = w.dict, ids = w.ids; const seen = new Map(); let merge = null; for (let j = 0; j < dict.length; j++) { const f = seen.get(dict[j]); if (f === undefined) seen.set(dict[j], j); else (merge ||= new Int32Array(dict.length).map((_, i) => i))[j] = f; }
+        if (merge) { const keep = new Int32Array(dict.length).fill(-1), nd = []; for (let j = 0; j < dict.length; j++) if (merge[j] === j) { keep[j] = nd.length; nd.push(dict[j]); } for (let j = 0; j < dict.length; j++) merge[j] = keep[merge[j]]; const ids2 = new Uint32Array(rows); for (let r = 0; r < rows; r++) ids2[r] = merge[ids[r]]; ids = nd.length <= 65535 ? Uint16Array.from(ids2) : ids2; dict = nd; }
+        const res = { ids, dict }; kd.set(ck, res); return res; } }
+      const st = { tab: new Int32Array(4096).fill(-1), mask: 4095, kh: new Int32Array(1024), ks: new Int32Array(1024), ke: new Int32Array(1024), kb: [], nId: 0 };
+      const ids = new Uint32Array(rows); let at = 0;
+      for (const ch of chunks) {
+        const x = ch.cols[k], n = ch.n; if (!x) { kd.set(ck, null); return null; }
+        if (x.codes) { const lb = x.lb, nl = lb.start.length, remap = new Uint32Array(nl); bytesInternRun(st, lb.bytes, lb.start, lb.end, nl, remap, 0); const cd = x.codes; for (let r = 0; r < n; r++) ids[at++] = remap[cd[r]]; continue; }
+        bytesInternRun(st, x.bytes, x.start, x.end, n, ids, at); at += n;
+      }
+      const nId = st.nId, kb = st.kb, ks = st.ks, ke = st.ke;
+      let dict = new Array(nId); for (let j = 0; j < nId; j++) dict[j] = dec.decode(kb[j].subarray(ks[j], ke[j]));
+      const seen = new Map(); let merge = null; for (let j = 0; j < nId; j++) { const f = seen.get(dict[j]); if (f === undefined) seen.set(dict[j], j); else (merge ||= new Int32Array(nId).map((_, i) => i))[j] = f; }
+      if (merge) { const keep = new Int32Array(nId).fill(-1), nd = []; for (let j = 0; j < nId; j++) if (merge[j] === j) { keep[j] = nd.length; nd.push(dict[j]); } for (let j = 0; j < nId; j++) merge[j] = keep[merge[j]]; for (let r = 0; r < rows; r++) ids[r] = merge[ids[r]]; dict = nd; }
+      const res = { ids: dict.length <= 65535 ? Uint16Array.from(ids) : ids, dict }; kd.set(ck, res); return res;
+    },
     dictOf(nm) { const kd = (this._kd ||= new Map()); if (kd.has(nm)) return kd.get(nm); let res = null; const k = headers.indexOf(nm); if (k >= 0 && !kindOf[k] && chunks.every((c) => c.cols[k].codes)) { const map = new Map(), dict = [], maps = []; for (const ch of chunks) { const lb = ch.cols[k].lb, nl = lb.start.length, remap = new Uint32Array(nl), all = latin.decode(lb.bytes); for (let q = 0; q < nl; q++) { const a = lb.start[q], b = lb.end[q], key = all.slice(a, b); let id = map.get(key); if (id === undefined) { id = dict.length; map.set(key, id); dict.push(dec.decode(lb.bytes.subarray(a, b))); } remap[q] = id; } maps.push(remap); } const ids = dict.length > 65535 ? new Uint32Array(rows) : new Uint16Array(rows); let at = 0; for (let c = 0; c < chunks.length; c++) { const cd = chunks[c].cols[k].codes, remap = maps[c], n = chunks[c].n; for (let r = 0; r < n; r++) ids[at++] = remap[cd[r]]; } res = { ids, dict }; } kd.set(nm, res); return res; },
     // After the saved file takes over: the text columns that have no strings and no dictionary ids (a tall title column in Chromium) keep their bytes here, so a Save or a first-letter column
     // reads them from memory instead of decoding the saved file; every other column's kept arrays are let go. Returns null when there is no such column.
@@ -3417,7 +3479,7 @@ async function groupView(m) {
     const t0 = performance.now(), aggs = m.aggs || [{ fn: 'count' }], names = [...new Set([m.key].concat(m.key2 ? [m.key2] : [], aggs.filter((a) => a.col).map((a) => a.col)))];
     const active = Object.keys(m.filters || {}).filter((k) => m.filters[k]);
     for (const n of names) if (!view.columns.some((c) => c.name === n)) throw new Error('No column named ' + n + '.');
-    let dcL = null; if (!m.noDict && !view.dictCols && view.live && view.live.dictOf) { dcL = {}; for (const n of names) { const d = view.live.dictOf(n); if (d) dcL[n] = d; } }
+    let dcL = null; if (!m.noDict && !view.dictCols && view.live && view.live.dictOf) { dcL = {}; for (const n of names) { const d = view.live.dictOf(n) || (n === m.key && !m.key2 && !m.noTextIds && view.live.textIds && view.columns.some((c) => c.name === n && c.type === 'string' && !(view.derived && view.derived.has(n))) ? view.live.textIds(n) : null); if (d) dcL[n] = d; } }
     const dc = (!m.noDict && (view.dictCols || dcL)) || {}, useIds = !m.key2 && !!dc[m.key], two = !!m.key2;
     // a column kept as dictionary ids from the import is counted by id: no text is decoded for it (the key, or an equal-to column in a 'share equal to' aggregate)
     const tsF = tsFilters(m.filters, active, null); for (const n of names) delete tsF[n]; const need = Array.from(new Set(names.concat(active))).filter((n) => !((useIds || two) && dc[n] && !active.includes(n)) && !tsF[n]);   // a date filter on seconds needs no date text (tsFilters)
