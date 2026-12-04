@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.03.2230 */
+/* build 2026.12.03.2244 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -4181,7 +4181,7 @@ async function pqGroupJob(m) {
     let sample = null;
     if (m.first) { sample = []; const rowsN = Math.min(20, n); for (let r = 0; r < rowsN; r++) { const rec = {}; m.cols.forEach((col, i) => { const c = out[i]; let v; if (c.kind === 'ts') { const x = c.values[r]; v = x !== x ? null : new Date(x * (c.unit === 's' ? 1000 : c.unit === 'ms' ? 1 : 0.001)).toISOString().slice(0, 19).replace('T', ' '); } else if (c instanceof Float64Array) { v = c[r]; v = v !== v ? null : col.kind === 'decimal' && col.scale ? v / Math.pow(10, col.scale) : v; } else if (c.codes) { const q = c.codes[r]; v = dec.decode(c.lb.bytes.subarray(c.lb.start[q], c.lb.end[q])); } else v = dec.decode(c.bytes.subarray(c.start[r], c.end[r])); rec[col.name] = v === '' ? null : v; }); sample.push(rec); } }
     if (m.chunk) {   // staged columns: hand back a chunk in the shape the CSV builder makes, so the live grid and the pack workers take it as they take a CSV piece
-      const cols = out.map((c, i) => { const k = m.cols[i].kind; if (c instanceof Float64Array) { if (k === 'int' || k === 'decimal') return c; return pqNumText(c); } if (c.codes) { const q = c.lb.n; return { codes: c.codes, lb: { bytes: c.lb.bytes, start: c.lb.start.slice(0, q), end: c.lb.end.slice(0, q) } }; } return c; });
+      const cols = out.map((c, i) => { const k = m.cols[i].kind; if (c instanceof Float64Array) { if (k === 'int' || k === 'decimal' || k === 'double') return c; return pqNumText(c); } if (c.codes) { const q = c.lb.n; return { codes: c.codes, lb: { bytes: c.lb.bytes, start: c.lb.start.slice(0, q), end: c.lb.end.slice(0, q) } }; } return c; });
       let est = 0; for (const c of cols) est += c instanceof Float64Array ? n * 8 : c.codes ? n : c.bytes.length + n;
       const chunk = { n, bytes: est, cols }, chunk2 = m.dup ? dupChunk(chunk) : null, tr = [].concat(chunkBuffers(chunk), chunk2 ? chunkBuffers(chunk2) : []);
       self.postMessage({ type: 'pqdone', rid: m.rid, chunk, chunk2, rows: n, sample }, tr); return;
@@ -4216,7 +4216,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   const KIND = { int: 'integer', decimal: 'number', double: 'number', bool: 'boolean', text: 'string', date: 'date', timestamp: 'date' };
   const headers = cols.map((c) => c.name), types = cols.map((c) => ({ type: KIND[c.kind] || 'string', nullable: true }));
   const plan = cols.map((c, i) => pqIsExact(exact, i, c) ? false : c.kind === 'int' ? true : c.kind === 'decimal' ? (c.scale > 0 ? c.scale : true) : false);
-  if (col && cols.some((c) => c.kind === 'double')) col = null;   // doubles have no fixed-decimal form, so the staged path would store them as text (bigger file, slower): take the direct pack path
+  if (col) cols.forEach((c, i) => { if (c.kind === 'double' && plan[i] === false && !pqIsExact(exact, i, c)) plan[i] = 'f'; });   // doubles stay numbers in the staged chunks (plan 'f', as a CSV free-format number column), so the table shows before the stored copy is packed
   setPlan(plan); if (col) { await col.begin(headers); t.cols = true; }
   const hw = (self.navigator && navigator.hardwareConcurrency) || 4, oneWhole = groups.length === 1 && hw <= 8 && !forceColumns, nw = Math.max(1, Math.min(4, hw - 1, oneWhole ? 1 : 4)), helpers = [], pending = new Map(); let rid = 0;
   const ph = [], idle = [], partQ = [], partsIn = new Map();   // pack helpers for row ranges handed over by the decode workers
