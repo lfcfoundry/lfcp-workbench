@@ -156,6 +156,19 @@
     return r;
   }
   $('exportcsv').addEventListener('click', () => exportCsv(true));
+  // Save the rows now shown (filter and sort applied) as a Parquet file (rebuild engine: rb/pqw.js; DuckDB, pandas and Spark read it)
+  async function exportParquet(download) {
+    status('Preparing Parquet…');
+    const r = await call({ type: 'exportParquet' });
+    if (r.type === 'error') { status(r.message, true); return r; }
+    if (download) {
+      const a = document.createElement('a'), name = String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.parquet';
+      a.href = URL.createObjectURL(r.blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      status('Saved ' + name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(1) + ' MB.');
+    }
+    return r;
+  }
+  $('exportparquet').addEventListener('click', () => exportParquet(true));
   // Add column, Summarize and Save as LFCP (the worker does the work: src/query/derive.mjs, groupby.mjs)
   const FUNCS = ['hour', 'year', 'month', 'day', 'minute', 'length', 'upper', 'lower', 'trim', 'first'];
   const fillTools = () => {

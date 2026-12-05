@@ -78,7 +78,7 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   }
   if (pq) srcSize = file.size;
   if (lazy) plan = final; else { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
-  if (lfc && PH) PH.replan = performance.now() - PH.t0; lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
+  if (lfc && PH) PH.replan = performance.now() - PH.t0; lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null; if (/pqwarm/.test(location.hash)) setTimeout(() => askAll({ op: 'pqwarm' }).catch(() => {}), 0);
   importGen++; storeUrgent = false; const gen = importGen; storeDone = null; if (lfc) { storeDone = { name: srcName, file: async () => file }; storeP = Promise.resolve(storeDone); } else storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; });
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   if (lfc && /lzlog/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ ready: Math.round(performance.now() - tImp0), ph: PH && Object.fromEntries(Object.entries(PH).filter(([k]) => k !== 't0').map(([k, v]) => [k, Math.round(v)])), lag: stats.map((s) => s.at0 ? Math.round(s.at0 - performance.timeOrigin - tImp0) : null), fin: stats.map((s) => s.at1 ? Math.round(s.at1 - performance.timeOrigin - tImp0) : null) }) });
@@ -323,6 +323,30 @@ async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter a
   return { a, n, rows, numbers: () => Array.from({ length: k }, (_, i) => base[s[i]] + r[i] + 1) };
 }
 async function doPage(m) { const v = await viewSlice(m.start, m.count); send('paged', m.id, { start: v.a, rows: v.rows, numbers: v.numbers() }); }
+// Parquet of the rows now shown, written by the owners (rb/pqw.js): a row group per shard in file order; a sorted view is not built yet
+let pqwP = null;
+async function doExportParquet(m) {
+  const t0 = performance.now(); await (pqwP ||= importScripts('pqw.js'));
+  const codec = m.codec === 0 ? 0 : 1, tot = totalRows(); let groups;
+  const types = plan.map((p, c) => p.kind === 'whole' ? 'i32' : p.kind === 'number' ? 'f64' : p.kind === 'date' ? (((p.fmt & 15) === 1 || ((p.fmt & 15) !== 2 && !((p.fmt >> 6) & 1))) ? 'date' : 'ts') : 'str');
+  let res, n = tot, per = shardRows.map(() => null); const PH2 = { e: [], t0: performance.now(), A0: performance.timeOrigin + performance.now() };
+  if (order) {   // sorted view: owners gather their rows of each batch, one owner per batch stitches and encodes the row group
+    if (order.need) order.need(viewCount); const { S, R } = order; n = viewCount; const N = owners.length, BATCH = Math.min(122880, Math.max(32768, Math.ceil(n / N))), nbat = Math.ceil(n / BATCH); res = [];
+    await Promise.all(Array.from({ length: nbat }, async (_, b) => { const a = b * BATCH, z = Math.min(n, a + BATCH), nb = z - a, cnt = new Int32Array(N), tb = performance.now(), tbA = performance.timeOrigin + tb; for (let i = a; i < z; i++) cnt[shardOwner[S[i]]]++; const LP = [], LS = [], LR = [], fill = new Int32Array(N); for (let o = 0; o < N; o++) { LP.push(new Int32Array(cnt[o])); LS.push(new Int32Array(cnt[o])); LR.push(new Int32Array(cnt[o])); } for (let i = a; i < z; i++) { const o = shardOwner[S[i]], k = fill[o]++; LP[o][k] = i - a; LS[o][k] = S[i]; LR[o][k] = R[i]; }
+      const pieces = (await Promise.all(LP.map((P, o) => P.length ? ask(o, { op: 'pqg', P, S: LS[o], R: LR[o], types }, [P.buffer, LS[o].buffer, LR[o].buffer]) : null))).filter(Boolean);
+      const tg = performance.now(); (PH2.g ||= []).push(Math.round(tg - tb)); res.push(await ask(b % N, { op: 'pqe', b, nb, pieces, types, codec }, pieces.flatMap((p) => [p.P.buffer, ...p.cols.flatMap((x) => [x.v, x.nb, x.off, x.bytes].filter(Boolean).map((y) => y.buffer))]))); PH2.e.push(Math.round(performance.now() - tg)); const rr = res[res.length - 1]; (PH2.tl ||= []).push({ b, send: Math.round(tbA - PH2.A0), g: pieces.map((p, i) => [Math.round(p.T[0] - PH2.A0), Math.round(p.T[1] - PH2.A0)]), enc: [Math.round(rr.T[0] - PH2.A0), Math.round(rr.T[1] - PH2.A0)], done: Math.round(performance.now() + performance.timeOrigin - PH2.A0) }); (PH2.enc ||= []).push(rr.tc.map(Math.round)); (PH2.asm ||= []).push(rr.ta.map(Math.round)); (PH2.gc ||= []).push(pieces.reduce((a, p) => a.map((x, i) => x + p.tc[i]), pieces[0].tc.map(() => 0)).map(Math.round)); }));
+  } else {
+  if (filtered) { fileOrd ||= await fileOrder(); const { S, R } = fileOrd; n = viewCount; const cnt = new Int32Array(shardRows.length); for (let i = 0; i < n; i++) cnt[S[i]]++; shardRows.forEach((k, id) => { per[id] = new Int32Array(cnt[id]); cnt[id] = 0; }); for (let i = 0; i < n; i++) { const s = S[i]; per[s][cnt[s]++] = R[i]; } }
+  const byOwner = owners.map(() => []); shardRows.forEach((k, id) => { if (!filtered || per[id].length) byOwner[shardOwner[id]].push({ id, R: per[id] }); });
+  res = (await Promise.all(byOwner.map((gs, o) => gs.length ? ask(o, { op: 'pq', groups: gs, types, codec }) : null)));
+  }
+  const all = []; for (const r of res) if (r) for (const g of r.groups) all.push(g); all.sort((a, b) => a.id - b.id);
+  const parts = [RbPqw.MAGIC]; let at = 4; const gl = [];
+  for (const g of all) { for (const ch of g.chunks) { ch.off = at; at += ch.bytes.length; parts.push(ch.bytes); } gl.push({ rows: g.rows, chunks: g.chunks }); }
+  const cols = headers.map((h, c) => { const ty = types[c]; return ty === 'str' ? { name: h, type: 6, logical: 'string', ct: 0, opt: true } : ty === 'i32' ? { name: h, type: 1, opt: true } : ty === 'f64' ? { name: h, type: 5, opt: true } : ty === 'ts' ? { name: h, type: 2, logical: 'ts', ct: 9, opt: true } : { name: h, type: 1, logical: 'date', ct: 6, opt: true }; });
+  const ft = RbPqw.footer(cols, gl, codec), len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, ft.length, true); parts.push(ft, len, RbPqw.MAGIC);
+  const blob = new Blob(parts, { type: 'application/vnd.apache.parquet' }); send('exported', m.id, { blob, rows: n, bytes: blob.size, ms: Math.round(performance.now() - t0), groups: gl.length, ph: { g: PH2.g, e: PH2.e, pre: Math.round(PH2.t0 - t0), all: Math.round(performance.now() - PH2.t0), enc: PH2.enc, asm: PH2.asm, gc: PH2.gc, tl: PH2.tl } });
+}
 // CSV of the rows now shown (filter and sort applied), written from the cells as read from the file: same writer as the current engine
 let csvP = null;
 async function doExport(m) {   // owners write the CSV lines of their own rows; rows in file order come back as one text per owner piece, a sorted view per row
@@ -369,7 +393,7 @@ function toLegacy(m) { if (!legacy) { legacy = new Worker('../app/worker.js'); l
   legacyWait.set(m.id, m.type === 'list' && MEMF.size ? (x) => (Array.isArray(x.datasets) ? Object.assign({}, x, { datasets: x.datasets.concat([...MEMF.values()].map((v) => v.entry).filter((e) => !x.datasets.some((d) => d.name === e.name))) }) : x) : 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }   // the list: saves the rebuild keeps in this tab join the current engine's
 let legacyOpen = null;
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
-let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); if (on) { if (order && order.need) order.need(viewCount); warmSummarySave(); warmMerge(); fillSpare(); } };
+let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); if (on) { if (order && order.need) order.need(viewCount); warmSummarySave(); warmMerge(); fillSpare(); askAll({ op: 'pqwarm' }).catch(() => {}); } };
 /* Spare owners: started (packer and query code loaded) at the first quiet moment, so the next open or import does not wait for new threads to start (Chromium taxi: about 150 ms of a 225 ms open) */
 let earlyWarm = null;   /* the first page of a saved file is read here (rows of block 0): that reader is run once at a quiet moment on a small made-up block (Chromium taxi: 41 ms cold) */
 function warmEarly() { if (earlyWarm || !LAZY()) return; earlyWarm = (async () => { await LfcPack.init(); const n = 3000, e8 = new TextEncoder(), tx = (f) => { const parts = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let i = 0; i < n; i++) { const t = f(i); parts.push(t); st[i] = L; L += t.length; en[i] = L; } return { bytes: e8.encode(parts.join('')), start: st, end: en }; };
@@ -396,6 +420,6 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   if (m.type === 'import' && (m.delimiter === 'fixed' || (m.widths && String(m.widths).trim()))) { toLegacy(m); legacyOpen = '(import)'; return; }   // fixed-width text: the current engine
   if (m.type === 'import' && m.file && !/\.(csv|tsv|tab|txt)$/i.test(m.file.name || '')) { toLegacy(m); legacyOpen = '(import)'; return; }   // other file kinds (zip, Parquet, JSON, spreadsheets, ...) still import through the current engine
   if (m.type === 'import' || m.type === 'open') legacyOpen = null;
-  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'mem' ? async (m) => { const r = await Promise.all(owners.map((w, o) => ask(o, { op: 'mem' }))); send('mem', m.id, { owners: r }); } : m.type === 'export' ? doExport : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
+  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'mem' ? async (m) => { const r = await Promise.all(owners.map((w, o) => ask(o, { op: 'mem' }))); send('mem', m.id, { owners: r }); } : m.type === 'export' ? doExport : m.type === 'exportParquet' ? doExportParquet : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
   if (!f) return toLegacy(m);
   f(m).catch((err) => (lzOpen && String(err && err.message) === 'pqfallback' ? lzRedo(m, f) : Promise.reject(err))).catch((err) => send('error', m.id, { message: String(err && err.message || err), stack: err && err.stack })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); };

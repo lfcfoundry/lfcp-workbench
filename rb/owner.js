@@ -174,6 +174,9 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
+  if (m.op === 'pqwarm') return;
+  if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
+  if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
 }
 // Query view of a shard: numbers as Float64Array (whole numbers widened lazily), ISO dates as epoch ms, everything else as text {bytes, start, end}. Built once per column on first use.
 const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
@@ -540,6 +543,81 @@ function csvBytes(S, R, d) {
     room(2); buf[at++] = 13; buf[at++] = 10; lens[i] = at - s0; }
   return { bytes: buf.subarray(0, at), lens };
 }
+// ---- Parquet export (rb/pqw.js + pqw.wasm, Parquet export thread): one row group per shard, columns straight from the typed shard columns ----
+let pqW = null;
+async function pqPart(m) {
+  if (!pqW) { if (!self.RbPqw) importScripts('pqw.js'); pqW = pqW || fetch(new URL('pqw.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)).then((mod) => RbPqw.load(mod)); }
+  const W = await pqW, codec = m.codec === 0 ? 0 : 1, out = [], tr = [];
+  for (const g of m.groups) {
+    const sh = shards.get(g.id), R = g.R || null, n = R ? R.length : sh.n, chunks = [];
+    for (let c = 0; c < m.types.length; c++) {
+      const ty = m.types[c]; let src;
+      if (c >= sh.plan.length) { const x = sh.cols[c]; if (x.bytes) { const O = new Int32Array(sh.n + 1); for (let r = 0; r < sh.n; r++) O[r + 1] = O[r] + x.end[r] - x.start[r]; const B = new Uint8Array(O[sh.n]); for (let r = 0; r < sh.n; r++) B.set(x.bytes.subarray(x.start[r], x.end[r]), O[r]); src = { t: 'text', off: O, bytes: B }; } else src = { t: 'f64', v: x }; }
+      else { const x = sh.cols[c], k = sh.plan[c].kind;
+        if (k === 'dict') src = { t: 'dict', codes: x.codes, off: x.dict.off, bytes: x.dict.bytes };
+        else if (k === 'text') src = { t: 'text', off: x.off, bytes: x.bytes };
+        else if (k === 'whole') src = { t: 'i32', v: x.v, nb: x.nullBits || null };
+        else if (k === 'date') src = { t: ty === 'date' ? 'date' : 'ts', v: x };
+        else src = { t: 'f64', v: x }; }
+      const want = ty === 'str' ? (src.t === 'dict' || src.t === 'text') : src.t === ty;
+      if (!want) throw new Error('Parquet export: column ' + headers[c] + ' has a different kind in shard ' + g.id);
+      chunks.push(W.chunk(src, R, n, codec)); }
+    for (const ch of chunks) tr.push(ch.bytes.buffer);
+    out.push({ id: g.id, rows: n, chunks });
+  }
+  return { groups: out, tr };
+}
+// sorted view: this owner's rows of one output batch as typed pieces (positions P in the batch), then the batch's packer owner stitches the pieces and encodes the row group
+function pqGather(m) {
+  const n = m.S.length, Sx = m.S, Rx = m.R; let mxId = 0, mxR = 0; for (let i = 0; i < n; i++) { if (Sx[i] > mxId) mxId = Sx[i]; if (Rx[i] > mxR) mxR = Rx[i]; }
+  // rows read in (shard, row) order so every column is read forward (the sorted view jumps all over the table, and each jump is a cache miss); results land at their own batch positions.
+  // PS[k] = position in the batch of the k-th row in (shard, row) order, RS[k] its row in the shard, segments = runs of one shard
+  const PS = new Int32Array(n), RS = new Int32Array(n), segK = [0], segId = [];
+  if (mxId < 64 && mxR < 67108864 && n < 1048576) { const K = new Float64Array(n); for (let i = 0; i < n; i++) K[i] = (Sx[i] * 67108864 + Rx[i]) * 1048576 + i; K.sort(); let last = -1;
+    for (let k = 0; k < n; k++) { const x = K[k], i = x - Math.floor(x / 1048576) * 1048576; PS[k] = i; RS[k] = Rx[i]; if (Sx[i] !== last) { if (k) segK.push(k); segId.push(Sx[i]); last = Sx[i]; } } }
+  else { const ix = Array.from({ length: n }, (_, i) => i).sort((p, q) => Sx[p] - Sx[q] || Rx[p] - Rx[q]); let last = -1; for (let k = 0; k < n; k++) { const i = ix[k]; PS[k] = i; RS[k] = Rx[i]; if (Sx[i] !== last) { if (k) segK.push(k); segId.push(Sx[i]); last = Sx[i]; } } }
+  segK.push(n); const NS = segId.length, SG = segId.map((id) => shards.get(id));
+  const cols = [], tr = [m.P.buffer], tc = []; let tq = performance.now(); const T0 = performance.timeOrigin + tq;
+  for (let c = 0; c < m.types.length; c++) { const ty = m.types[c]; let o;
+    if (ty === 'i32') { const v = new Int32Array(n); let nb = null;
+      for (let g = 0; g < NS; g++) { const x = SG[g].cols[c], V = x.v, q = x.nullBits || null, e = segK[g + 1];
+        if (q === null) for (let k = segK[g]; k < e; k++) v[PS[k]] = V[RS[k]];
+        else for (let k = segK[g]; k < e; k++) { const r = RS[k]; if ((q[r >> 3] >> (r & 7)) & 1) { const i = PS[k]; (nb ||= new Uint8Array((n + 7) >> 3))[i >> 3] |= 1 << (i & 7); } else v[PS[k]] = V[r]; } }
+      o = { v, nb }; tr.push(v.buffer); if (nb) tr.push(nb.buffer); }
+    else if (ty === 'str') { const off = new Int32Array(n + 1), KD = [], A1 = [], A2 = [], A3 = [];
+      for (let g = 0; g < NS; g++) { const sh = SG[g], x = sh.cols[c], e = segK[g + 1];
+        if (c >= sh.plan.length) { if (x.bytes) { KD[g] = 2; A1[g] = x.start; A2[g] = x.end; A3[g] = x.bytes; for (let k = segK[g]; k < e; k++) { const r = RS[k]; off[PS[k] + 1] = x.end[r] - x.start[r]; } } else KD[g] = 3; }
+        else if (sh.plan[c].kind === 'dict') { KD[g] = 0; const C = x.codes, d = x.dict.off; A1[g] = C; A2[g] = d; A3[g] = x.dict.bytes; for (let k = segK[g]; k < e; k++) { const cd = C[RS[k]]; off[PS[k] + 1] = d[cd + 1] - d[cd]; } }
+        else { KD[g] = 1; const O = x.off; A1[g] = O; A3[g] = x.bytes; for (let k = segK[g]; k < e; k++) { const r = RS[k]; off[PS[k] + 1] = O[r + 1] - O[r]; } } }
+      for (let i = 0; i < n; i++) off[i + 1] += off[i]; const tot = off[n], bytes = new Uint8Array(tot);
+      for (let g = 0; g < NS; g++) { const kd = KD[g], e = segK[g + 1], B = A3[g]; if (kd === 3) continue;
+        for (let k = segK[g]; k < e; k++) { const r = RS[k]; let a, z; if (kd === 1) { a = A1[g][r]; z = A1[g][r + 1]; } else if (kd === 0) { const cd = A1[g][r], d = A2[g]; a = d[cd]; z = d[cd + 1]; } else { a = A1[g][r]; z = A2[g][r]; } let d = off[PS[k]]; while (a < z) bytes[d++] = B[a++]; } }
+      o = { off, bytes }; tr.push(off.buffer, bytes.buffer); }
+    else { const v = new Float64Array(n); for (let g = 0; g < NS; g++) { const A = SG[g].cols[c], e = segK[g + 1]; for (let k = segK[g]; k < e; k++) v[PS[k]] = A[RS[k]]; } o = { v }; tr.push(v.buffer); }
+    cols.push(o); const tn = performance.now(); tc.push(tn - tq); tq = tn; }
+  return { P: m.P, cols, tr, tc, T: [T0, performance.timeOrigin + performance.now()] };
+}
+async function pqWarm() {   // load the writer and run it once on small made-up columns of every kind (code compiled and warm before the first Save)
+  if (!pqW) { if (!self.RbPqw) importScripts('pqw.js'); pqW = pqW || fetch(new URL('pqw.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)).then((mod) => RbPqw.load(mod)); }
+  const W = await pqW, n = 4096, off = new Int32Array(n + 1), B = new Uint8Array(n * 3); for (let i = 0; i < n; i++) { off[i + 1] = off[i] + 3; B[i * 3] = 97 + (i % 7); B[i * 3 + 1] = 98; B[i * 3 + 2] = 99; }
+  const v = new Int32Array(n), f = new Float64Array(n), cd = new Int32Array(n); for (let i = 0; i < n; i++) { v[i] = i % 50; f[i] = i % 17 === 0 ? NaN : i * 0.5; cd[i] = i % 3; }
+  const dO = new Int32Array([0, 1, 2, 3]), dB = new Uint8Array([120, 121, 122]);
+  for (const src of [{ t: 'text', off, bytes: B }, { t: 'dict', codes: cd, off: dO, bytes: dB }, { t: 'i32', v, nb: null }, { t: 'f64', v: f }, { t: 'ts', v: f }, { t: 'date', v: f }]) for (let k = 0; k < 2; k++) W.chunk(src, null, n, 1);
+  return {};
+}
+async function pqEncode(m) {
+  if (!pqW) { if (!self.RbPqw) importScripts('pqw.js'); pqW = pqW || fetch(new URL('pqw.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)).then((mod) => RbPqw.load(mod)); }
+  const W = await pqW, nb = m.nb, chunks = [], tr = [], codec = m.codec === 0 ? 0 : 1, tc = [], ta = []; let tq = performance.now(); const T0 = performance.timeOrigin + tq;
+  for (let c = 0; c < m.types.length; c++) { const ty = m.types[c]; let src;
+    if (ty === 'i32') { const v = new Int32Array(nb); let bits = null; for (const p of m.pieces) { const x = p.cols[c], P = p.P; for (let j = 0; j < P.length; j++) v[P[j]] = x.v[j]; if (x.nb) { bits ||= new Uint8Array((nb + 7) >> 3); for (let j = 0; j < P.length; j++) if ((x.nb[j >> 3] >> (j & 7)) & 1) bits[P[j] >> 3] |= 1 << (P[j] & 7); } } src = { t: 'i32', v, nb: bits }; }
+    else if (ty === 'str') { const len = new Int32Array(nb); for (const p of m.pieces) { const o = p.cols[c].off, P = p.P; for (let j = 0; j < P.length; j++) len[P[j]] = o[j + 1] - o[j]; }
+      const off = new Int32Array(nb + 1); for (let i = 0; i < nb; i++) off[i + 1] = off[i] + len[i]; const bytes = new Uint8Array(off[nb]);
+      for (const p of m.pieces) { const o = p.cols[c].off, B = p.cols[c].bytes, P = p.P; for (let j = 0; j < P.length; j++) { let d = off[P[j]], a = o[j]; const b = o[j + 1]; while (a < b) bytes[d++] = B[a++]; } }
+      src = { t: 'text', off, bytes }; }
+    else { const v = new Float64Array(nb); for (const p of m.pieces) { const x = p.cols[c].v, P = p.P; for (let j = 0; j < P.length; j++) v[P[j]] = x[j]; } src = { t: ty, v }; }
+    const t1 = performance.now(); ta.push(t1 - tq); const ch = W.chunk(src, null, nb, codec); chunks.push(ch); tr.push(ch.bytes.buffer); tq = performance.now(); tc.push(tq - t1); }
+  return { groups: [{ id: m.b, rows: nb, chunks }], tr, tc, ta, T: [T0, performance.timeOrigin + performance.now()] };
+}
 function pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W) {   // two-key counts in a small function of its own: compiled early, runs about 5x faster than inside groupPart
   for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; const pk = i1[r] * n2 + i2[r]; let gi = slot[pk];
     if (gi < 0) { gi = gk.length; gk.push(pk); slot[pk] = gi; if ((gi + 1) * W > acc.length) { const a2 = new Float64Array(acc.length * 2); a2.set(acc); acc = a2; } }
@@ -776,6 +854,10 @@ async function runOp(m) {
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
     else if (m.op === 'csv') { const d = m.d, lines = new Array(m.S.length), C = headers.length; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i]; let line = csvCell(sh, 0, r, d); for (let c = 1; c < C; c++) line += d + csvCell(sh, c, r, d); lines[i] = line; } part = { text: lines.join('\r\n') + (lines.length ? '\r\n' : '') }; }
     else if (m.op === 'csvb') { const c0 = performance.now(); part = csvBytes(m.S, m.R, m.d); part.ms = performance.now() - c0; part.wait = c0 - e0; const bb = part.bytes.buffer.byteLength === part.bytes.length ? part.bytes : part.bytes.slice(); part.bytes = bb; self.postMessage({ t: 'part', qid: m.qid, part }, [bb.buffer, part.lens.buffer]); return; }
+    else if (m.op === 'pq') { part = await pqPart(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
+    else if (m.op === 'pqwarm') { part = await pqWarm(); }
+    else if (m.op === 'pqg') { part = pqGather(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
+    else if (m.op === 'pqe') { part = await pqEncode(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'rows') { const few = anyLazy() ? await lzRows(m.S, m.R) : null, out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = [], f = few && few.get(m.S[i]), fs = f ? f.sh : sh, fr = f ? f.at.get(r) : r; for (let c = 0; c < headers.length; c++) { if (c < sh.plan.length) row.push(RbParse.cellText(fs, sh.plan, c, fr)); else row.push(derivedText(sh, c, r)); } out.push(row); } part = { rows: out }; }
     else if (m.op === 'packCols') { await LfcPack.init(); const r = await LfcPack.packBlock(m.cols, m.o); self.postMessage({ t: 'part', qid: m.qid, part: r }, [r.buffer]); return; }
     self.postMessage({ t: 'part', qid: m.qid, part });
@@ -783,4 +865,4 @@ async function runOp(m) {
 }
 let lastOpMs = 0, opT0 = 0;
 const prevOn = self.onmessage;
-self.onmessage = (ev) => { const m = ev.data; if (m.t === 'q') { opQ.push(m); if (!opRun) opRun = (async () => { while (opQ.length) await runOp(opQ.shift()); opRun = null; })(); } else prevOn(ev); };
+self.onmessage = (ev) => { const m = ev.data; if (m.t === 'q') { if (m.op === 'pqe') opQ.unshift(m); else opQ.push(m); if (!opRun) opRun = (async () => { while (opQ.length) await runOp(opQ.shift()); opRun = null; })(); } else prevOn(ev); };
