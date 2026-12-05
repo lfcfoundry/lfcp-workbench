@@ -3,6 +3,7 @@
 <h1>Rebuild self-test: what users get</h1>
 <p id="st">Running. The same steps run on the current engine and on the rebuilt one; every answer must be identical.</p>
 <table id="t"></table>
+<script src="test-user-files.js"></script>
 <script type="module">
 // Opens the rebuilt engine (rb/worker.js) and the current engine (app/worker.js) side by side and does what a user does:
 // import, read every cell, scroll, filter, sort, summarize (one and two keys), add columns, Save and open the saved file again.
@@ -16,9 +17,9 @@ const SKIP = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 't
 function engine(url) {
   const w = new Worker(url); let seq = 0; const wait = new Map(); const errs = [];
   w.onerror = (e) => errs.push(e.message);
-  w.onmessage = (e) => { const m = e.data || {}; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error') return; wait.delete(m.id); g.r(m); };
+  w.onmessage = (e) => { const m = e.data || {}; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'cancelled') return; wait.delete(m.id); g.r(m); };
   const call = (m, ms = 120000) => new Promise((r) => { const id = 'u' + (++seq); const t = setTimeout(() => { wait.delete(id); r({ type: 'error', message: 'no answer in ' + ms / 1000 + ' s to ' + m.type }); }, ms); wait.set(id, { imp: m.type === 'import', r: (x) => { clearTimeout(t); r(x); } }); w.postMessage(Object.assign({ id }, m)); });
-  return { call, errs, end: () => w.terminate() };
+  return { call, errs, end: () => w.terminate(), next: () => 'u' + (seq + 1), post: (m) => w.postMessage(m) };
 }
 
 // The built-in file: the same messy CSV as the app's own self-test (blank lines, empty names and scores, quoted cells with line breaks and quote marks), plus a label column.
@@ -106,6 +107,62 @@ function sumOk(got, fn, from, two) {
   return r.length === Object.keys(S).length && r.every((x) => { const o = S[two ? x[0] + '\0' + x[1] : x[0]], n = x[two ? 2 : 1], v = x[two ? 3 : 2]; if (!o) return false; if (!o.c) return +n === o.n && (v === '' || v == null);   /* a group with no scores has no average */ const want = fn === 'avg' ? o.s / o.c : fn === 'min' ? o.lo : fn === 'max' ? o.hi : o.s; return +n === o.n && Math.abs(+v - want) < 1e-4 * Math.max(1, Math.abs(want)); });
 }
 
+
+// The app's own self-test files that test something a user sees (other file kinds, awkward text, short and bad rows, fixed width, cancel), each opened in both engines and exported.
+// Answer per file: the import result, row count, column names and types, then every cell as CSV (or the error message).
+async function small(url) {
+  const F = await self.userTestFiles(), E = engine(url), A = {};
+  const plain = []; for (let i = 0; i < 6000; i++) plain.push(i + ',row ' + i + ',' + (i % 9) + '.25\r\n');
+  const pv = []; for (let i = 0; i < 3000; i++) pv.push('en ' + (i % 50 === 0 ? '"Foo_' + i + '"_Bar' : i % 70 === 0 ? '"Stray_' + i : 'Page_' + i) + ' ' + (i % 900) + ' ' + (i % 7));
+  const sv = ['project title views bytes']; for (let i = 0; i < 4000; i++) sv.push('en ' + (i % 40 === 0 ? '"Foo_' + i : i % 55 === 0 ? 'Bar_' + i + '"' : 'Page_' + i) + ' ' + (i % 900) + ' ' + (i % 7)); sv.splice(2000, 0, 'en Short', '');
+  const ws = ['Zoë', '日本語', '😀 smile', 'abc', '', 'éclair', 'x'], dl = ['id,title']; for (let i = 0; i < 400; i++) dl.push(i + ',' + ws[i % ws.length]);
+  const fw = ['id   name        score', '1    Ann Lee     10.5', '2    Bob         7', '3    Cy Young    8.25', '4    Di          9', '5    Ed Norton   6'].join('\n') + '\n';
+  const mixed = ['id,name,score\r\n', ...plain]; mixed[4501] = '007,row 4500,0.25\r\n';
+  const midShort = ['id,name,score\r\n', ...plain]; midShort[4001] = '4000,only two\r\n';
+  const badRows = ['a,b']; for (let i = 0; i < 24; i++) badRows.push(i % 2 ? '3' : '1,2');
+  const cases = [
+    ['weird', ['id,__proto__,1,"a""b",note\r\n1,x,2,y,"back\\slash"\r\n2,x,3,y,"tab\there"\r\n3,é,4,y,"😀   end"\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n'], 'weird.csv'],
+    ['short1', ['a,b\r\n1,2\r\n3\r\n'], 'short.csv'], ['midShort', midShort, 'plainbad.csv'], ['mixed', mixed, 'mixed.csv'],
+    ['views', [pv.join('\n') + '\n'], 'views.txt'], ['views2', [pv.join('\n') + '\nen Short 5\n'], 'views2.txt'], ['views3', [sv.join('\n') + '\n'], 'views3.txt'],
+    ['derive', [dl.join('\n') + '\n'], 'derive-bytes.csv'], ['fwGuess', [fw], 'fw.txt'], ['fwTyped', [fw], 'fw2.txt', { delimiter: 'fixed', widths: '5,12' }],
+    ['dbf', [F.dbfBytes], 'tiny.dbf'], ['dta', [F.dtaBytes], 'tiny.dta'], ['xls', [F.xlsBytes], 'tiny.xls'], ['xlsb', [F.xlbBytes], 'tiny.xlsb'], ['xlsm', [F.xlmBytes], 'tiny.xlsm'],
+    ['pqBrotli', [F.pqbBytes], 'tiny-brotli.parquet'], ['arrowLz4', [F.arwBytes], 'tiny-nc.arrow'], ['arrowZstd', [F.zsBytes], 'zstd.arrows'], ['mostlyBad', [badRows.join('\r\n') + '\r\n'], 'bad.csv'],
+  ];
+  for (const [k, parts, name, opt] of cases) {
+    const r = await E.call(Object.assign({ type: 'import', file: new File(parts, name), delimiter: 'auto' }, opt || {}));
+    if (r.type !== 'done') { A[k] = { type: r.type, message: r.message || '' }; continue; }
+    const d = r.dataset; await E.call({ type: 'open', name: d.name });
+    if (k === 'derive') { await E.call({ type: 'derive', source: 'title', fn: 'first', name: 'f1' }); await E.call({ type: 'derive', source: 'title', fn: 'length', name: 'n1' }); }
+    await E.call({ type: 'query', filters: {}, sort: null });
+    const x = await E.call({ type: 'export', delim: ',', bom: false });
+    A[k] = { type: 'done', rows: d.rows, cols: d.columns.map((c) => c.name + ':' + c.type).join(','), csv: x.blob ? await x.blob.text() : '(' + x.message + ')' };
+    if (k === 'derive') { const pg = await E.call({ type: 'page', start: 0, count: 400 }); A[k].firstLen = pg.rows ? pg.rows.every((row, i) => { const t = ws[i % ws.length]; return String(row[2] ?? '') === ([...t][0] || '') && String(row[3]) === String(t.length); }) : false; }
+  }
+  { const id = E.next(), p = E.call({ type: 'import', file: messy(), delimiter: ',' }); E.post({ type: 'cancel', id }); const c = await p; A.cancel = { type: c.type }; }
+  E.end(); return A;
+}
+const SMALL = {   // what a user must see for each file (the app's own self-test expectations)
+  weird: ['awkward text and column names are read back exactly', (a) => a.rows === 4 && a.csv === 'id,__proto__,1,"a""b",note\r\n1,x,2,y,back\\slash\r\n2,x,3,y,tab\there\r\n3,\u00e9,4,y,\ud83d\ude00 \u2028 end\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n', 1],   // exact text: the current engine loses the __proto__ column's cells
+  short1: ['a file with one short row is tidied and imported', (a) => a.rows === 2],
+  midShort: ['a short row in the middle of a long file is tidied and imported', (a) => a.rows === 6000],
+  mixed: ['a text-like cell ("007") in a number column keeps that column as text', (a) => a.rows === 6000 && a.csv.includes('\n007,row 4500,')],
+  views: ['space-separated rows with quote marks in the titles import every row', (a) => a.rows === 2999],
+  views2: ['the same list with a short row at the end imports', (a) => a.rows === 3000],
+  views3: ['a big space-separated list with plain quote marks, a short row and a blank line is read as it is', (a) => a.rows === 4001 && a.csv.includes('Foo_0') && a.csv.includes('Bar_55')],
+  derive: ['first letter and length are right for accents, CJK and emoji', (a) => a.firstLen === true, 1],   // the first letter of an emoji is the whole emoji (the current engine gives half of it)
+  fwGuess: ['fixed-width text is guessed', (a) => a.rows === 5],
+  fwTyped: ['typed widths with Delimiter set to Fixed width', (a) => a.rows === 5],
+  dbf: ['a dBase file is read, deleted rows skipped', (a) => a.rows === 2 && /^id:[a-z]+,name:/.test(a.cols)],
+  dta: ['a Stata file is read, missing values left empty', (a) => a.rows === 2 && /^id:[a-z]+,name:/.test(a.cols)],
+  xls: ['an old Excel (.xls) file is read, with its date column as dates', (a) => a.rows === 2 && /:integer,[^,]*:string,[^,]*:date$/.test(a.cols)],
+  xlsb: ['an Excel binary (.xlsb) file is read, with its date column as dates', (a) => a.rows === 2 && /:integer,[^,]*:string,[^,]*:date$/.test(a.cols)],
+  xlsm: ['an Excel macro-enabled (.xlsm) file is read, with its date column as dates', (a) => a.rows === 2 && /:integer,[^,]*:string,[^,]*:date$/.test(a.cols)],
+  pqBrotli: ['a Parquet file with BROTLI pages is read', (a) => a.rows === 200 && /^id:[a-z]+,name:[a-z]+,score:[a-z]+$/.test(a.cols)],
+  arrowLz4: ['an Arrow file with LZ4 buffers, nulls, a dictionary column and timestamps is read', (a) => a.rows === 300],
+  arrowZstd: ['an Arrow file compressed with ZSTD is read', (a) => a.rows === 4],
+  mostlyBad: ['a file that is mostly bad rows stops the import and names its line', (a) => a.type === 'error' && /Line 3/.test(a.message)],
+  cancel: ['cancel stops the import', (a) => a.type === 'cancelled'],
+};
 const LABEL = {
   imported: 'import finishes', rows: 'row count', columns: 'column names and types', all: 'every cell read back (whole table exported)',
   page0: 'first rows shown', pageMid: 'scrolling to three quarters shows the right rows', pageEnd: 'scrolling to the end shows the last rows',
@@ -135,6 +192,12 @@ for (const k of Object.keys(LABEL)) {
     : known && !same ? 'right; the current engine gives a different (wrong) answer' + firstDiff(L[k], R[k]) : '';
   if (ok && why) liveWrong.push(LABEL[k]);
   out.push({ name: LABEL[k], ok, why });
+}
+const LS = await small(live), RS = await small(rebuild);
+for (const [k, [name, want, exact]] of Object.entries(SMALL)) {
+  const l = LS[k] || {}, r = RS[k] || {}, same = JSON.stringify(l) === JSON.stringify(r), right = (() => { try { return !!want(r); } catch { return false; } })();
+  const why = !right ? 'rebuild gives the wrong answer: ' + JSON.stringify(r).slice(0, 200) + (same ? ' (so does the current engine)' : '') : !same ? 'right, but differs from the current engine' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : '';
+  out.push({ name, ok: right && (same || !!exact), why: right && !same && exact ? 'right; the current engine differs' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : why });
 }
 function firstDiff(a, b) { let i = 0; while (i < a.length && a[i] === b[i]) i++; return ' at character ' + i + ': current ' + JSON.stringify(a.slice(Math.max(0, i - 20), i + 40)) + ' rebuild ' + JSON.stringify(b.slice(Math.max(0, i - 20), i + 40)); }
 const pass = out.every((x) => x.ok), ms = Math.round(performance.now() - t0);

@@ -32,10 +32,10 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   const per = owners.map(() => []); shardOwner = []; let id = 0;
   if (pq) for (; id < pq.groups.length; id++) { const o = id % N; per[o].push({ id, g: pq.groups[id] }); shardOwner[id] = o; }
   else if (!src) for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push(qs ? [b, Math.min(file.size, b + RANGE), id, qs[id], qs[id + 1] | 0] : [b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
-  shardRows = new Array(id).fill(0); let left = N, qnl = false; const qpar = []; const stats = [], shardPlans = [], rcrc = []; let headCrc = 0, zipDone = false; const zd = new Map(), ZD = (k) => { let d = zd.get(k); if (!d) { d = {}; d.p = new Promise((r) => { d.res = r; }); zd.set(k, d); } return d; };
+  shardRows = new Array(id).fill(0); let left = N, qnl = false; const qpar = []; const stats = [], shardPlans = [], rcrc = [], badBy = []; let headCrc = 0, zipDone = false; const zd = new Map(), ZD = (k) => { let d = zd.get(k); if (!d) { d = {}; d.p = new Promise((r) => { d.res = r; }); zd.set(k, d); } return d; };
   const done = new Promise((res, rej) => {
     let progDone = 0, progAt = performance.now();   // progress for the page's bar and status line, at most every 100 ms
-    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.qh != null) qpar[x.id] = [x.qh, x.qb]; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; if (x.crc != null) rcrc[x.id] = [x.crc, x.len]; } else if (x.t && x.t[0] === 'z') ZD(x.t + x.i).res(x); else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } else if (x.t === 'pqerr') rej(Object.assign(new Error(x.message), { pqFallback: x.message === 'pqfallback' })); };
+    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.qh != null) qpar[x.id] = [x.qh, x.qb]; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.bad != null) badBy[x.id] = x.bad; if (x.enc && x.enc !== enc) enc = 'windows-1252'; if (x.crc != null) rcrc[x.id] = [x.crc, x.len]; } else if (x.t && x.t[0] === 'z') ZD(x.t + x.i).res(x); else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } else if (x.t === 'pqerr') rej(Object.assign(new Error(x.message), { pqFallback: x.message === 'pqfallback' })); };
       w.postMessage({ t: 'parse', nOwners: N, stream: !!src, pq: !!pq && !lfc, lfc, cols: pq ? pq.cols : null, groups: pq ? per[o] : null, file, ranges: pq ? [] : per[o], noPrepack: lfc || /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
   if (src && src.comp && src.size != null && /zippieces/.test(location.hash)) {   // OFF by default: on the 4-core test machine pieces were slower (unpacking and reading share the cores); meant for 8+ thread devices, unmeasured there yet   // zip (deflate): every owner unpacks one piece of the compressed entry at once (rb/pinf.c), resolves it with the previous piece's last 32 KiB, and parses its own lines
@@ -69,6 +69,9 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   if (src && src.crc != null && !zipDone) { let c = headCrc; for (let k = 0; k < id; k++) { const r = rcrc[k] || [0, 0]; c = RbUnpack.combine(c, r[0], r[1]); } if (c !== src.crc) throw new Error(RbUnpack.ZIP_BAD); }   // the zip entry's CRC-32 from the owners' ranges
   let final = pq ? null : plan; for (const sp of shardPlans) final = pq ? (final ? final.map((p, c) => pqWidest(p, sp[c])) : sp) : final.map((p, c) => RbParse.widest(p, sp[c]));
   if (lfc && shardPlans.some((sp) => sp.some((p, c) => p.kind === 'date' && (final[c].kind !== 'date' || final[c].fmt !== p.fmt)))) throw Object.assign(new Error('pqfallback'), { pqFallback: true });   // a saved file whose dates read differently in different blocks: the current engine opens it
+  if (!pq) { let bad = 0, nr = 0; for (const b of badBy) bad += b || 0; for (const v of shardRows) nr += v || 0;
+    if (nr >= 20 && bad > 0.3 * nr) throw new Error(await firstBadLine(src ? null : file, S));   // mostly rows of the wrong width: not a table to tidy (as the current engine decides); name the first such line
+  }
   if (pq) srcSize = file.size;
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
   lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
@@ -98,6 +101,13 @@ async function openSaved(m) {
   const cols = got.entry.columns.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0, fmt: c.fmt || 0 }));
   const file = got.file instanceof File && got.file.name === m.name ? got.file : new File([got.file], m.name);
   await doImport({ id: m.id, type: 'import', file }, { pq: { lfc: true, cols, entryColumns: got.entry.columns, groups: R.blocks.map((b, i) => ({ blk: i, rows: b.rows })) } });
+}
+// The first data row whose cell count differs from the header's, with its line number, in the current engine's words (read from the first 4 MB; blank lines skipped)
+async function firstBadLine(file, S) {
+  const generic = 'Most rows have a different number of cells than the header, so this file cannot be read as a table.'; if (!file) return generic;
+  const text = new TextDecoder(S.enc || 'utf-8').decode(new Uint8Array(await file.slice(0, 4 << 20).arrayBuffer())).replace(/^﻿/, ''), rows = RbParse.splitLines(text, S.delim), H = rows[0] ? rows[0].length : 0;
+  let line = 1; for (let i = 0; i < rows.length - 1; i++) { const r = rows[i]; if (i > 0 && !(r.length === 1 && r[0] === '') && r.length !== H) return 'Line ' + line + ': Row has ' + r.length + ' fields but the header has ' + H + '.'; line += 1; for (const c of r) for (let k = c.indexOf('\n'); k >= 0; k = c.indexOf('\n', k + 1)) line++; }
+  return generic;
 }
 // One catalog writer at a time: the stored copy, a Save and a saved summary can finish together, and each reads the list, adds itself and writes it back
 let catQ = Promise.resolve();
