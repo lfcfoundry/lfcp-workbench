@@ -40,6 +40,7 @@ async function doSave(m) {
   if ((filtered || order) && !/oldview/.test(location.hash)) { const ord = order || await fileOrder(); const names = headers.slice(), kinds = headers.map((h, c) => (qk(c) === 'num' ? 'n' : qk(c) === 'ts' ? 'd' : 't')), ts = headers.map((h, c) => (qk(c) === 'ts' ? tsDesc(c) : null));
     let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, { level: 3, blockBytes: 2097152, share: false }, (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } });
     for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
+  fileOrd = null;
   if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const x = e.data; if (x.t !== 'packed') return prev && prev(e); if (x.t === 'packed') { x.ids.forEach((id, k) => got.set(id, x.blocks[k])); if (wake) { const r = wake; wake = null; r(); } } };
     for (const id of per[o]) w.postMessage({ t: 'pack', ids: [id] }); });
@@ -61,7 +62,7 @@ const colType = (c) => (qk(c) === 'num' ? 'number' : plan[c].kind === 'date' ? '
 async function filtersOf(f) { parseFilter ||= (await import('../src/query/query.mjs')).parseFilter; const out = [], errors = {}; for (const [name, text] of Object.entries(f || {})) { const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, colType(c)); if (r.error) errors[name] = r.error; else if (r.filter) out.push([c, r.filter]); } return { out, errors }; }
 async function doQuery(m) {
   const t0 = performance.now(); const { out, errors } = await filtersOf(m.filters);
-  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out }); viewCount = parts.reduce((a, p) => a + p.count, 0); lastFk = fk; } filtered = out.length > 0; order = null; const tf = performance.now();
+  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out }); viewCount = parts.reduce((a, p) => a + p.count, 0); lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();
   if (m.sort && m.sort.col != null) {
     const ps = await askAll({ op: 'sort', col: m.sort.col, dir: m.sort.dir });   // k-way merge of the owners' sorted lists
     const n = viewCount, O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n), at = ps.map(() => 0), sign = m.sort.dir === 'desc' ? -1 : 1;
@@ -112,9 +113,33 @@ async function saveView(packer, parts) {
   const nb = jobs.length; const all = Promise.all(jobs);
   while (next < nb) { while (!done.has(next)) await Promise.race([all, new Promise((r) => setTimeout(r, 1))]); for (const p of packer.pushPacked(done.get(next))) parts.push(p); done.delete(next); next++; }
 }
+// Grid rows: the view's rows [start, start+count) as cell text, with their 1-based row numbers in the file.
+let fileOrd = null;
+async function doPage(m) {
+  const tot = totalRows(), base = []; let acc = 0; for (let i = 0; i < shardRows.length; i++) { base.push(acc); acc += shardRows[i]; }
+  let S, R, O;
+  if (order) ({ O, S, R } = order); else if (filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
+  const n = order || filtered ? viewCount : tot, a = Math.max(0, m.start | 0), b = Math.min(n, a + (m.count | 0)), k = Math.max(0, b - a);
+  const s = new Int32Array(k), r = new Int32Array(k);
+  if (S) { s.set(S.subarray(a, b)); r.set(R.subarray(a, b)); }
+  else { let sh = 0; for (let i = 0; i < k; i++) { const g = a + i; while (sh + 1 < base.length && base[sh + 1] <= g) sh++; s[i] = sh; r[i] = g - base[sh]; } }
+  const per = owners.map(() => []); for (let i = 0; i < k; i++) per[shardOwner[s[i]]].push(i);
+  const rows = new Array(k);
+  await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const S1 = Int32Array.from(per[o], (i) => s[i]), R1 = Int32Array.from(per[o], (i) => r[i]); const p = await ask(o, { op: 'rows', S: S1, R: R1 }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; }); }));
+  send('paged', m.id, { start: a, rows, numbers: Array.from({ length: k }, (_, i) => base[s[i]] + r[i] + 1) });
+}
+// Everything the rebuild does not answer yet (saved datasets list, delete, opening a stored file, exports, ...) goes to the current engine, which stays as it is.
+let legacy = null; const legacyWait = new Map();
+function toLegacy(m) { if (!legacy) { legacy = new Worker('../app/worker.js'); legacy.onmessage = (e) => { const x = e.data || {}; if (x.id != null && legacyWait.has(x.id)) { if (!['progress', 'preview', 'previewGrow', 'notice'].includes(x.type)) legacyWait.delete(x.id); } self.postMessage(x); }; }
+  legacyWait.set(m.id, 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }
+let legacyOpen = null;
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); };
 const IDLE_MS = 300;   // storing waits until nothing was asked for this long: the user's steps never queue behind it
-self.onmessage = (e) => { const m = e.data; clearTimeout(idleT); setIdle(false); const f = m.type === 'import' ? doImport : m.type === 'exportLfcp' ? doSave : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
-  if (!f) return send('unsupported', m.id, { message: 'not in the skeleton yet: ' + m.type });
+self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type === 'attachPort') return; clearTimeout(idleT); setIdle(false);
+  if (m.type === 'open' && m.name && m.name !== srcName) return toLegacy(m);   // a stored dataset: the current engine opens it
+  if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
+  if (m.type === 'import' || m.type === 'open') legacyOpen = null;
+  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
+  if (!f) return toLegacy(m);
   f(m).catch((err) => send('error', m.id, { message: String(err && err.message || err), stack: err && err.stack })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); };
