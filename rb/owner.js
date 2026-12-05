@@ -105,6 +105,15 @@ async function coldShard(sh) {
   sh.cold = { z, keep, bytes }; sh.buf = null; sh.pc = null; sh.q = null;
   for (let c = 0; c < sh.plan.length; c++) lazyCol(sh.cols, c, sh.id + ':' + c, () => coldCol(sh, c), sh.id);
 }
+/* Save reads a cold shard's compact column in place, so a Save never unpacks whole columns of the table (30x taxi Chromium: Save's memory rise 2.0 GB -> 0.8 GB).
+   Gives { u, b, S, nb, keep }: value = S === 0 ? u[r] : S === 1 ? b + u[r] : (b + u[r]) / S, empty where nb has the bit (the same values coldCol gives).
+   null when the shard is hot or that column is unpacked right now (then sh.cols[c] already holds it). */
+function coldRef(id, c) { const sh = shards.get(id); if (!sh || !sh.cold || c >= sh.plan.length) return null; const d = Object.getOwnPropertyDescriptor(sh.cols, c); if (d && 'value' in d) return null;
+  const p = sh.plan[c], z = sh.cold.z[c], keep = sh.cold.keep[c] || null;
+  if (p.kind === 'number' || p.kind === 'date') return z.raw ? { u: z.raw, b: 0, S: 0, nb: null, keep } : { u: z.u, b: z.base, S: z.S, nb: z.nb || null, keep };
+  if (p.kind === 'whole' || p.kind === 'dict') return { u: z.raw || z.u, b: z.raw ? 0 : z.base, S: 1, nb: (p.kind === 'whole' && keep && keep.nullBits) || null, keep };
+  return null; }
+self.__coldRef = coldRef;
 function coldCol(sh, c) {
   const p = sh.plan[c], n = sh.n, z = sh.cold.z[c], keep = sh.cold.keep[c];
   if (p.kind === 'number' || p.kind === 'date') return unpackF64(z, n);

@@ -6,7 +6,7 @@
 // e-commerce 129,330 rows 118-138 / 91-99 / 100-151. Owners must be warm: run RbSave.warm at idle after parsing (cold: 320-370 ms).
 'use strict';
 const RbSave = (() => {
-  const BATCH = 131072, TD = new TextDecoder('latin1'); const NORAW = /noraw/.test((self.location && self.location.hash) || '');
+  const BATCH = 131072, TD = new TextDecoder('latin1'); const NORAW = /noraw/.test((self.location && self.location.hash) || ''); const NOCREF = /nocref/.test((self.location && self.location.hash) || '');
   // ---- column access (shard column -> value kind) ----
   const kindOf = (col) => ArrayBuffer.isView(col) ? 'n' : col && col.values ? 'd' : col && col.codes ? 'c' : 't';
   // ---- owner side ----
@@ -16,6 +16,7 @@ const RbSave = (() => {
   // per column, the owner's shard arrays indexed by shard id, built once per Save: the loops below then never look a shard up per row
   function colArrays(shards, nc, raw) { const ids = [...shards.keys()], CA = [];
     for (let c = 0; c < nc; c++) {
+      if (raw && ids.length && !NORAW && !NOCREF && self.__coldRef) { const e = coldEntry(shards, ids, raw, c); if (e) { CA.push(e); continue; } }
       // straight from the parsed shard when it can: whole numbers stay Int32 (no Float64 copy; lfc-pack packs Int32 faster), dictionary columns stay codes (the packer gets the labels, no rebuilt dictionary)
       if (raw && ids.length && !NORAW) { const R = ids.map((id) => raw(id)), pk = (x) => x.plan && x.plan[c] && x.plan[c].kind;
         const noNull = (nb) => { if (!nb) return true; for (let i = 0; i < nb.length; i++) if (nb[i]) return false; return true; };
@@ -27,13 +28,26 @@ const RbSave = (() => {
       if (k === 'n' || k === 'd') { const A = []; for (const id of ids) { const x = shards.get(id).cols[c]; A[id] = k === 'd' ? x.values : x; } CA.push({ k: 'n', A }); }
       else { const TB = [], TS = [], TE = []; for (const id of ids) { let x = shards.get(id).cols[c]; if (x.codes) { const d = x.dict, n = x.codes.length, st = new Int32Array(n), en = new Int32Array(n); for (let r = 0; r < n; r++) { const v = x.codes[r]; st[r] = d.off[v]; en[r] = d.off[v + 1]; } x = { bytes: d.bytes, start: st, end: en }; } TB[id] = x.bytes; TS[id] = x.start; TE[id] = x.end; } CA.push({ k: 't', TB, TS, TE }); } }
     return CA; }
+  // a column some shard of which is cold (owner.js keeps it compact): read the compact form in place, never unpack whole columns (memory grows with the batch, not the table)
+  function coldEntry(shards, ids, raw, c) { const Z = ids.map((id) => self.__coldRef(id, c)); if (!Z.some(Boolean)) return null;
+    const R = ids.map((id) => raw(id)), pk = R.map((x) => x.plan && x.plan[c] && x.plan[c].kind), hotCol = (i) => R[i].cols[c];
+    if (pk.every((k) => k === 'dict')) { const CD = [], CB = [], DB = [], DO = []; ids.forEach((id, i) => { const z = Z[i], d = z ? z.keep.dict : hotCol(i).dict; CD[id] = z ? z.u : hotCol(i).codes; CB[id] = z ? z.b : 0; DB[id] = d.bytes; DO[id] = d.off; }); return { k: 'c', CD, CB, DB, DO, nd: Math.max(...ids.map((id) => DO[id].length)) }; }
+    if (!ids.every((id) => { const q = shards.get(id); return q && q.kind && (q.kind[c] === 'num' || q.kind[c] === 'ts'); })) return null;
+    if (!pk.every((k) => k === 'number' || k === 'date' || k === 'whole')) return null;
+    const U = [], B = [], S = [], NB = []; let ints = pk.every((k) => k === 'whole');
+    ids.forEach((id, i) => { const z = Z[i]; if (z) { U[id] = z.u; B[id] = z.b; S[id] = z.S; NB[id] = z.nb; } else { const x = hotCol(i); if (pk[i] === 'whole') { U[id] = x.v; B[id] = 0; S[id] = 1; NB[id] = x.nullBits || null; } else { U[id] = ArrayBuffer.isView(x) ? x : x.values; B[id] = 0; S[id] = 0; NB[id] = null; } }
+      if (NB[id]) { const nb = NB[id]; for (let t = 0; t < nb.length; t++) if (nb[t]) { ints = false; break; } } });
+    return ints ? { k: 'ib', U, B } : { k: 'nz', U, B, S, NB }; }
+  function gI32b(C, sh, row, a, z) { const v = new Int32Array(z - a), U = C.U, B = C.B; for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i]; v[j] = B[s] + U[s][row[i]]; } return v; }
+  function gF64z(C, sh, row, a, z) { const v = new Float64Array(z - a), U = C.U, B = C.B, S = C.S, NB = C.NB;
+    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], r = row[i], q = S[s], nb = NB[s]; v[j] = nb !== null && (nb[r >> 3] >> (r & 7)) & 1 ? NaN : q === 0 ? U[s][r] : q === 1 ? B[s] + U[s][r] : (B[s] + U[s][r]) / q; } return v; }
   // number columns go through their own small functions that only ever see Float64Arrays, so the engines keep them on the fast path
   function gF64(A, sh, row, a, z) { const v = new Float64Array(z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
   function gI32(A, sh, row, a, z) { const v = new Int32Array(z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
   function sI32(v, q, P) { for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; }
   // dictionary piece: codes into a label table of only the labels this piece uses (each shard has its own dictionary)
   function gDict(C, sh, row, a, z) { const n = z - a, ids = new Uint32Array(n), seen = [], lb = []; let cap = 0, k = 0;   // per shard, a dense code -> piece-label table (no Map per row)
-    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(C.DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = C.DO[s]; lb.push(s, o[v], o[v + 1]); cap += o[v + 1] - o[v]; } ids[j] = t; }
+    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CB ? C.CB[s] + C.CD[s][row[i]] : C.CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(C.DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = C.DO[s]; lb.push(s, o[v], o[v + 1]); cap += o[v + 1] - o[v]; } ids[j] = t; }
     const bytes = new Uint8Array(cap), off = new Int32Array(k + 1); let o = 0; for (let t = 0; t < k; t++) { const B = C.DB[lb[3 * t]], st = lb[3 * t + 1], en = lb[3 * t + 2]; bytes.set(B.subarray(st, en), o); o += en - st; off[t + 1] = o; }
     return { dict: 1, ids, bytes, off }; }
   // formatted text of the kept rows only, same bytes as the query view's text (TextEncoder of RbParse.cellText)
@@ -51,7 +65,7 @@ const RbSave = (() => {
     return { bytes, len }; }
   // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
   function gatherPart(b, a, z, P, sh, row, CA) { const cols = [], tr = [P.buffer], ZP = /zprof/.test(self.location.hash), tc = [];
-    for (const C of CA) { if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer, d.vals.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
+    for (const C of CA) { if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'ib') { const v = gI32b(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'nz') { const v = gF64z(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer, d.vals.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
     if (ZP && job) { tc.push('end:' + Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 1, me, b, n: z - a, tc: tc.join(' ') }) }); }
     return { piece: { sid: job ? job.sid : 0, b, P, cols }, tr };
   }
