@@ -43,7 +43,7 @@ label{display:block;margin:4px 0}
 .key em{font-style:normal}.key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 </style></head><body>
 <header><div class="in"><div class="tag">LFC Foundry tester</div><h1>New Workbench (rebuild) against live Workbench, DuckDB and Arrow</h1>
-<p>Races the rebuilt Workbench against today's live Workbench, DuckDB-WASM and Apache Arrow JS on this device, same files, taking turns, and draws the result as it goes. The live app is not changed by this page. Measure only; nothing is sent anywhere. <span id="ver">version 2026.12.05.1329, rebuild 83c46a2, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
+<p>Races the rebuilt Workbench against today's live Workbench, DuckDB-WASM and Apache Arrow JS on this device, same files, taking turns, and draws the result as it goes. The live app is not changed by this page. Measure only; nothing is sent anywhere. <span id="ver">version 2026.12.05.1717, rebuild 83c46a2, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
 <main><div class="in">
 <div class="bar"><button id="start" class="primary">Start<small>about 5 to 10 minutes</small></button><button id="startfull">Switches<small>#pwarm and #packers, about 3 minutes</small></button><button id="startpq" style="display:none">-</button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button><button id="save" disabled>Download<small>as .txt file</small></button></div>
 <div class="card"><div id="panel">Ready. Close other tabs, plug in, keep the screen on, then tap Start once. The page fetches its two test files itself (about 36 MB, once) and runs everything on its own.</div><div class="prog"><i id="bar"></i></div><div id="copied" role="status"></div></div>
@@ -306,7 +306,7 @@ const CAP = () => { const n = navigator.hardwareConcurrency || 4; return n >= 8 
 const RBW = { rb: () => './wb-rb/rb/worker.js', rbcap: () => './wb-rb/rb/worker.js#threads=' + CAP(), rbpw: () => './wb-rb/rb/worker.js#pwarm', rbpk: () => './wb-rb/rb/worker.js#packers' };
 const AR = () => [['rb', 'Rebuild (new Workbench)', 'Rebuild'], ['rbcap', 'Rebuild, helpers capped to ' + CAP() + ' threads', 'Rebuild capped'], ['rbpw', 'Rebuild, #pwarm switch', 'Rebuild pwarm'], ['rbpk', 'Rebuild, #packers switch', 'Rebuild packers'], ['wb', 'Live Workbench (today)', 'Live'], ['base', 'DuckDB base', 'DuckDB base'], ['thr', 'DuckDB threaded (self-built extension, estimated performance)', 'DuckDB thr.'], ['arrow', 'Arrow JS 18.1.0', 'Arrow']];
 function buildRbJobs(full) {
-  const J = [], add = (ds, eng, label, w, to) => J.push({ ds, eng, label, w, extra: null, chart: false, grp: 'race', to: to || 300 }); const name = (e) => AR().find((a) => a[0] === e)[1];
+  const J = [], add = (ds, eng, label, w, to) => J.push({ ds, eng, label, w, extra: null, chart: false, grp: 'race', to: to || 90 }); const name = (e) => AR().find((a) => a[0] === e)[1];
   for (const ds of ['ecom', 'taxi']) {
     const main = full ? ['rb', 'rbpw', 'rbpk'] : ['rb', 'rbcap', 'wb', 'base', 'arrow'];
     for (let i = 0; i < 3; i++) { const o = main.map((_, k) => main[(k + i) % main.length]); for (const e of o) add(ds, e, DSN[ds] + ', ' + name(e) + ', run ' + (i + 1) + ' of 3', DSW[ds]); }
