@@ -25,3 +25,8 @@ A new engine for LFCP Workbench. Each helper ("owner") reads and keeps its own b
 - Measure only in Firefox 158, ungoogled Chromium 156 and WebKitGTK 2.52.6.
 - In these long one-line files, never put a `//` comment mid-line; use /* */.
 - Do not edit vendor/lfcp; lfc-pack comes from JS-modules.
+
+## 4:12 AM Eastern, Dec 5 update
+- bc24d88: CSV files whose range cut lands inside a quoted line break get a second pass with known quote states (readRange q0/q1), staying on the new reader.
+- 3c0ba40: each import holds its own token; Cancel clears it, so a cancelled import that wakes later stops.
+- 66535e7: Parquet files read by the rebuild (rb/pq.js, rb/snappy.c); falls back to the current engine for nested, decimal, time-zone and wide INT64 columns.
