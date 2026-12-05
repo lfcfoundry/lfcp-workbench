@@ -94,8 +94,10 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
   if (!wholeFile) { const k = bytes.lastIndexOf(10); if (k > 0) cut = k + 1; }
   let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, cut)); } catch { enc = 'windows-1252'; text = new TextDecoder('windows-1252').decode(bytes.subarray(0, cut)); }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  const lines = text.split('\n', 30); let delim = ',', best = -1;
-  if ([',', '\t', ';', '|'].includes(want)) { delim = want; best = 1; } else for (const d of [',', '\t', ';', '|']) { const cnt = lines.slice(0, -1).map((l) => l.split(d).length - 1); if (cnt.length && cnt[0] > 0 && cnt.every((x) => x === cnt[0]) && cnt[0] > best) { best = cnt[0]; delim = d; } }
+  const lines = text.split('\n', 30); let delim = ',', best = -1, loose = 0, looseD = ',';
+  if ([',', '\t', ';', '|'].includes(want)) { delim = want; best = 1; } else for (const d of [',', '\t', ';', '|']) { const det = text.slice(0, 16384), rs = splitLines(det, d); if (det.length < text.length || !wholeFile) rs.pop(); const cnt = rs.slice(0, 30).map((r) => r.length - 1);   /* cells counted with quotes understood: a quoted comma is not a delimiter */
+    if (cnt.length && cnt[0] > 0 && cnt.every((x) => x === cnt[0]) && cnt[0] > best) { best = cnt[0]; delim = d; } if (cnt.length && cnt[0] > 0 && cnt[0] > loose) { loose = cnt[0]; looseD = d; } }
+  if (best < 0 && loose > 0) { best = loose; delim = looseD; }   /* rows of uneven length: the delimiter of the header row */
   const rows = splitLines(text, delim); if (!wholeFile && rows.length > 1) rows.pop();
   const headers = rows[0] || [], body = rows.slice(1), n = headers.length, plan = [];
   for (let c = 0; c < n; c++) {
@@ -120,7 +122,7 @@ function packCols(sh, plan, headers) {
     else if (p.kind === 'whole') { if (!x.nullBits) v = x.v; else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } }
     else if (p.kind === 'dict') { const k = x.dict.off.length - 1; v = { kind: 'dict', labels: { bytes: x.dict.bytes, start: x.dict.off.subarray(0, k), end: x.dict.off.subarray(1) }, ids: x.codes }; }
     else if (p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15)) { const fw = (p.fmt >> 8) & 15; v = { kind: 'ts', unit: 'ms', values: x, fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; }
-    else if (p.kind === 'date') { const parts = [], start = new Int32Array(n), end = new Int32Array(n); let len = 0; for (let r = 0; r < n; r++) { const t = cellText(sh, plan, c, r); parts.push(t); start[r] = len; len += t.length; end[r] = len; } v = { bytes: enc.encode(parts.join('')), start, end }; }
+    else if (p.kind === 'date') { const parts = [], start = new Int32Array(n), end = new Int32Array(n), seen = new Map(); let len = 0; for (let r = 0; r < n; r++) { const k = x[r]; let at = seen.get(k); if (at === undefined) { const t = cellText(sh, plan, c, r); parts.push(t); at = [len, len + t.length]; len += t.length; seen.set(k, at); } start[r] = at[0]; end[r] = at[1]; } v = { bytes: enc.encode(parts.join('')), start, end }; }   // each distinct date is written once and rows point at it (same file bytes; e-commerce whole-table Save -20%)
     else v = { bytes: x.bytes, start: x.off.subarray(0, n), end: x.off.subarray(1) };
     o[headers[c]] = v;
   }
