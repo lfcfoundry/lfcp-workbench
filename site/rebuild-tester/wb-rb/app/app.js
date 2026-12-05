@@ -98,7 +98,7 @@
   async function loadWindow() {
     const sc = $('gridscroll'), first = Math.max(0, topIndex() - 10), mine = ++winSeq;
     if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
-    const r = await call({ type: 'page', start: first, count: WINDOW }); if (mine !== winSeq) return;
+    const r = await call({ type: 'page', start: first, count: WINDOW }); if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
   function previewOpen(m) {
@@ -116,7 +116,7 @@
   function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); }
   async function applyQuery() {
     const r = await call({ type: 'query', filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
-    G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
+    if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = r.errors[c.name] || ''; });
     if (r.errors['']) status(r.errors[''], true);

@@ -116,7 +116,7 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
 
 // Columns for LfcPack.packBlock (no copies for text, dict, numbers; date columns in ISO form go as typed timestamps, other date forms as text).
 function packCols(sh, plan, headers) {
-  const o = {}, n = sh.n, enc = new TextEncoder();
+  const o = Object.create(null), n = sh.n, enc = new TextEncoder();
   for (let c = 0; c < plan.length; c++) {
     const x = sh.cols[c], p = plan[c]; let v;
     if (p.kind === 'number') v = x;

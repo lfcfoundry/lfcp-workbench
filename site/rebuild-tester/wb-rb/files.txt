@@ -4,7 +4,9 @@ app/app.js
 app/bigdata.mjs
 app/index.html
 app/worker.js
+rb/numtxt.c
 rb/owner.js
+rb/packer.js
 rb/pairs.c
 rb/parse.js
 rb/pinf.c
