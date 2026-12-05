@@ -3,6 +3,7 @@
 importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : '1.7.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js');
 // The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
 const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
+let pinfP = null;   // rb/pinf.wasm: the zip unpacker for pieces in parallel, compiled on the first zip
 let tsLen = [], owners = [], shardOwner = [], shardRows = [], headers = null, plan = null, srcName = '', srcSize = 0;
 const send = (type, id, d) => self.postMessage(Object.assign({ type, id }, d));
 const tmark = (k) => self.postMessage({ type: 'tmark', k, t: Math.round(performance.now()) });
@@ -11,10 +12,11 @@ const NUM = /^-?(\d+\.?\d*|\.\d+)$/;
 function detect(text) { const nl = text.indexOf('\n'); const line = text.slice(0, nl); const c = [',', '\t', ';', '|'].map((d) => line.split(d).length); const i = c.indexOf(Math.max(...c)); return [',', '\t', ';', '|'][i]; }
 let impId = null, impCut = false;   /* the import running now; Cancel stops its owners and answers 'cancelled' */
 const ownerCap = () => { const nav = self.navigator || {}, mem = nav.deviceMemory, mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || ''); let n = Math.max(2, Math.min(nThreads() - 1, 12)); if (/threads=/.test(location.hash)) return n; if (mem && mem < 8) return 2; if (mobile) n = Math.min(n, 4); return n; };   /* the current engine's device rules: 2 helpers under 8 GB, at most 4 on phones; desktops use their threads (up to 12) */
+const readSrc = (rd, src) => rd.read().catch(() => { throw new Error(src.zcrc != null ? RbUnpack.ZIP_BAD : 'This .gz file is damaged or cut short.'); });   // a broken compressed stream reads as a damaged file
 async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
   impId = m.id; impCut = false;
   let file = m.file, rd = null, acc = null; if (src) { srcName = src.name; rd = src.stream.getReader(); acc = new RbUnpack.Acc(); } else { srcName = file.name; srcSize = file.size; } tmark('boot');
-  let head; if (src) { while (acc.n < 65536) { const { done, value } = await rd.read(); if (done) { acc.done = true; break; } acc.push(value); } head = acc.bytes(0, Math.min(acc.n, 65536)); } else head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  let head; if (src) { while (acc.n < 65536) { const { done, value } = await readSrc(rd, src); if (done) { acc.done = true; break; } acc.push(value); } head = acc.bytes(0, Math.min(acc.n, 65536)); } else head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
   const S = RbParse.sample(head, src ? acc.done && acc.n <= 65536 : file.size <= 65536, m.delimiter); if (!S.found) { legacyOpen = '(import)'; return toLegacy(m); }   /* no delimiter found (fixed-width text, one column): the current engine reads it */ headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
   const mod = await modP; if (impCut) return;
   const body = Math.max(1, (src ? (src.size != null ? src.size : file.size * 6) : file.size) - dataStart), N0 = ownerCap(), RANGE = Math.max(1 << 20, Math.min(4 << 20, Math.ceil(body / (N0 * 3)))), N = Math.max(1, Math.min(N0, Math.ceil(body / RANGE)));   owners.forEach((w) => w.terminate()); owners = [];   // every owner gets about 3 ranges of 1-4 MB; never an owner with nothing
@@ -22,26 +24,38 @@ async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpa
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
   if (!src) for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push([b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
-  shardRows = new Array(id).fill(0); let left = N, qnl = false; const stats = [], shardPlans = [];
+  shardRows = new Array(id).fill(0); let left = N, qnl = false; const stats = [], shardPlans = [], rcrc = []; let headCrc = 0, zipDone = false; const zd = new Map(), ZD = (k) => { let d = zd.get(k); if (!d) { d = {}; d.p = new Promise((r) => { d.res = r; }); zd.set(k, d); } return d; };
   const done = new Promise((res) => {
     let progDone = 0, progAt = performance.now();   // progress for the page's bar and status line, at most every 100 ms
-    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
+    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; if (x.crc != null) rcrc[x.id] = [x.crc, x.len]; } else if (x.t && x.t[0] === 'z') ZD(x.t + x.i).res(x); else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
       w.postMessage({ t: 'parse', stream: !!src, file, ranges: per[o], noPrepack: /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
-  if (src) {   // same ranges and line cuts as a plain CSV of the unpacked text (range k: from the line after dataStart + k*RANGE to the line end at/after the next boundary)
+  if (src && src.comp && src.size != null && /zippieces/.test(location.hash)) {   // OFF by default: on the 4-core test machine pieces were slower (unpacking and reading share the cores); meant for 8+ thread devices, unmeasured there yet   // zip (deflate): every owner unpacks one piece of the compressed entry at once (rb/pinf.c), resolves it with the previous piece's last 32 KiB, and parses its own lines
+    rd.cancel().catch(() => {}); const pmod = await (pinfP ||= fetch(new URL('pinf.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))), K = N, csz = src.csz;
+    owners.forEach((w, i) => w.postMessage({ t: 'zpiece', i, comp: src.comp, csz, from: Math.floor(csz * i / K) * 8, stop: i + 1 < K ? Math.floor(csz * (i + 1) / K) * 8 : 0xffffffff, est: Math.ceil(src.size / K * 1.6) + (4 << 20), pmod, dataStart, RANGE }));
+    const dec = await Promise.all(owners.map((w, i) => ZD('zdec' + i).p)); let T = 0; const Ts = [];
+    for (let i = 0; i < K; i++) { const x = dec[i]; if (x.err || (i + 1 < K ? x.end !== dec[i + 1].start : !x.fin)) throw new Error('rbzip: pieces did not join (' + i + ')'); Ts.push(T); T += x.n; }
+    if (T !== src.size) throw new Error('The zip entry did not unpack to its recorded size.');
+    tmark('unpacked'); let prev = null; for (let i = 0; i < K; i++) { owners[i].postMessage({ t: 'zwin', prev, T: Ts[i] }); prev = (await ZD('ztail' + i).p).tail; }
+    const cuts = await Promise.all(owners.map((w, i) => ZD('zcuts' + i).p)); let c = 0; for (const x of cuts) c = RbUnpack.combine(c, x.crc, x.len); if (c !== src.zcrc) throw new Error(RbUnpack.ZIP_BAD);
+    let base = 0; for (let i = 0; i < K; i++) { owners[i].postMessage({ t: 'zgo', base, next: i + 1 < K ? cuts[i + 1].head : null }); for (let k = 0; k < cuts[i].m; k++) { shardOwner[base + k] = i; shardRows[base + k] = 0; } base += cuts[i].m; }
+    id = base; srcSize = src.size; zipDone = true; owners.forEach((w) => w.postMessage({ t: 'end' }));
+  } else if (src) {   // same ranges and line cuts as a plain CSV of the unpacked text (range k: from the line after dataStart + k*RANGE to the line end at/after the next boundary)
+    headCrc = src.crc != null ? RbUnpack.crc32(acc.bytes(0, dataStart)) : 0;
     let s = dataStart, b1 = dataStart + RANGE; let lastYield = -1;
     const yieldTask = () => new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
-    const emit = (e, last) => { e = Math.max(e, s); const o = id % N, bytes = acc.bytes(s, e); shardOwner[id] = o; shardRows[id] = 0; owners[o].postMessage({ t: 'bytes', id, bytes, range: [b1 - RANGE, last ? Math.min(b1, acc.n) : b1] }, [bytes.buffer]); id++; s = e; b1 += RANGE; acc.drop(s); };
+    const emit = (e, last) => { e = Math.max(e, s); const o = id % N, bytes = acc.bytes(s, e); shardOwner[id] = o; shardRows[id] = 0; owners[o].postMessage({ t: 'bytes', id, bytes, crc: src.crc != null, range: [b1 - RANGE, last ? Math.min(b1, acc.n) : b1] }, [bytes.buffer]); id++; s = e; b1 += RANGE; acc.drop(s); };
     for (;;) {
       let e; while (s < acc.n && (e = acc.lineEnd(b1)) >= 0) emit(e, false);
       if (id !== lastYield) { lastYield = id; await yieldTask(); }   // let this thread's task queue run: the owners only start (and take their ranges) when it does; without this they started after the whole unpack (taxi zip: +0.3 s)
       if (acc.done) { if (s < acc.n) emit(acc.n, true); break; }
-      const { done: dn, value } = await rd.read(); if (dn) { acc.done = true; continue; } acc.push(value);
+      const { done: dn, value } = await readSrc(rd, src); if (dn) { acc.done = true; continue; } acc.push(value);
     }
     srcSize = acc.n; if (src.size != null && acc.n !== src.size) throw new Error('The zip entry did not unpack to its recorded size.');
     owners.forEach((w) => w.postMessage({ t: 'end' }));
   }
   await done;
+  if (src && src.crc != null && !zipDone) { let c = headCrc; for (let k = 0; k < id; k++) { const r = rcrc[k] || [0, 0]; c = RbUnpack.combine(c, r[0], r[1]); } if (c !== src.crc) throw new Error(RbUnpack.ZIP_BAD); }   // the zip entry's CRC-32 from the owners' ranges
   let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
   lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
@@ -239,7 +253,7 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   if (m.type === 'cancel') { if (m.id != null && m.id === impId) { impCut = true; impId = null; owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; importGen++; storeP = null; send('cancelled', m.id, {}); } else if (legacy && legacyWait.has(m.id)) legacy.postMessage(m); return; } clearTimeout(idleT); setIdle(false);
   if (m.type === 'open' && m.name && m.name !== srcName) return toLegacy(m);   // a stored dataset: the current engine opens it
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
-  if (m.type === 'import' && m.file && RbUnpack.packed(m.file)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; RbUnpack.open(m.file, m.zipEntry).then((src) => { if (src) return doImport(m, src); toLegacy(m); legacyOpen = '(import)'; }).catch((err) => send('error', m.id, { message: String(err && err.message || err) })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }   // zipped CSV / .csv.gz: unpacked as a stream straight into the rebuild reader
+  if (m.type === 'import' && m.file && RbUnpack.packed(m.file)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; RbUnpack.open(m.file, m.zipEntry, pinfP ||= fetch(new URL('pinf.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))).then((src) => { if (src) return doImport(m, src); toLegacy(m); legacyOpen = '(import)'; }).catch((err) => send('error', m.id, { message: String(err && err.message || err) })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }   // zipped CSV / .csv.gz: unpacked as a stream straight into the rebuild reader
   if (m.type === 'import' && (m.delimiter === 'fixed' || (m.widths && String(m.widths).trim()))) { toLegacy(m); legacyOpen = '(import)'; return; }   // fixed-width text: the current engine
   if (m.type === 'import' && m.file && !/\.(csv|tsv|tab|txt)$/i.test(m.file.name || '')) { toLegacy(m); legacyOpen = '(import)'; return; }   // other file kinds (zip, Parquet, JSON, spreadsheets, ...) still import through the current engine
   if (m.type === 'import' || m.type === 'open') legacyOpen = null;

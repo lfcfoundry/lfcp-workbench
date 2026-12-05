@@ -1,11 +1,11 @@
 // LFCP Workbench rebuild: shard owner. Parses its byte ranges into shards it keeps, packs them at idle, answers queries on its own rows.
 'use strict';
-importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : '1.7.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js');
+importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : '1.7.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js');
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
 const packed = new Map(); const packWait = new Map();
 const NaN_ = NaN;
 async function reparse(sh) { let b = RAW.get(sh.id); if (!b) { const rd = await readRange(FILE, sh.range[0], sh.range[1], sh.range[0] === DATA0); b = rd.buf.subarray(rd.s, rd.e); } parseShard(sh.id, b, plan, sh.range); }
-let P = null, enc = 'utf-8', FILE = null, DATA0 = 0, ST = null; const RAW = new Map();   // the read-in reader (rb/parse.js + rbparse.wasm, read-in thread), the file and its first data byte
+let P = null, enc = 'utf-8', FILE = null, DATA0 = 0, ST = null, ZP = null; const RAW = new Map();   // the read-in reader (rb/parse.js + rbparse.wasm, read-in thread), the file and its first data byte
 const QKIND = { number: 'num', whole: 'whole', date: 'ts', dict: 'dict', text: 'text' };
 // One range's bytes (whole lines) into a shard this owner keeps: all columns in ONE ArrayBuffer (no copies after this).
 // sh.kind[c]: 'num' Float64Array | 'whole' { v: Int32Array, nullBits } | 'ts' Float64Array epoch ms | 'dict' { codes, dict: { bytes, off } } | 'text' { bytes, off, start, end }
@@ -80,8 +80,36 @@ self.onmessage = async (ev) => {
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
-    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc });
+    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
     if (!ST.noPrepack) packQ.push(m.id);
+  } else if (m.t === 'zpiece') {   // a piece of a zip entry: find a block start (pieces after the first), unpack to the first block boundary at/after 'stop' (rb/pinf.c; method of pugz and rapidgzip)
+    const t0 = performance.now(), X = (await WebAssembly.instantiate(m.pmod)).exports, fb = Math.floor(m.from / 8), lb = Math.min(m.csz, Math.ceil(Math.min(m.stop, m.csz * 8) / 8) + (4 << 20));
+    const comp = new Uint8Array(await m.comp.slice(fb, lb).arrayBuffer()), ip = X.alloc(comp.length + 16); new Uint8Array(X.memory.buffer, ip, comp.length).set(comp);
+    let start = 0; if (m.i) { const sc = X.alloc(4 << 20); start = X.find(ip, comp.length, m.from - fb * 8, m.from - fb * 8 + 8 * (4 << 20), sc, 2 << 20); }
+    const n16 = m.i ? m.est : 4 << 20, o16 = X.alloc(2 * n16 + 64), cap8 = m.i ? 65536 : m.est, o8 = X.alloc(cap8 + 64);
+    const r = start === 0xffffffff ? [0, 0, 0, 0, 99] : new Uint32Array(X.memory.buffer, X.piece(ip, comp.length, start, m.stop >= 0xffffffff ? 0xffffffff : m.stop - fb * 8, o16, n16, o8, cap8), 8).slice();
+    const a = r[1] ? r[1] - 32768 : 0, b = r[2] ? r[2] - 32768 : 0;
+    ZP = { X, i: m.i, o16, o8, a, b, n: a + b, dataStart: m.dataStart, RANGE: m.RANGE, ms: performance.now() - t0 };
+    self.postMessage({ t: 'zdec', i: m.i, start: start + fb * 8, end: r[0] + fb * 8, fin: r[3], err: r[4], n: a + b });
+  } else if (m.t === 'zwin') {   // the previous piece's last 32 KiB: resolve this piece's own last 32 KiB first (the next piece waits on it), then the rest; then CRC-32 and line cuts
+    const Z = ZP, X = Z.X, n = Z.n, out = X.alloc(n + 16), win = X.alloc(32768);
+    if (m.prev) new Uint8Array(X.memory.buffer, win, 32768).set(m.prev);
+    if (Z.i === 0) { X.resolve(Z.o16 + 65536, Z.a, win, out); new Uint8Array(X.memory.buffer, out + Z.a, Z.b).set(new Uint8Array(X.memory.buffer, Z.o8 + 32768, Z.b)); }
+    else { const t = Math.min(32768, n); X.resolve(Z.o16 + 65536 + 2 * (n - t), t, win, out + n - t); }
+    const T = new Uint8Array(X.memory.buffer, out, n); self.postMessage({ t: 'ztail', i: Z.i, tail: T.slice(Math.max(0, n - 32768)) });
+    if (Z.i) X.resolve(Z.o16 + 65536, n - Math.min(32768, n), win, out);
+    const crc = X.crc32(out, n, 0) >>> 0, txt = new Uint8Array(X.memory.buffer, out, n);
+    let s0 = 0; if (Z.i === 0) s0 = Z.dataStart; else if (!m.prev || m.prev[m.prev.length - 1] !== 10) { const j = txt.indexOf(10); s0 = j < 0 ? n : j + 1; }   // bytes before the first line break finish the previous piece's last line
+    const cuts = [s0]; for (let s = s0; ;) { const j = s + Z.RANGE < n ? txt.indexOf(10, s + Z.RANGE) : -1; if (j < 0) break; s = j + 1; if (s >= n) break; cuts.push(s); }
+    Z.txt = txt; Z.cuts = cuts; Z.T = m.T;
+    self.postMessage({ t: 'zcuts', i: Z.i, m: s0 < n ? cuts.length : 0, head: Z.i ? txt.slice(0, s0) : new Uint8Array(0), crc, len: n });
+  } else if (m.t === 'zgo') {   // parse this piece's ranges (ids from base); the last one takes the next piece's first partial line
+    const Z = ZP, n = Z.n; if (Z.cuts[0] < n) for (let k = 0; k < Z.cuts.length; k++) {
+      const s = Z.cuts[k], e = k + 1 < Z.cuts.length ? Z.cuts[k + 1] : n; let bytes = Z.txt.subarray(s, e);
+      if (k + 1 === Z.cuts.length && m.next && m.next.length) { const c = new Uint8Array(bytes.length + m.next.length); c.set(bytes); c.set(m.next, bytes.length); bytes = c; }
+      const id = m.base + k; RAW.set(id, bytes); const p = performance.now(); const sh = parseShard(id, bytes, ST.curPlan, [Z.T + s, Z.T + e]); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc });
+      if (!ST.noPrepack) packQ.push(id); }
   } else if (m.t === 'end') {
     self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
@@ -106,7 +134,7 @@ self.onmessage = async (ev) => {
       else { await reparse(sh); }
       sh.q = null; packed.delete(sh.id);
     }
-    RAW.clear();
+    RAW.clear(); ZP = null;   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned' }); pump();
   } else if (m.t === 'idle') { idle = m.on; if (idle) pump();
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
