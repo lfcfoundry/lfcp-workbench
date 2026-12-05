@@ -43,7 +43,7 @@ const RbSave = (() => {
     for (let i = a, j = 0; i < z; i++, j++) { const X = C.S[sh[i]], v = X.cols[C.c][row[i]]; let t = map.get(v); if (t === undefined) { t = k++; map.set(v, t); lab.push(self.RbParse.cellText(X, X.plan, C.c, row[i])); } ids[j] = t; }
     const s = lab.join(''), off = new Int32Array(k + 1); let bytes = TE8.encode(s), o = 0;
     if (bytes.length === s.length) { for (let t = 0; t < k; t++) { o += lab[t].length; off[t + 1] = o; } } else { const parts = lab.map((x) => TE8.encode(x)); bytes = new Uint8Array(parts.reduce((m, x) => m + x.length, 0)); parts.forEach((x, t) => { bytes.set(x, o); o += x.length; off[t + 1] = o; }); }
-    return { dict: 1, ids, bytes, off }; }
+    const vals = new Float64Array(k); for (const [v, t] of map) vals[t] = v; return { dict: 1, ids, bytes, off, vals }; }
   function sF64(v, q, P) { for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; }
   function gText(C, sh, row, a, z) { const n = z - a, { TB, TS, TE } = C; let cap = 0; for (let i = a; i < z; i++) { const s = sh[i], r = row[i]; cap += TE[s][r] - TS[s][r]; }
     const bytes = new Uint8Array(cap), len = new Int32Array(n); let o = 0;
@@ -51,7 +51,7 @@ const RbSave = (() => {
     return { bytes, len }; }
   // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
   function gatherPart(b, a, z, P, sh, row, CA) { const cols = [], tr = [P.buffer], ZP = /zprof/.test(self.location.hash), tc = [];
-    for (const C of CA) { if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
+    for (const C of CA) { if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer, d.vals.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
     if (ZP && job) { tc.push('end:' + Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 1, me, b, n: z - a, tc: tc.join(' ') }) }); }
     return { piece: { sid: job ? job.sid : 0, b, P, cols }, tr };
   }
@@ -60,11 +60,13 @@ const RbSave = (() => {
     return nl === v.length ? { nulls: nl } : { min: mn, max: mx, nulls: nl, ints }; }
   function factsI32(v) { let mn = 2147483647, mx = -2147483648; for (let i = 0; i < v.length; i++) { const x = v[i]; if (x < mn) mn = x; if (x > mx) mx = x; } return { min: mn, max: mx, nulls: 0, ints: true }; }
   function packOpts(opts, o) { if (!opts.tier || /t18/.test(self.location.hash)) return opts; const facts = {}; for (const k in o) { const v = o[k]; if (v instanceof Int32Array) facts[k] = factsI32(v); else if (v instanceof Float64Array) facts[k] = factsOf(v); else if (v && v.values) { const f = factsOf(v.values); facts[k] = f; } } globalThis.__TIER = 'save'; globalThis.__FACTS = facts; return Object.assign({}, opts, { facts }); }
+  // a label of up to 6 bytes as one exact number (bytes plus length, under 2^53, negative): no text decode for short labels such as invoice numbers; longer labels keep text keys, so the two never collide
+  function shortKey(b) { let k = b.length; for (let i = 0; i < b.length; i++) k = k * 256 + b[i]; return -1 - k; }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {}, ZP = /zprof/.test(self.location.hash), at = [];
     for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c];
       if (q0 instanceof Int32Array) { const v = new Int32Array(n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
       if (q0 && q0.dict) { const ids = new Uint32Array(n), lab = new Map(), parts = []; let cap = 0, k2 = 0;   // one label table for the batch: the pieces' labels joined by their text
-        for (const p of L) { const q = p.cols[c], nl = q.off.length - 1, re = new Uint32Array(nl); for (let t = 0; t < nl; t++) { const sub = q.bytes.subarray(q.off[t], q.off[t + 1]), key = TD.decode(sub); let g = lab.get(key); if (g === undefined) { g = k2++; lab.set(key, g); parts.push(sub); cap += sub.length; } re[t] = g; } const P = p.P; for (let j = 0; j < P.length; j++) ids[P[j]] = re[q.ids[j]]; }
+        for (const p of L) { const q = p.cols[c], nl = q.off.length - 1, re = new Uint32Array(nl); for (let t = 0; t < nl; t++) { const sub = q.bytes.subarray(q.off[t], q.off[t + 1]), key = q.vals ? q.vals[t] : sub.length <= 6 ? shortKey(sub) : TD.decode(sub); let g = lab.get(key); if (g === undefined) { g = k2++; lab.set(key, g); parts.push(sub); cap += sub.length; } re[t] = g; } const P = p.P; for (let j = 0; j < P.length; j++) ids[P[j]] = re[q.ids[j]]; }
         const bytes = new Uint8Array(cap), start = new Int32Array(k2), end = new Int32Array(k2); let at = 0; parts.forEach((b, t) => { bytes.set(b, at); start[t] = at; at += b.length; end[t] = at; });
         o[names[c]] = { kind: 'dict', labels: { bytes, start, end }, ids: k2 <= 256 ? Uint8Array.from(ids) : k2 <= 65536 ? Uint16Array.from(ids) : ids }; continue; }
       if (k === 't' || k === 'c') { const len = new Int32Array(n); let cap = 0; for (const p of L) { const q = p.cols[c]; for (let j = 0; j < p.P.length; j++) len[p.P[j]] = q.len[j]; cap += q.bytes.length; }
@@ -91,7 +93,8 @@ const RbSave = (() => {
   async function warm(shards, names, opts, k = 3, raw) { const ids = [...shards.keys()]; if (!ids.length) return; const nc = names.length;
     for (let r = 0; r < k; r++) { const s = ids[r % ids.length], sh0 = shards.get(s), n = Math.min(sh0.n, BATCH), shv = new Int32Array(n).fill(s), row = new Int32Array(n), P = new Int32Array(n);
       for (let i = 0; i < n; i++) { row[i] = (i * 7919) % sh0.n; P[i] = i; }
-      const kinds = sh0.cols.map(kindOf), ts = sh0.cols.map((x) => (x && x.values ? { kind: 'ts', unit: x.unit, fmt: x.fmt } : null));
+      const lazy = (c) => { const d = Object.getOwnPropertyDescriptor(sh0.cols, c); return !!(d && d.get); };   // a lazy query-view column is not built here (it would copy or format the whole shard at idle)
+      const kinds = names.map((_, c) => lazy(c) ? (sh0.kind && sh0.kind[c] === 'num' ? 'n' : 't') : kindOf(sh0.cols[c])), ts = names.map((_, c) => { if (lazy(c)) return null; const x = sh0.cols[c]; return x && x.values ? { kind: 'ts', unit: x.unit, fmt: x.fmt } : null; });
       const sv = job; job = null; const { piece } = gatherPart(0, 0, n, P, shv, row, colArrays(shards, nc, raw)); job = sv; const wo = assemble([piece], names, kinds, ts); try { await LfcPack.packBlock(wo, packOpts(opts, wo)); } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } } }
   // ---- coordinator side ----
   // order: { O: owner per output row, S: shard id, R: row in shard } (the view's rows in output order); n rows
