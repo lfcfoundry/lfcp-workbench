@@ -90,15 +90,20 @@ function unpackF64(z, n) { if (z.raw) return z.raw; const x = new Float64Array(n
 function packInt(v) { let lo = Infinity, hi = -Infinity; for (let r = 0; r < v.length; r++) { const a = v[r]; if (a < lo) lo = a; if (a > hi) hi = a; } if (lo === Infinity) lo = hi = 0; const T = narrow(lo, hi); if (!T || T.BYTES_PER_ELEMENT >= v.BYTES_PER_ELEMENT) return { raw: v.slice() }; const u = new T(v.length); for (let r = 0; r < v.length; r++) u[r] = v[r] - lo; return { base: lo, u, C: v.constructor }; }
 function unpackInt(z) { if (z.raw) return z.raw; const v = new z.C(z.u.length), u = z.u, b = z.base; for (let r = 0; r < v.length; r++) v[r] = b + u[r]; return v; }
 const own = (o) => { for (const k in o) { const v = o[k]; if (ArrayBuffer.isView(v)) o[k] = v.slice(); else if (v && typeof v === 'object' && !Array.isArray(v)) o[k] = own(Object.assign({}, v)); } return o; };   /* kept pieces get their own memory: a view into the shard's parse buffer would keep all of it */
+function textZ(x, n) { const st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1); let L = 0, mx = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; L += l; if (l > mx) mx = l; }
+  const T = mx < 256 ? Uint8Array : mx < 65536 ? Uint16Array : Uint32Array, len = new T(n), b = new Uint8Array(L); L = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; len[r] = l; b.set(x.bytes.subarray(st[r], en[r]), L); L += l; } return { tb: b, len }; }
+function coldNew(raw, q, c) {   /* an added column of a compact shard is kept compact too (8 bytes a row otherwise) */
+  if (!raw.cold) return; const x = raw.cols[c], z = x.bytes ? textZ(x, raw.n) : packF64(x); raw.cold.z[c] = z; raw.cold.keep[c] = x.bytes ? {} : undefined;
+  raw.cold.bytes += abytes(z.u || z.raw) + abytes(z.nb) + abytes(z.tb) + abytes(z.len);
+  lazyCol(raw.cols, c, raw.id + ':' + c, () => coldCol(raw, c), raw.id); if (q && q !== raw) Object.defineProperty(q.cols, c, { configurable: true, enumerable: true, get() { return raw.cols[c]; } });
+}
 async function coldShard(sh) {
   const t0 = performance.now(), z = [], keep = [], n = sh.n; let bytes = 0;
   for (let c = 0; c < sh.plan.length; c++) { const x = sh.cols[c], p = sh.plan[c];
     if (p.kind === 'number' || p.kind === 'date') z[c] = packF64(x);
     else if (p.kind === 'whole') { z[c] = packInt(x.v); keep[c] = Object.assign({}, x); delete keep[c].v; }
     else if (p.kind === 'dict') { z[c] = packInt(x.codes); keep[c] = Object.assign({}, x); delete keep[c].codes; }
-    else { const st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1); let L = 0, mx = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; L += l; if (l > mx) mx = l; }
-      const T = mx < 256 ? Uint8Array : mx < 65536 ? Uint16Array : Uint32Array, len = new T(n), b = new Uint8Array(L); L = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; len[r] = l; b.set(x.bytes.subarray(st[r], en[r]), L); L += l; }
-      z[c] = { tb: b, len }; keep[c] = Object.assign({}, x); for (const f of ['bytes', 'off', 'start', 'end']) delete keep[c][f]; }
+    else { z[c] = textZ(x, n); keep[c] = Object.assign({}, x); for (const f of ['bytes', 'off', 'start', 'end']) delete keep[c][f]; }
     bytes += abytes(z[c].u || z[c].raw) + abytes(z[c].nb) + abytes(z[c].tb) + abytes(z[c].len); }
   for (let c = 0; c < keep.length; c++) if (keep[c]) keep[c] = own(keep[c]);
   coldMs += performance.now() - t0; if (shards.get(sh.id) !== sh) return;   /* parsed again meanwhile */
@@ -115,7 +120,7 @@ function coldRef(id, c) { const sh = shards.get(id); if (!sh || !sh.cold || c >=
   return null; }
 self.__coldRef = coldRef;
 function coldCol(sh, c) {
-  const p = sh.plan[c], n = sh.n, z = sh.cold.z[c], keep = sh.cold.keep[c];
+  const p = sh.plan[c] || { kind: sh.kind[c] === 'text' ? 'text' : 'number' }, n = sh.n, z = sh.cold.z[c], keep = sh.cold.keep[c];
   if (p.kind === 'number' || p.kind === 'date') return unpackF64(z, n);
   if (p.kind === 'whole') return Object.assign({}, keep, { v: unpackInt(z) });
   if (p.kind === 'dict') return Object.assign({}, keep, { codes: unpackInt(z) });
@@ -133,6 +138,7 @@ function qview(sh) {   // lazy: a column that needs a copy (whole numbers with e
   const old = sh.q, kind = [], cols = [];
   for (let c = 0; c < sh.cols.length; c++) {
     if (old && c < old.cols.length) { kind.push(old.kind[c]); Object.defineProperty(cols, c, Object.getOwnPropertyDescriptor(old.cols, c)); continue; }
+    if (sh.cold && c >= sh.plan.length) { kind.push(sh.kind[c] === 'text' ? 'text' : 'num'); Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); continue; }   /* added columns of a compact shard */
     if (sh.cold && c < sh.plan.length) { const p = sh.plan[c]; kind.push(!p || p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text'); if (p.kind === 'number' || isoTs(p) || p.kind === 'text') Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else lazyCol(cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c), sh.id); continue; }   /* a cold shard: nothing is read until a step asks */
     const p = sh.plan[c], x = sh.cols[c], n = sh.n;
     if (!p || p.kind === 'number') { kind.push('num'); cols[c] = x; continue; }   // derived columns are numbers
@@ -443,7 +449,7 @@ function deriveText(src, fn, name) {   // a text column from the source cell's t
     const joined = parts.join(''), bytes = enc.encode(joined); let col;
     if (bytes.length === joined.length) col = { bytes, start, end };   // plain ASCII: character and byte positions agree
     else { const st2 = new Int32Array(n), en2 = new Int32Array(n); let b = 0; for (let r = 0; r < n; r++) { st2[r] = b; b += enc.encode(parts[r]).length; en2[r] = b; } col = { bytes, start: st2, end: en2 }; }
-    sh.kind.push('text'); sh.cols.push(col); raw.kind.push('text'); raw.cols.push(col); packed.delete(sh.id); }
+    sh.kind.push('text'); sh.cols.push(col); raw.kind.push('text'); raw.cols.push(col); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); }
 }
 const derivedText = (raw, c, r) => { const x = raw.cols[c]; if (x && x.bytes) return utf.decode(x.bytes.subarray(x.start[r], x.end[r])); const v = x[r]; return v !== v ? '' : String(v); };   /* a derived column's cell as text */
 function deriveCol(src, fn, name) {
@@ -463,7 +469,7 @@ function deriveCol(src, fn, name) {
       else if (rk === 'whole') out.fill(NaN);   // the number view gives no text, so these derive to empty, as before
       else { const e = f(''), memo = new Map(); for (let r = 0; r < n; r++) { const v = rx[r]; if (v !== v) { out[r] = e; continue; } let y = memo.get(v); if (y === undefined) memo.set(v, (y = f(RbParse.dateText(v, p.fmt)))); out[r] = y; } } }
     else { const f = NF(fn); for (let r = 0; r < n; r++) { const v = cellAt(sh, c, r); out[r] = typeof v === 'string' ? f(v) : k === 'ts' && v != null ? f(tsText(x[r], c)) : NaN; } }
-    sh.kind.push('num'); sh.cols.push(out); const raw = shards.get(sh.id); raw.kind.push('num'); raw.cols.push(out); packed.delete(sh.id); }
+    sh.kind.push('num'); sh.cols.push(out); const raw = shards.get(sh.id); raw.kind.push('num'); raw.cols.push(out); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); }
 }
 // Stable LSD radix sort of row refs by a double key (4 passes of 16 bits over the sortable bit pattern); empty cells last; ties keep file order.
 function radixIdx(key, sign) {
