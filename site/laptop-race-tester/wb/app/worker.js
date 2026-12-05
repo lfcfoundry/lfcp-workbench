@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.04.2107 */
+/* build 2026.12.05.0930 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -3495,6 +3495,7 @@ async function groupView(m) {
     let rows = null; if (active.length) { const tq = useTsFilters(tsF, cols, view.columns, m.filters); rows = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters }).indices; }
     const codeCols = {}; for (const a of aggs) if (a.col && dc[a.col] && a.fn === 'rate' && !m.noDict) codeCols[a.col] = dc[a.col];
     const g = two ? groupMod.groupBy2(cols, view.total, rows, { key: m.key, key2: m.key2, aggs, forceMap: !!m.forceMap, codeCols, cache: m.noKeyCache ? null : (view.keyCache ||= new Map()), ids1: dc[m.key] && dc[m.key].ids, dict1: dc[m.key] && dc[m.key].dict, ids2: dc[m.key2] && dc[m.key2].ids, dict2: dc[m.key2] && dc[m.key2].dict }) : useIds ? groupMod.groupByCodes(dc[m.key].ids, dc[m.key].dict, cols, view.total, rows, { aggs, codeCols }) : groupMod.groupBy(cols, view.total, rows, { key: m.key, aggs }), order = topGroups(g, two, 1000);
+    { let v = 0; for (const a of aggs) { if (a.fn === 'count') continue; const c = a.fn !== 'rate' && view.columns.find((x) => x.name === a.col), arr = g.values[v++]; if (c && c.decimals && arr) { const k = 10 ** c.decimals; for (let i = 0; i < arr.length; i++) arr[i] /= k; } } }   // a column kept as whole numbers scaled by 10^decimals (infer.mjs): sum, average, lowest and highest are worked on the scaled numbers, so scale them back (they were 10x or 100x too big)
     const head = (two ? [m.key, m.key2] : [m.key]).concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
     const table = order.slice(0, 1000).map((gi) => { let v = 0; return (two ? [g.keys[gi], g.keys2[gi]] : [g.keys[gi]]).concat(aggs.map((a) => { const x = a.fn === 'count' ? g.counts[gi] : g.values[v++][gi]; return x !== x ? '' : a.fn === 'avg' || a.fn === 'rate' ? String(Math.round(x * 10000) / 10000) : String(x); })); });
     view.lastGroup = { g, two, aggs, head, key: m.key, key2: m.key2, source: view.name };
