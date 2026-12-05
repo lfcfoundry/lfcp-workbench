@@ -123,14 +123,14 @@ function qmake(sh, c) {   /* the query view's copy of column c (whole numbers as
 /* Cold shards (tables bigger than memory): over the budget, a parsed shard is packed (lfc-pack, ~80x smaller on taxi) and its parsed columns dropped. A step that reads a column of a cold shard
    unpacks just that column; recently read columns stay up to half the budget, least recently used dropped first. Under the budget nothing changes. #membudget=MB (per helper) forces a budget. */
 let coldOn = false, opEp = 0, coldMs = 0, MEMB = Infinity, LRUMAX = Infinity, lruBytes = 0, coldBusy = null; const LRU = new Map();
-function setBudget(nOwners) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 4, 8); MEMB = h ? +h[1] * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }
+function setBudget(nOwners) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }
 const abytes = (v) => { if (!v) return 0; if (ArrayBuffer.isView(v)) return v.byteLength; let t = 0; if (typeof v === 'object') for (const k in v) { const x = v[k]; if (ArrayBuffer.isView(x)) t += x.byteLength; } return t; };
 function lazyCol(obj, c, key, compute, sid) {
   Object.defineProperty(obj, c, { configurable: true, enumerable: true,
     get() { const v = compute(), b = abytes(v); Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); LRU.set(key, { b, ep: opEp, sid, c, drop: () => lazyCol(obj, c, key, compute, sid) }); lruBytes += b; trimLRU(key, sid, c); return v; },
     set(v) { Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); } });
 }
-function trimLRU(keep, sid, c) { const tight = lruBytes > LRUMAX; for (const [k, e] of LRU) { if (lruBytes <= LRUMAX) break; if (k === keep) continue; if (e.ep === opEp && !(tight && e.sid !== sid && (e.c !== c || lruBytes > 2 * LRUMAX))) continue; LRU.delete(k); lruBytes -= e.b; e.drop(); } }   /* columns unpacked in this request stay, unless that passes the limit: then only the column and the shard being read now stay */
+function trimLRU(keep, sid, c) { const tight = lruBytes > LRUMAX; for (const [k, e] of LRU) { if (lruBytes <= LRUMAX) break; if (k === keep) continue; if (e.ep === opEp && !(tight && e.sid !== sid && e.c !== c)) continue; LRU.delete(k); lruBytes -= e.b; e.drop(); } }   /* columns unpacked in this request stay, unless that passes the limit: then only the column and the shard being read now stay */
 function shBytes(sh) { if (sh.buf) return sh.buf.byteLength; let t = 0; for (let c = 0; c < sh.plan.length; c++) t += abytes(sh.cols[c]) + (sh.cols[c] && sh.cols[c].v ? 0 : 0); return t; }
 /* Compact form of a column (exact): numbers with up to 6 decimals and dates become small whole numbers from a base (1, 2 or 4 bytes a cell); whole numbers and label codes take the
    narrowest width; text keeps its bytes with narrow lengths. Anything else stays as it is. Decoding gives back the very same values. */

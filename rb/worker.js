@@ -132,8 +132,9 @@ async function storeTable(gen) {
   try {
     const got = new Map(), ws = new Map(), own = owners.slice(), nS = shardOwner.length;   /* every owner packs its own pieces at once (all owners in parallel); they are written in file order */
     let dead = false; own.forEach((w2) => { const prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (!dead && x.t === 'packed' && x.rid === 'st' && !got.has(x.ids[0])) { got.set(x.ids[0], x.blocks[0]); const r = ws.get(x.ids[0]); if (r) { ws.delete(x.ids[0]); r(); } } else if (prev) prev(e); }; });   /* left in place, idle once done: later hooks wrap this one */
-    try { for (let id = 0; id < nS; id++) own[shardOwner[id]].postMessage({ t: 'pack', rid: 'st', ids: [id], idleOnly: !storeUrgent });
-      for (let id = 0; id < nS; id++) {
+    const AHEAD = /storeahead=(\d+)/.test(location.hash) ? +/storeahead=(\d+)/.exec(location.hash)[1] : 2 * own.length; let asked = 0; const ask = (upto) => { for (; asked < Math.min(nS, upto); asked++) own[shardOwner[asked]].postMessage({ t: 'pack', rid: 'st', ids: [asked], idleOnly: !storeUrgent }); };   /* at most AHEAD pieces asked ahead of the one being written: pieces that come back out of order wait here, so asking for all at once held most of the packed table in memory (WebKitGTK 100x: +4 GB in 14 s after import) */
+    try { ask(AHEAD);
+      for (let id = 0; id < nS; id++) { ask(id + AHEAD);
         if (gen !== importGen) throw new Error('stale');
         if (!got.has(id)) await new Promise((r) => ws.set(id, r));
         for (const b of got.get(id)) for (const p of packer.pushPacked(b)) { await w.write(p); bytes += p.byteLength; } got.delete(id);
