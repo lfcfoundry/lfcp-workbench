@@ -13,7 +13,7 @@ function detect(text) { const nl = text.indexOf('\n'); const line = text.slice(0
 async function doImport(m) {
   const file = m.file; srcName = file.name; srcSize = file.size; tmark('boot');
   const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
-  const S = RbParse.sample(head, file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, enc = S.enc, dataStart = S.hdrEnd; tmark('plan');
+  const S = RbParse.sample(head, file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
   const mod = await modP;
   const N = Math.max(2, Math.min(nThreads() - 1, 12)); owners.forEach((w) => w.terminate()); owners = [];
   for (let i = 0; i < N; i++) owners.push(new Worker('owner.js' + location.hash));
@@ -22,11 +22,11 @@ async function doImport(m) {
   for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push([b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
   shardRows = new Array(id).fill(0); let left = N, qnl = false; const stats = [], shardPlans = [];
   await new Promise((res) => {
-    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.plan) shardPlans.push(x.plan); } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
+    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
       w.postMessage({ t: 'parse', file, ranges: per[o], noPrepack: /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
   let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
-  { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan }); })); }
+  { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
   lastFk = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c) })); viewCount = 0; filtered = false; order = null;
   importGen++; storeUrgent = false; const gen = importGen; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null);
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);

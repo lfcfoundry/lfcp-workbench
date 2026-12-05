@@ -9,29 +9,45 @@ const QKIND = { number: 'num', whole: 'whole', date: 'ts', dict: 'dict', text: '
 // One range's bytes (whole lines) into a shard this owner keeps: all columns in ONE ArrayBuffer (no copies after this).
 // sh.kind[c]: 'num' Float64Array | 'whole' { v: Int32Array, nullBits } | 'ts' Float64Array epoch ms | 'dict' { codes, dict: { bytes, off } } | 'text' { bytes, off, start, end }
 function parseShard(id, bytes, curPlan, range) {
-  const r = P.parseRange(bytes, curPlan, String.fromCharCode(delim), enc), s = r.shard, n = s.n;
+  let r = P.parseRange(bytes, curPlan, String.fromCharCode(delim), enc);
+  if (r.shard.badUtf8 && enc === 'utf-8') { enc = 'windows-1252'; r = P.parseRange(bytes, curPlan, String.fromCharCode(delim), enc); }   // not UTF-8 after all: this owner reads Windows-1252 from here on; the coordinator tells the others (replan)
+  const s = r.shard, n = s.n;
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
-  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null };
+  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh };
   shards.set(id, sh); return sh;
 }
 // Query view of a shard: numbers as Float64Array (whole numbers widened lazily), ISO dates as epoch ms, everything else as text {bytes, start, end}. Built once per column on first use.
 const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
-function qcol(sh, c) {   // one column of the query view, built on first use
-  const p = sh.plan[c], x = sh.cols[c], n = sh.n;
-  if (!p) return ['num', x];   // derived column
-  if (p.kind === 'number') return ['num', x];
-  if (p.kind === 'whole') { let v; if (!x.nullBits) v = Float64Array.from(x.v); else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } return ['num', v]; }
-  if (isoTs(p)) return ['ts', x];
-  if (p.kind === 'text') return ['text', x];
-  if (p.kind === 'dict') { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } return ['text', { bytes: x.dict.bytes, start: st, end: en }]; }
-  const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } return ['text', { bytes: new TextEncoder().encode(t.join('')), start: st, end: en }];
+function qview(sh) {   // lazy: a column that needs a copy (whole numbers with empties, dict as text, other dates) is built only when something reads it
+  if (sh.q && sh.q.cols.length === sh.cols.length) return sh.q;
+  const old = sh.q, kind = [], cols = [];
+  for (let c = 0; c < sh.cols.length; c++) {
+    if (old && c < old.cols.length) { kind.push(old.kind[c]); Object.defineProperty(cols, c, Object.getOwnPropertyDescriptor(old.cols, c)); continue; }
+    const p = sh.plan[c], x = sh.cols[c], n = sh.n;
+    if (!p || p.kind === 'number') { kind.push('num'); cols[c] = x; continue; }   // derived columns are numbers
+    if (isoTs(p)) { kind.push('ts'); cols[c] = x; continue; }
+    if (p.kind === 'text') { kind.push('text'); cols[c] = x; continue; }
+    let make;
+    if (p.kind === 'whole') { kind.push('num'); make = () => { if (!x.nullBits) return Float64Array.from(x.v); const v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; return v; }; }
+    else if (p.kind === 'dict') { kind.push('text'); make = () => { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } return { bytes: x.dict.bytes, start: st, end: en }; }; }
+    else { kind.push('text'); make = () => { const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } return { bytes: new TextEncoder().encode(t.join('')), start: st, end: en }; }; }
+    Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { const v = make(); Object.defineProperty(cols, c, { value: v, writable: true, configurable: true, enumerable: true }); return v; } });
+  }
+  sh.q = { id: sh.id, n: sh.n, kind, cols }; return sh.q;
 }
-const qkindOf = (p) => (!p || p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text');
-function qview(sh) {   // kinds now, columns lazily (whole numbers and dictionary text are only widened when a query reads them that way)
-  if (sh.q && sh.q.n === sh.n && sh.q.kind.length === sh.cols.length) return sh.q;
-  const kind = [], cols = [], cache = [];
-  for (let c = 0; c < sh.cols.length; c++) { kind.push(qkindOf(sh.plan[c])); Object.defineProperty(cols, c, { enumerable: true, get: () => (cache[c] ||= qcol(sh, c)[1]) }); }
-  sh.q = { id: sh.id, n: sh.n, kind, cols, raw: sh }; return sh.q;
+// Direct reads of the reader's own layouts (no query-view copies): dict entries as strings once per column, null bits of whole numbers.
+const dictStr = (x) => x._s || (x._s = (() => { const o = x.dict.off, v = { bytes: x.dict.bytes, start: o, end: o.subarray(1) }, a = new Array(o.length - 1); for (let k = 0; k < a.length; k++) a[k] = cellText(v, k); return a; })());
+const isNull = (nb, r) => (nb[r >> 3] >> (r & 7)) & 1;
+function wholeMask(x, n, f, mask) {   // same results as the Float64 view (empty = NaN); false = not handled here
+  const v = x.v, nb = x.nullBits; let op, val;
+  if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; }
+  else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); }
+  else return false;
+  let keep = null; if (nb && op === 'ne') { keep = []; for (let b = 0; b < nb.length; b++) if (nb[b]) for (let r = b * 8; r < b * 8 + 8 && r < n; r++) if (isNull(nb, r)) keep.push(r, mask[r]); }
+  if (op === 'gt') for (let r = 0; r < n; r++) mask[r] &= v[r] > val; else if (op === 'gte') for (let r = 0; r < n; r++) mask[r] &= v[r] >= val; else if (op === 'lt') for (let r = 0; r < n; r++) mask[r] &= v[r] < val; else if (op === 'lte') for (let r = 0; r < n; r++) mask[r] &= v[r] <= val; else if (op === 'eq') for (let r = 0; r < n; r++) mask[r] &= v[r] === val; else for (let r = 0; r < n; r++) mask[r] &= v[r] !== val;
+  if (keep) { for (let i = 0; i < keep.length; i += 2) mask[keep[i]] = keep[i + 1]; }
+  else if (nb) { for (let b = 0; b < nb.length; b++) if (nb[b]) for (let r = b * 8; r < b * 8 + 8 && r < n; r++) if (isNull(nb, r)) mask[r] = 0; }
+  return true;
 }
 const qshards = { get: (id) => qview(shards.get(id)), keys: () => shards.keys(), values: function* () { for (const sh of shards.values()) yield qview(sh); } };
 let tsLen = [], tsUnit = [];   // kept for derived columns only; parsed dates are epoch ms
@@ -55,7 +71,7 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
 let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
 async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0; r0 < sh.n; r0 += SUB) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, Math.min(sh.n, r0 + SUB)), Object.assign({}, POPTS, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); const w = packWait.get(id); if (w) { packWait.delete(id); w(out); } }
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
-function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); if (!warmed) { warmed = true; try { await RbSave.warm(qshards, headers, POPTS, 1, (id) => shards.get(id)); } catch (e) {} } while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
+function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); if (!warmed) { while (busy || (!idle && !packWait.size)) await new Promise((r) => setTimeout(r, 2)); warmed = true; try { await RbSave.warm(qshards, headers, POPTS, 1, (id) => shards.get(id)); } catch (e) {} } while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'parse') {
@@ -66,13 +82,14 @@ self.onmessage = async (ev) => {
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
       if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart);
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
-      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta });
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc });
       if (!m.noPrepack) packQ.push(id);
     }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp });   // packing starts after the coordinator's final plan (replan)
+    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); loadQ().catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
-    plan = m.plan;
+    plan = m.plan; enc = m.enc || enc;
     for (const sh of shards.values()) {
+      if (sh.enc !== enc && sh.hasHigh) { const rd = await readRange(FILE, sh.range[0], sh.range[1], sh.range[0] === DATA0); parseShard(sh.id, rd.buf.subarray(rd.s, rd.e), plan, sh.range); packed.delete(sh.id); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       if (!diff.length) continue;
       if (diff.every((c) => RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
@@ -113,7 +130,10 @@ function testFor(sh, c, f) {   // returns (r) => bool for one shard and column
 }
 function tsText(v, c) { const P0 = plan[c]; if (P0 && P0.kind === 'date') return RbParse.dateText(v, P0.fmt); const ms = v * unitMs(tsUnit[c]); const d = new Date(Math.floor(ms)); const p = (n, w = 2) => String(n).padStart(w, '0'); let s = d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds()); const L = tsLen[c]; if (L === 23) s += '.' + p(Math.round(ms % 1000), 3); else if (L === 26) s += '.' + p(Math.round((v % 1e6 + 1e6) % 1e6), 6); return s; }
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
-  const k = sh.kind[c], x = sh.cols[c], n = sh.n;
+  const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
+  if (rk === 'whole' && wholeMask(raw.cols[c], n, f, mask)) return;
+  if (rk === 'dict') { const ds = dictStr(raw.cols[c]), pass = new Uint8Array(ds.length), cd = raw.cols[c].codes, M = self.__matches; for (let k = 0; k < ds.length; k++) pass[k] = M(f, ds[k], 0) ? 1 : 0; for (let r = 0; r < n; r++) mask[r] &= pass[cd[r]]; return; }
+  const k = sh.kind[c], x = sh.cols[c];
   if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) { const v = f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1), op = f.op;
     if (op === 'gt') for (let r = 0; r < n; r++) mask[r] &= x[r] > v; else if (op === 'gte') for (let r = 0; r < n; r++) mask[r] &= x[r] >= v; else if (op === 'lt') for (let r = 0; r < n; r++) mask[r] &= x[r] < v; else for (let r = 0; r < n; r++) mask[r] &= x[r] <= v; return; }
   if (k === 'num' && (f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { const v = Number(f.value); if (f.op === 'eq') for (let r = 0; r < n; r++) mask[r] &= x[r] === v; else for (let r = 0; r < n; r++) mask[r] &= x[r] !== v; return; }
@@ -124,31 +144,42 @@ function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   for (const sh of qshards.values()) { const mask = new Uint8Array(sh.n).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
-function groupPart(key, aggs, filters) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]
-  const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map();
-  for (const sh of qshards.values()) {
-    const tests = (filters || []).map(([c, f]) => testFor(sh, c, f)), m = sh.n, k = sh.kind[kc], kx = sh.cols[kc];
-    let mask = null; if (tests.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
-    const raw = sh.raw, rk = raw && raw.plan[kc] ? raw.plan[kc].kind : null;
-    if (aggs.every((a) => a.fn === 'count') && (rk === 'whole' || rk === 'dict')) {
-      const x = raw.cols[kc];
-      if (rk === 'dict') { const nl = x.dict.off.length - 1, cnt = new Float64Array(nl); const codes = x.codes; if (mask) { for (let r = 0; r < m; r++) if (mask[r]) cnt[codes[r]]++; } else for (let r = 0; r < m; r++) cnt[codes[r]]++; for (let q = 0; q < nl; q++) if (cnt[q]) { const kv = utf.decode(x.dict.bytes.subarray(x.dict.off[q], x.dict.off[q + 1])); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 2); map.set(kv, g); } g[0] += cnt[q]; } continue; }
-      const v = x.v, nb = x.nullBits, nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const key = nb && (nb[r >> 3] >> (r & 7)) & 1 ? NaN : v[r]; nm.set(key, (nm.get(key) || 0) + 1); } continue;
-    }
-    if (k === 'num' && aggs.every((a) => a.fn === 'count')) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
+function groupPart(key, aggs, filters) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
+  const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
+  const newG = () => { const g = new Float64Array(1 + A * 2); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 2] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 2] = -Infinity; } return g; };
+  for (const raw of shards.values()) {
+    const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
+    let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    const av = ac.map((c, q) => (c < 0 || aggs[q].fn === 'rate' ? null : raw.kind[c] === 'whole' ? raw.cols[c] : sh.kind[c] === 'text' ? null : sh.cols[c]));
+    const add = (g, r) => { g[0]++;
+      for (let q = 0; q < A; q++) { const a = aggs[q]; if (a.fn === 'count') continue; const c = ac[q]; if (a.fn === 'rate') { const v = cellAt(sh, c, r); if ((v == null ? '' : String(v)) === a.equals) g[1 + q * 2]++; continue; }
+        const y = av[q]; if (y === null) continue; let x; if (y.v) { if (y.nullBits && isNull(y.nullBits, r)) continue; x = y.v[r]; } else x = y[r]; if (x !== x) continue;
+        const s = 1 + q * 2; if (a.fn === 'min') { if (x < g[s]) g[s] = x; } else if (a.fn === 'max') { if (x > g[s]) g[s] = x; } else g[s] += x; g[s + 1]++; } };
+    if (rk === 'dict') { const ds = dictStr(rx), cd = rx.codes;
+      if (countOnly) { const cnt = new Float64Array(ds.length); if (mask) { for (let r = 0; r < m; r++) cnt[cd[r]] += mask[r]; } else for (let r = 0; r < m; r++) cnt[cd[r]]++; for (let k = 0; k < ds.length; k++) if (cnt[k]) { let g = map.get(ds[k]); if (!g) map.set(ds[k], (g = newG())); g[0] += cnt[k]; } continue; }
+      const gs = new Array(ds.length); for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const k = cd[r]; let g = gs[k]; if (!g) { g = map.get(ds[k]); if (!g) map.set(ds[k], (g = newG())); gs[k] = g; } add(g, r); } continue; }
+    if (rk === 'whole') { const v = rx.v, nb = rx.nullBits;
+      if (countOnly && m) { let lo = Infinity, hi = -Infinity, nn = 0; for (let r = 0; r < m; r++) { const y = v[r]; if (y < lo) lo = y; if (y > hi) hi = y; }
+        if (hi - lo < 1 << 20) { const cnt = new Float64Array(hi - lo + 1); for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; if (nb && isNull(nb, r)) { nn++; continue; } cnt[v[r] - lo]++; } for (let k = 0; k < cnt.length; k++) if (cnt[k]) numMap.set(k + lo, (numMap.get(k + lo) || 0) + cnt[k]); if (nn) numMap.set(NaN, (numMap.get(NaN) || 0) + nn); continue; }
+        for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const y = nb && isNull(nb, r) ? NaN : v[r]; numMap.set(y, (numMap.get(y) || 0) + 1); } continue; }
+      for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const kv = nb && isNull(nb, r) ? '' : String(v[r]); let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); } continue; }
+    const k = sh.kind[kc], kx = sh.cols[kc];
+    if (k === 'num' && countOnly) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
-      let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 2); for (let q = 0; q < aggs.length; q++) { if (aggs[q].fn === 'min') g[1 + q * 2] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 2] = -Infinity; } map.set(kv, g); }
-      g[0]++;
-      for (let q = 0; q < aggs.length; q++) { const a = aggs[q]; if (a.fn === 'count') continue; const c = ac[q]; let x; if (a.fn === 'rate') { const v = cellAt(sh, c, r); if ((v == null ? '' : String(v)) === a.equals) g[1 + q * 2]++; continue; } x = sh.kind[c] === 'text' ? NaN : sh.cols[c][r]; if (x !== x) continue; const s = 1 + q * 2; if (a.fn === 'min') { if (x < g[s]) g[s] = x; } else if (a.fn === 'max') { if (x > g[s]) g[s] = x; } else g[s] += x; g[s + 1]++; }
-    }
+      let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); }
   }
   for (const [v, cnt] of numMap) { const kv = v !== v ? '' : String(v); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 2); map.set(kv, g); } g[0] += cnt; }
   return { keys: [...map.keys()], vals: [...map.values()] };
 }
 function deriveCol(src, fn, name) {
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
-  for (const sh of qshards.values()) { const n = sh.n, out = new Float64Array(n), k = sh.kind[c], x = sh.cols[c];
+  for (const sh of qshards.values()) { const n = sh.n, out = new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
     if (k === 'ts' && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) { const per = 1000 / unitMs(tsUnit[c]); for (let r = 0; r < n; r++) { const v = x[r]; if (v !== v) { out[r] = NaN; continue; } const sec = Math.floor(v / per); if (fn === 'hour') out[r] = ((Math.floor(sec / 3600) % 24) + 24) % 24; else if (fn === 'minute') out[r] = ((Math.floor(sec / 60) % 60) + 60) % 60; else { const d = new Date(sec * 1000); out[r] = fn === 'year' ? d.getUTCFullYear() : fn === 'month' ? d.getUTCMonth() + 1 : d.getUTCDate(); } } }
+    else if (lazy) {   // whole/dict/other dates read directly (same values as their text view; no view copy)
+      const f = NF(fn), raw = shards.get(sh.id), rx = raw.cols[c], rk = raw.kind[c], p = raw.plan[c];
+      if (rk === 'dict') { const memo = Float64Array.from(dictStr(rx), (t) => f(t)), cd = rx.codes; for (let r = 0; r < n; r++) out[r] = memo[cd[r]]; }
+      else if (rk === 'whole') out.fill(NaN);   // the number view gives no text, so these derive to empty, as before
+      else { const e = f(''), memo = new Map(); for (let r = 0; r < n; r++) { const v = rx[r]; if (v !== v) { out[r] = e; continue; } let y = memo.get(v); if (y === undefined) memo.set(v, (y = f(RbParse.dateText(v, p.fmt)))); out[r] = y; } } }
     else { const f = NF(fn); for (let r = 0; r < n; r++) { const v = cellAt(sh, c, r); out[r] = typeof v === 'string' ? f(v) : k === 'ts' && v != null ? f(tsText(x[r], c)) : NaN; } }
     sh.kind.push('num'); sh.cols.push(out); const raw = shards.get(sh.id); raw.kind.push('num'); raw.cols.push(out); packed.delete(sh.id); }
 }
@@ -160,13 +191,21 @@ function radixIdx(key, sign) {
   for (let pass = 0; pass < 4; pass++) { const src = pass < 2 ? lo : hi, sh = (pass & 1) * 16; cnt.fill(0); for (let i = 0; i < n; i++) cnt[(src[idx[i]] >>> sh) & 0xffff]++; let sum = 0; for (let b = 0; b < 65536; b++) { const t = cnt[b]; cnt[b] = sum; sum += t; } for (let i = 0; i < n; i++) { const j = idx[i]; tmp[cnt[(src[j] >>> sh) & 0xffff]++] = j; } const t = idx; idx = tmp; tmp = t; }
   return idx;
 }
-function sortPart(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row)
-  const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = qshards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
-  const key = new Float64Array(n), sid = new Int32Array(n), row = new Int32Array(n); let textKeys = null, i = 0;
-  for (const id of ids) { const sh = qshards.get(id), rows = rowsOf(sh), m = rows ? rows.length : sh.n, x = sh.cols[c], tk = sh.kind[c] === 'text'; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = cellText(x, r); else key[i] = x[r]; } }
+function sortPart(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row). Whole numbers and dict codes read directly.
+  const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = shards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
+  const key = new Float64Array(n), sid = new Int32Array(n), row = new Int32Array(n); let textKeys = null, rank = null, i = 0;
+  const allDict = ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'dict' || qview(raw).kind[c] !== 'text'; });
+  let rankOf = null; if (allDict && dir !== 'none' && ids.some((id) => shards.get(id).kind[c] === 'dict')) {   // one sorted list of the distinct entries: rows sort by rank (same order as comparing the strings)
+    const u = new Set(); for (const id of ids) { const raw = shards.get(id); if (raw.kind[c] === 'dict') for (const t of dictStr(raw.cols[c])) u.add(t); }
+    const L = [...u].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)), at = new Map(); L.forEach((t, j) => at.set(t, t ? j : NaN)); rankOf = at; rank = new Float64Array(n); }
+  for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c];
+    if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
+    if (rk === 'dict') { const ds = dictStr(raw.cols[c]), cd = raw.cols[c].codes, tk = textKeys ||= new Array(n), rr = rankOf ? Float64Array.from(ds, (t) => rankOf.get(t)) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; const k = cd[r]; tk[i] = ds[k]; if (rr) rank[i] = rr[k]; } continue; }
+    const x = sh.cols[c], tk = sh.kind[c] === 'text'; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = cellText(x, r); else key[i] = x[r]; } }
   const sign = dir === 'desc' ? -1 : 1; let idx;
   if (dir === 'none') idx = null;
   else if (!textKeys) idx = radixIdx(key, sign);
+  else if (rank) idx = radixIdx(rank, sign);
   else { idx = new Int32Array(n); for (let q = 0; q < n; q++) idx[q] = q; const A = Array.from(idx); A.sort((a, b) => { const x = textKeys[a] ?? '', y = textKeys[b] ?? ''; if (!x !== !y) return x ? -1 : 1; return (x < y ? -sign : x > y ? sign : 0) || a - b; }); idx = Int32Array.from(A); }
   if (!idx) return { K: key, S: sid, R: row, text: null };
   const K = new Float64Array(n), S = new Int32Array(n), R = new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; }
@@ -182,11 +221,12 @@ function gatherPart(pos, S, R, kinds) {   // the given rows of this owner, in th
   }
   return { pos, cols: out };
 }
+let qLoad = null;   // the query modules load right after this owner's parse, so the first summarize does not wait for them (about 0.2 s)
+const loadQ = () => qLoad ||= Promise.all([import('../src/query/query.mjs'), import('../src/query/derive.mjs')]).then(([q, d]) => { self.__matches = q.matches; self.__deriveNum = (fn) => (s) => d.derive([s], 1, fn)[0]; });
 const opQ = []; let opRun = null;
-const modsP = Promise.all([import('../src/query/query.mjs'), import('../src/query/derive.mjs')]).then(([q, d]) => { self.__matches = q.matches; self.__deriveNum = (fn) => (s) => d.derive([s], 1, fn)[0]; });   // loaded while the file is read
 async function runOp(m) {
   busy++; try {
-    if (!self.__matches) await modsP;
+    if (!self.__matches) await loadQ();
     let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k }; }
     else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters);

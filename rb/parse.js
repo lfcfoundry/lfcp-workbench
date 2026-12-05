@@ -12,6 +12,7 @@ const KNAME = ['text', 'dict', 'whole', 'number', 'date'];
 function makeParser(mod) {
   const X = new WebAssembly.Instance(mod).exports;
   // bytes: Uint8Array of whole lines (the range); returns { shard, plan (possibly widened), widened: [col...] }
+  // shard.badUtf8: read as UTF-8 but a cell was not valid UTF-8 (the file is then Windows-1252: parse again every range with shard.hasHigh)
   function parseRange(bytes, plan, delim, enc) {
     plan = plan.map((p) => Object.assign({}, p)); const n = plan.length, widened = [];
     X.setup(n, delim.charCodeAt(0), enc === 'windows-1252' ? 1 : 0);
@@ -35,7 +36,7 @@ function makeParser(mod) {
       else cols.push({ bytes: new Uint8Array(buf, d[1], d[2]), off: new Int32Array(buf, d[3], R + 1) });
       meta.push(k === 1 ? { nulls: -1, distinct: d[7] } : k === 0 ? { nulls: d[7] } : { nulls: d[7], min: S[c * 2], max: S[c * 2 + 1] });
     }
-    return { shard: { n: R, buf, cols, padded: X.padded(), truncated: X.truncated() }, meta, plan, widened };
+    return { shard: { n: R, buf, cols, padded: X.padded(), truncated: X.truncated(), hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
   }
   return { parseRange };
 }
