@@ -139,7 +139,8 @@ const RbSave = (() => {
     else { const nb0 = NP * Math.ceil(n / (NP * BATCH)), B = Math.ceil(n / nb0); bnd = []; for (let k = 0; k <= nb0; k++) bnd.push(Math.min(n, k * B)); }
     const nb = bnd.length - 1, cnt = Array.from({ length: N }, () => new Int32Array(nb));
     for (let j = 0, b = 0; j < n; j++) { while (j >= bnd[b + 1]) b++; cnt[order.O[j]][b]++; }
-    const P = cnt.map((c) => { const pb = new Int32Array(nb + 1); for (let b = 0; b < nb; b++) pb[b + 1] = pb[b] + c[b]; const m = pb[nb]; return { pb, at: pb.slice(0, nb), pos: new Int32Array(m), sh: new Int32Array(m), row: new Int32Array(m) }; });
+    const P = cnt.map((c) => { const pb = new Int32Array(nb + 1); for (let b = 0; b < nb; b++) pb[b + 1] = pb[b] + c[b]; const m = pb[nb]; return { pb, at: pb.slice(0, nb), pos: new Int32Array(m), sh: order.PS ? null : new Int32Array(m), row: order.PR ? null : new Int32Array(m) }; });
+    if (order.PS) { P.forEach((p, o) => { p.sh = order.PS[o].slice(); p.row = order.PR[o].slice(); }); for (let j = 0, b = 0; j < n; j++) { while (j >= bnd[b + 1]) b++; const p = P[order.O[j]]; p.pos[p.at[b]++] = j - bnd[b]; } return { nb, P }; }   /* compact sort order: each helper's rows in its own sorted order are exactly its lists */
     for (let j = 0, b = 0; j < n; j++) { while (j >= bnd[b + 1]) b++; const p = P[order.O[j]], i = p.at[b]++; p.pos[i] = j - bnd[b]; p.sh[i] = order.S[j]; p.row[i] = order.R[j]; }
     return { nb, P };
   }

@@ -208,15 +208,29 @@ async function doQuery(m) {
   const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out }); viewCount = parts.reduce((a, p) => a + p.count, 0); lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();
   if (m.sort && m.sort.col != null) {
     const ps = await askAll({ op: 'sort', col: m.sort.col, dir: m.sort.dir });   // k-way merge of the owners' sorted lists
-    const n = viewCount, O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n), at = ps.map(() => 0), sign = m.sort.dir === 'desc' ? -1 : 1;
+    const n = viewCount, at = ps.map(() => 0), sign = m.sort.dir === 'desc' ? -1 : 1;
     const txt = ps[0] && ps[0].text;
     const better = (a, b) => { const pa = ps[a], pb = ps[b], i = at[a], j = at[b];
       if (txt) { const x = pa.text[i], y = pb.text[j]; if (!x !== !y) return !!x; if (x !== y) return sign > 0 ? x < y : x > y; }
       else { const x = pa.K[i], y = pb.K[j], ex = x !== x, ey = y !== y; if (ex !== ey) return ey; if (!ex && x !== y) return sign > 0 ? x < y : x > y; }
       return pa.S[i] < pb.S[j] || (pa.S[i] === pb.S[j] && pa.R[i] < pb.R[j]); };
+    if (!/oldorder/.test(location.hash)) {   /* compact order: 1 byte a row (which helper) plus each helper's own sorted shard/row lists; no 8-byte-a-row merged copy (WebKitGTK 100x ran out of memory in Save) */
+      const NO = ps.length, O1 = new Uint8Array(n), CP = new Int32Array((Math.ceil(n / 65536) + 1) * NO), at1 = new Int32Array(NO); let dn = 0;
+      const need1 = (upto) => { upto = Math.min(n, upto); for (let k = dn; k < upto; k++) { if ((k & 65535) === 0) for (let o = 0; o < NO; o++) CP[(k >> 16) * NO + o] = at1[o]; let best = -1; for (let o = 0; o < NO; o++) if (at1[o] < ps[o].S.length && (best < 0 || better1(o, best))) best = o; at1[best]++; O1[k] = best; } if (upto > dn) dn = upto; if (dn >= n) for (const p of ps) { p.K = null; p.text = null; } };
+      const better1 = (a, b) => { const pa = ps[a], pb = ps[b], i = at1[a], j = at1[b];
+        if (txt) { const x = pa.text[i], y = pb.text[j]; if (!x !== !y) return !!x; if (x !== y) return sign > 0 ? x < y : x > y; }
+        else { const x = pa.K[i], y = pb.K[j], ex = x !== x, ey = y !== y; if (ex !== ey) return ey; if (!ex && x !== y) return sign > 0 ? x < y : x > y; }
+        return pa.S[i] < pb.S[j] || (pa.S[i] === pb.S[j] && pa.R[i] < pb.R[j]); };
+      const range = (a, b) => { need1(b); const c0 = a >> 16, cur = new Int32Array(NO); for (let o = 0; o < NO; o++) cur[o] = CP[c0 * NO + o]; for (let k = c0 << 16; k < a; k++) cur[O1[k]]++; const S1 = new Int32Array(b - a), R1 = new Int32Array(b - a); for (let k = a; k < b; k++) { const o = O1[k], c = cur[o]++; S1[k - a] = ps[o].S[c]; R1[k - a] = ps[o].R[c]; } return { O: O1.subarray(a, b), S: S1, R: R1 }; };
+      let full = null; const mat = () => { if (!full) { need1(n); full = range(0, n); } return full; };   /* only for rare paths (export, #oldview): the old full lists */
+      need1(/fullmerge/.test(location.hash) ? n : 256);
+      order = { O: O1, need: need1, range, PS: ps.map((p) => p.S), PR: ps.map((p) => p.R), get S() { return mat().S; }, get R() { return mat().R; } }; tmark('sortMerge' + Math.round(performance.now() - tf));
+    } else {
+      const O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n);
     let done = 0; const need = (upto) => { upto = Math.min(n, upto); for (let k = done; k < upto; k++) { let best = -1; for (let o = 0; o < ps.length; o++) if (at[o] < ps[o].S.length && (best < 0 || better(o, best))) best = o; const i = at[best]++; O[k] = best; S[k] = ps[best].S[i]; R[k] = ps[best].R[i]; } if (upto > done) done = upto; if (done >= n && !/keepsortparts/.test(location.hash)) ps.length = 0; };   /* fully merged: the helpers' lists (16 bytes a row) are no longer needed */   /* merged as far as a step needs: the first page now, the rest when a later page, Save or export asks (or at the next quiet moment) */
     if (/fullmerge/.test(location.hash)) need(n); else need(256);
     order = { O, S, R, need }; tmark('sortMerge' + Math.round(performance.now() - tf));
+    }
   }
   send('queried', m.id, { count: viewCount, total: totalRows(), errors, ms: Math.round(performance.now() - t0), decodedAll: false });
 }
@@ -298,10 +312,10 @@ let fileOrd = null;
 async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter and sort applied), as the page shows them, and their file row numbers
   const tot = totalRows(), base = []; let acc = 0; for (let i = 0; i < shardRows.length; i++) { base.push(acc); acc += shardRows[i]; }
   let S, R, O;
-  if (order) ({ O, S, R } = order); else if (filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
-  const n = order || filtered ? viewCount : tot, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a); if (order && order.need) order.need(b);
+  if (order && !order.range) ({ O, S, R } = order); else if (!order && filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
+  const n = order || filtered ? viewCount : tot, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a); if (order && order.need) order.need(b); if (order && order.range) { const w = order.range(a, b); S = w.S; R = w.R; a0 = -a; }
   const s = new Int32Array(k), r = new Int32Array(k);
-  if (S) { s.set(S.subarray(a, b)); r.set(R.subarray(a, b)); }
+  if (S && a0 < 0) { s.set(S); r.set(R); } else if (S) { s.set(S.subarray(a, b)); r.set(R.subarray(a, b)); }
   else { let sh = 0; for (let i = 0; i < k; i++) { const g = a + i; while (sh + 1 < base.length && base[sh + 1] <= g) sh++; s[i] = sh; r[i] = g - base[sh]; } }
   const per = owners.map(() => []); for (let i = 0; i < k; i++) per[shardOwner[s[i]]].push(i);
   const rows = new Array(k);
