@@ -11,7 +11,7 @@ const B=[];for(let i=0;i<120;i++)B.push((i%2?'a':'c')+','+i+',2011-02-01 05:00:0
 const G0=async(key,filters)=>{const r=await call({type:'groupby',key,aggs:[{fn:'count'}],filters:filters||{}});return r.rows||r.message};
 const G=(k,f)=>G0(k,f).then(x=>{post({g:k,x});return x});
 try{
-await call({type:'import',file:csv(A),delimiter:'auto',live:true});
+post({imp:await call({type:'import',file:csv(A),delimiter:'auto',live:true})});
 ok('first summary',await G('k'),[['a','200'],['b','100']]);
 ok('repeat summary',await G('k'),[['a','200'],['b','100']]);
 ok('summary with filter',await G('k',{v:'>=150'}),[['a','100'],['b','50']]);

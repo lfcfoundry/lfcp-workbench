@@ -89,13 +89,13 @@ function guessDate(vals) {
   }
   return 0;
 }
-function sample(bytes, wholeFile) {
+function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand (',', '\t', ';', '|'); otherwise detected
   let enc = 'utf-8', cut = bytes.length;
   if (!wholeFile) { const k = bytes.lastIndexOf(10); if (k > 0) cut = k + 1; }
   let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, cut)); } catch { enc = 'windows-1252'; text = new TextDecoder('windows-1252').decode(bytes.subarray(0, cut)); }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const lines = text.split('\n', 30); let delim = ',', best = -1;
-  for (const d of [',', '\t', ';', '|']) { const cnt = lines.slice(0, -1).map((l) => l.split(d).length - 1); if (cnt.length && cnt[0] > 0 && cnt.every((x) => x === cnt[0]) && cnt[0] > best) { best = cnt[0]; delim = d; } }
+  if ([',', '\t', ';', '|'].includes(want)) { delim = want; best = 1; } else for (const d of [',', '\t', ';', '|']) { const cnt = lines.slice(0, -1).map((l) => l.split(d).length - 1); if (cnt.length && cnt[0] > 0 && cnt.every((x) => x === cnt[0]) && cnt[0] > best) { best = cnt[0]; delim = d; } }
   const rows = splitLines(text, delim); if (!wholeFile && rows.length > 1) rows.pop();
   const headers = rows[0] || [], body = rows.slice(1), n = headers.length, plan = [];
   for (let c = 0; c < n; c++) {
@@ -108,7 +108,7 @@ function sample(bytes, wholeFile) {
     const dist = new Set(vals).size; plan.push(dist <= 4096 && dist * 4 <= vals.length ? { kind: 'dict', fmt: 0 } : dist * 5 <= vals.length * 4 ? { kind: 'dict', fmt: 0, tryDict: 1 } : { kind: 'text', fmt: 0 });   // some repetition in the sample: try labels per range (a 64 KB sample is too small to judge a few thousand distinct values); a range with too many distinct values turns the column back to text
   }
   let hdrEnd = 0; { let q = false; for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b === 34) q = !q; else if (b === 10 && !q) { hdrEnd = i + 1; break; } } }
-  return { delim, enc, headers, hdrEnd, plan, sampleRows: body.length };
+  return { delim, found: best > 0, enc, headers, hdrEnd, plan, sampleRows: body.length };
 }
 
 // Columns for LfcPack.packBlock (no copies for text, dict, numbers; date columns in ISO form go as typed timestamps, other date forms as text).

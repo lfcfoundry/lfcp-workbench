@@ -9,11 +9,13 @@ const tmark = (k) => self.postMessage({ type: 'tmark', k, t: Math.round(performa
 const nThreads = () => { const h = location.hash.match(/threads=(\d+)/); return h ? +h[1] : (self.navigator.hardwareConcurrency || 4); };
 const NUM = /^-?(\d+\.?\d*|\.\d+)$/;
 function detect(text) { const nl = text.indexOf('\n'); const line = text.slice(0, nl); const c = [',', '\t', ';', '|'].map((d) => line.split(d).length); const i = c.indexOf(Math.max(...c)); return [',', '\t', ';', '|'][i]; }
+let impId = null, impCut = false;   /* the import running now; Cancel stops its owners and answers 'cancelled' */
 async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
+  impId = m.id; impCut = false;
   let file = m.file, rd = null, acc = null; if (src) { srcName = src.name; rd = src.stream.getReader(); acc = new RbUnpack.Acc(); } else { srcName = file.name; srcSize = file.size; } tmark('boot');
   let head; if (src) { while (acc.n < 65536) { const { done, value } = await rd.read(); if (done) { acc.done = true; break; } acc.push(value); } head = acc.bytes(0, Math.min(acc.n, 65536)); } else head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
-  const S = RbParse.sample(head, src ? acc.done && acc.n <= 65536 : file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
-  const mod = await modP;
+  const S = RbParse.sample(head, src ? acc.done && acc.n <= 65536 : file.size <= 65536, m.delimiter); if (!S.found) { legacyOpen = '(import)'; return toLegacy(m); }   /* no delimiter found (fixed-width text, one column): the current engine reads it */ headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
+  const mod = await modP; if (impCut) return;
   const body = Math.max(1, (src ? (src.size != null ? src.size : file.size * 6) : file.size) - dataStart), N0 = Math.max(2, Math.min(nThreads() - 1, 12)), RANGE = Math.max(1 << 20, Math.min(4 << 20, Math.ceil(body / (N0 * 3)))), N = Math.max(1, Math.min(N0, Math.ceil(body / RANGE)));   owners.forEach((w) => w.terminate()); owners = [];   // every owner gets about 3 ranges of 1-4 MB; never an owner with nothing
   for (let i = 0; i < N; i++) owners.push(new Worker('owner.js' + location.hash));
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
@@ -21,7 +23,8 @@ async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpa
   if (!src) for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push([b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
   shardRows = new Array(id).fill(0); let left = N, qnl = false; const stats = [], shardPlans = [];
   const done = new Promise((res) => {
-    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
+    let progDone = 0, progAt = performance.now();   // progress for the page's bar and status line, at most every 100 ms
+    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
       w.postMessage({ t: 'parse', stream: !!src, file, ranges: per[o], noPrepack: /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
   if (src) {   // same ranges and line cuts as a plain CSV of the unpacked text (range k: from the line after dataStart + k*RANGE to the line end at/after the next boundary)
@@ -44,6 +47,7 @@ async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpa
   importGen++; storeUrgent = false; const gen = importGen; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null);
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   send('live', null, { name: srcName, rows });
+  if (impCut) return; impId = null;
   send('imported', m.id, { dataset: { name: srcName, rows, columns: headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })), timing: { owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } } });
 }
 // Storing: at idle the owners' pre-packed pieces are written, in file order, to browser storage as an ordinary stored dataset (the same folder and catalog as the current engine),
@@ -226,10 +230,12 @@ let legacyOpen = null;
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); };
 const IDLE_MS = 300;   // storing waits until nothing was asked for this long: the user's steps never queue behind it
-self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type === 'attachPort') return; clearTimeout(idleT); setIdle(false);
+self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type === 'attachPort') return;
+  if (m.type === 'cancel') { if (m.id != null && m.id === impId) { impCut = true; impId = null; owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; importGen++; storeP = null; send('cancelled', m.id, {}); } else if (legacy && legacyWait.has(m.id)) legacy.postMessage(m); return; } clearTimeout(idleT); setIdle(false);
   if (m.type === 'open' && m.name && m.name !== srcName) return toLegacy(m);   // a stored dataset: the current engine opens it
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
   if (m.type === 'import' && m.file && RbUnpack.packed(m.file)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; RbUnpack.open(m.file, m.zipEntry).then((src) => { if (src) return doImport(m, src); toLegacy(m); legacyOpen = '(import)'; }).catch((err) => send('error', m.id, { message: String(err && err.message || err) })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }   // zipped CSV / .csv.gz: unpacked as a stream straight into the rebuild reader
+  if (m.type === 'import' && (m.delimiter === 'fixed' || (m.widths && String(m.widths).trim()))) { toLegacy(m); legacyOpen = '(import)'; return; }   // fixed-width text: the current engine
   if (m.type === 'import' && m.file && !/\.(csv|tsv|tab|txt)$/i.test(m.file.name || '')) { toLegacy(m); legacyOpen = '(import)'; return; }   // other file kinds (zip, Parquet, JSON, spreadsheets, ...) still import through the current engine
   if (m.type === 'import' || m.type === 'open') legacyOpen = null;
   const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'export' ? doExport : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
