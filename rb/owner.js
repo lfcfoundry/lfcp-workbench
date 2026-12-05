@@ -144,17 +144,48 @@ function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   for (const sh of qshards.values()) { const mask = new Uint8Array(sh.n).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
-function groupPart(key, aggs, filters) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
+// CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
+const csvQ = (v, d) => (v.includes(d) || /["\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v), csvDates = new Map();
+function csvCell(sh, c, r, d) {
+  if (c >= sh.plan.length) { const v = sh.cols[c][r]; return v !== v ? '' : String(v); }
+  const x = sh.cols[c], p = sh.plan[c];
+  if (p.kind === 'dict') { if (!x._q || x._qd !== d) { const o = x.dict.off, B = x.dict.bytes, a = new Array(o.length - 1); for (let k = 0; k < a.length; k++) a[k] = csvQ(utf.decode(B.subarray(o[k], o[k + 1])), d); x._q = a; x._qd = d; } return x._q[x.codes[r]]; }
+  if (p.kind === 'text') { const s0 = x.off[r], e = x.off[r + 1], B = x.bytes; let o = '', ascii = e - s0 <= 64; if (ascii) for (let k = s0; k < e; k++) { const ch = B[k]; if (ch > 127) { ascii = false; break; } o += String.fromCharCode(ch); } return csvQ(ascii ? o : utf.decode(B.subarray(s0, e)), d); }
+  if (p.kind === 'date') { const v = x[r]; if (v !== v) return ''; let mm = csvDates.get(c); if (!mm || mm.size > 200000) csvDates.set(c, (mm = new Map())); const k = v * 8192 + p.fmt; let t = mm.get(k); if (t === undefined) mm.set(k, (t = csvQ(RbParse.dateText(v, p.fmt), d))); return t; }
+  return csvQ(RbParse.cellText(sh, sh.plan, c, r), d);
+}
+function pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W) {   // two-key counts in a small function of its own: compiled early, runs about 5x faster than inside groupPart
+  for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; const pk = i1[r] * n2 + i2[r]; let gi = slot[pk];
+    if (gi < 0) { gi = gk.length; gk.push(pk); slot[pk] = gi; if ((gi + 1) * W > acc.length) { const a2 = new Float64Array(acc.length * 2); a2.set(acc); acc = a2; } }
+    acc[gi * W]++; }
+  return acc;
+}
+function keyText(sh, c, r) { const k = sh.kind[c], x = sh.cols[c]; if (k === 'text') return cellText(x, r); const v = x[r]; return v !== v ? '' : k === 'ts' ? tsText(v, c) : String(v); }
+function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 2); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 2] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 2] = -Infinity; } return g; };
+  const kc2 = key2 != null ? colIdx(key2) : -1; const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
     const av = ac.map((c, q) => (c < 0 || aggs[q].fn === 'rate' ? null : raw.kind[c] === 'whole' ? raw.cols[c] : sh.kind[c] === 'text' ? null : sh.cols[c]));
-    const add = (g, r) => { g[0]++;
-      for (let q = 0; q < A; q++) { const a = aggs[q]; if (a.fn === 'count') continue; const c = ac[q]; if (a.fn === 'rate') { const v = cellAt(sh, c, r); if ((v == null ? '' : String(v)) === a.equals) g[1 + q * 2]++; continue; }
+    const add = (g, r, b = 0) => { g[b]++;
+      for (let q = 0; q < A; q++) { const a = aggs[q]; if (a.fn === 'count') continue; const c = ac[q]; if (a.fn === 'rate') { const v = cellAt(sh, c, r); if ((v == null ? '' : String(v)) === a.equals) g[b + 1 + q * 2]++; continue; }
         const y = av[q]; if (y === null) continue; let x; if (y.v) { if (y.nullBits && isNull(y.nullBits, r)) continue; x = y.v[r]; } else x = y[r]; if (x !== x) continue;
-        const s = 1 + q * 2; if (a.fn === 'min') { if (x < g[s]) g[s] = x; } else if (a.fn === 'max') { if (x > g[s]) g[s] = x; } else g[s] += x; g[s + 1]++; } };
+        const s = b + 1 + q * 2; if (a.fn === 'min') { if (x < g[s]) g[s] = x; } else if (a.fn === 'max') { if (x > g[s]) g[s] = x; } else g[s] += x; g[s + 1]++; } };
+    if (kc2 >= 0) {   // two keys: each key column becomes shard-local ids (labels use their codes; other kinds get ids per distinct text); groups live in one flat array, no object per group
+      const idsOf = (c) => { if (raw.kind[c] === 'dict') { const x = raw.cols[c]; return { id: x.codes, names: dictStr(x) }; } const id = new Int32Array(m), names = [], seen = new Map(); for (let r = 0; r < m; r++) { const t = keyText(sh, c, r); let v = seen.get(t); if (v === undefined) { v = names.length; names.push(t); seen.set(t, v); } id[r] = v; } return { id, names }; };
+      const A1 = idsOf(kc), A2 = idsOf(kc2), n2 = A2.names.length, i1 = A1.id, i2 = A2.id, n12 = A1.names.length * n2, W = 1 + A * 2;
+      const gid = (A0, L) => Int32Array.from(A0.names, (t) => { let v = L.ids.get(t); if (v === undefined) { v = L.names.length; L.names.push(t); L.ids.set(t, v); } return v; }), G1 = gid(A1, P1), G2 = gid(A2, P2);
+      const big = n12 > 1 << 22, slot = big ? null : new Int32Array(n12).fill(-1), hm = big ? new Map() : null, gk = []; let acc = new Float64Array(Math.min(m, n12, 4096) * W + W);
+      if (countOnly && !big) acc = pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W); else
+      for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const pk = i1[r] * n2 + i2[r]; let gi = big ? hm.get(pk) : slot[pk];
+        if (gi === undefined || gi < 0) { gi = gk.length; gk.push(pk); if (big) hm.set(pk, gi); else slot[pk] = gi; if ((gi + 1) * W > acc.length) { const a2 = new Float64Array(acc.length * 2); a2.set(acc); acc = a2; } for (let q = 0; q < A; q++) { const fn = aggs[q].fn; if (fn === 'min') acc[gi * W + 1 + q * 2] = Infinity; else if (fn === 'max') acc[gi * W + 1 + q * 2] = -Infinity; } }
+        if (countOnly) acc[gi * W]++; else add(acc, r, gi * W); }
+      for (let gi = 0; gi < gk.length; gi++) { const pk = gk[gi], x1 = G1[Math.floor(pk / n2)], x2 = G2[pk % n2], b = gi * W; let in1 = pairs.get(x1); if (!in1) pairs.set(x1, (in1 = new Map())); let at = in1.get(x2);
+        if (at === undefined) { at = pairN++; in1.set(x2, at); pa1.push(x1); pa2.push(x2); if ((at + 1) * W > pairAcc.length) { const a2 = new Float64Array(Math.max(pairAcc.length * 2, (at + 1) * W * 2)); a2.set(pairAcc); pairAcc = a2; } for (let k = 0; k < W; k++) pairAcc[at * W + k] = acc[b + k]; continue; }
+        const o = at * W; pairAcc[o] += acc[b]; for (let q = 0; q < A; q++) { const s2 = 1 + q * 2, fn = aggs[q].fn; if (fn === 'min') pairAcc[o + s2] = Math.min(pairAcc[o + s2], acc[b + s2]); else if (fn === 'max') pairAcc[o + s2] = Math.max(pairAcc[o + s2], acc[b + s2]); else { pairAcc[o + s2] += acc[b + s2]; pairAcc[o + s2 + 1] += acc[b + s2 + 1]; } } }
+      continue; }
     if (rk === 'dict') { const ds = dictStr(rx), cd = rx.codes;
       if (countOnly) { const cnt = new Float64Array(ds.length); if (mask) { for (let r = 0; r < m; r++) cnt[cd[r]] += mask[r]; } else for (let r = 0; r < m; r++) cnt[cd[r]]++; for (let k = 0; k < ds.length; k++) if (cnt[k]) { let g = map.get(ds[k]); if (!g) map.set(ds[k], (g = newG())); g[0] += cnt[k]; } continue; }
       const gs = new Array(ds.length); for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const k = cd[r]; let g = gs[k]; if (!g) { g = map.get(ds[k]); if (!g) map.set(ds[k], (g = newG())); gs[k] = g; } add(g, r); } continue; }
@@ -178,7 +209,9 @@ function groupPart(key, aggs, filters) {   // partial groups: key -> [count, the
       let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); }
   }
   for (const [v, cnt] of numMap) { const kv = v !== v ? '' : String(v); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 2); map.set(kv, g); } g[0] += cnt; }
-  return { keys: [...map.keys()], vals: [...map.values()] };
+  if (kc2 >= 0) { const W = 1 + A * 2; return { two: 1, n1: P1.names, n2: P2.names, a1: Int32Array.from(pa1), a2: Int32Array.from(pa2), flat: pairAcc.slice(0, pairN * W), W }; }   // label lists and pair numbers: the coordinator joins texts once per group
+  const W = 1 + aggs.length * 2, flat = new Float64Array(map.size * W); let i = 0; for (const g of map.values()) { flat.set(g.length === W ? g : g.subarray(0, W), i * W); i++; }   // one buffer: a typed array per group is slow to send
+  return { keys: [...map.keys()], flat, W };
 }
 function deriveCol(src, fn, name) {
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
@@ -244,10 +277,11 @@ async function runOp(m) {
     if (!self.__matches) await loadQ();
     let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k }; }
-    else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters);
+    else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters, m.key2);
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
     else if (m.op === 'sort') { part = sortPart(m.col, m.dir); self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; }
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
+    else if (m.op === 'csv') { const d = m.d, lines = new Array(m.S.length), C = headers.length; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i]; let line = csvCell(sh, 0, r, d); for (let c = 1; c < C; c++) line += d + csvCell(sh, c, r, d); lines[i] = line; } part = { text: lines.join('\r\n') + (lines.length ? '\r\n' : '') }; }
     else if (m.op === 'rows') { const out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = []; for (let c = 0; c < headers.length; c++) { if (c < sh.plan.length) row.push(RbParse.cellText(sh, sh.plan, c, r)); else { const v = sh.cols[c][r]; row.push(v !== v ? '' : String(v)); } } out.push(row); } part = { rows: out }; }
     else if (m.op === 'packCols') { await LfcPack.init(); const r = await LfcPack.packBlock(m.cols, m.o); self.postMessage({ t: 'part', qid: m.qid, part: r }, [r.buffer]); return; }
     self.postMessage({ t: 'part', qid: m.qid, part });

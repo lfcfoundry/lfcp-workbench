@@ -12,20 +12,20 @@ const G0=async(key,filters)=>{const r=await call({type:'groupby',key,aggs:[{fn:'
 const G=(k,f)=>G0(k,f).then(x=>{post({g:k,x});return x});
 try{
 await call({type:'import',file:csv(A),delimiter:'auto',live:true});
-ok('first summary',await G('k'),[['a',200],['b',100]]);
-ok('repeat summary',await G('k'),[['a',200],['b',100]]);
-ok('summary with filter',await G('k',{v:'>=150'}),[['a',100],['b',50]]);
+ok('first summary',await G('k'),[['a','200'],['b','100']]);
+ok('repeat summary',await G('k'),[['a','200'],['b','100']]);
+ok('summary with filter',await G('k',{v:'>=150'}),[['a','100'],['b','50']]);
 await call({type:'query',filters:{k:'=a'},sort:{col:'v',dir:'desc'}});
-ok('after view filter+sort (summary uses its own filters)',await G('k'),[['a',200],['b',100]]);
-ok('filter on view does not leak',await G('k',{}),[['a',200],['b',100]]);
+ok('after view filter+sort (summary uses its own filters)',await G('k'),[['a','200'],['b','100']]);
+ok('filter on view does not leak',await G('k',{}),[['a','200'],['b','100']]);
 await call({type:'derive',source:'d',fn:'hour',name:'h'});
-ok('summary on added column',await G('h'),[['0',75],['1',75],['2',75],['3',75]]);
-ok('existing summary after added column',await G('k'),[['a',200],['b',100]]);
+ok('summary on added column',await G('h'),[['0','75'],['1','75'],['2','75'],['3','75']]);
+ok('existing summary after added column',await G('k'),[['a','200'],['b','100']]);
 await call({type:'import',file:csv(B),delimiter:'auto',live:true});
-ok('new file, same name and key',await G('k'),[['a',60],['c',60]]);
-ok('new file, filter',await G('k',{v:'>=60'}),[['a',30],['c',30]]);
+ok('new file, same name and key',await G('k'),[['a','60'],['c','60']]);
+ok('new file, filter',await G('k',{v:'>=60'}),[['a','30'],['c','30']]);
 await call({type:'derive',source:'d',fn:'hour',name:'h'});
-ok('added column on new file',await G('h'),[['5',120]]);
+ok('added column on new file',await G('h'),[['5','120']]);
 }catch(e){res.push({name:'error',pass:false,got:String(e)})}
 post({done:1,res});
 </script>

@@ -26,7 +26,7 @@ async function doImport(m) {
   });
   let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
-  lastFk = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
+  lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
   importGen++; storeUrgent = false; const gen = importGen; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null);
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   send('live', null, { name: srcName, rows });
@@ -102,17 +102,30 @@ async function doQuery(m) {
   send('queried', m.id, { count: viewCount, total: totalRows(), errors, ms: Math.round(performance.now() - t0), decodedAll: false });
 }
 const totalRows = () => shardRows.reduce((a, b) => a + b, 0);
-const groupCache = new Map();   // the same summary asked again (same key, totals, filters, columns) answers from here
+let lastGroup = null; const groupCache = new Map();   // the same summary asked again (same key, totals, filters, columns) answers from here
 async function doGroup(m) {
-  const t0 = performance.now(); const usesDerived = [m.key, ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = /nogcache/.test(location.hash) ? null : groupCache.get(ck); if (hit) return send('grouped', m.id, Object.assign({}, hit, { ms: Math.round(performance.now() - t0), cached: true })); const aggs = m.aggs || [{ fn: 'count' }];
+  const t0 = performance.now(); const usesDerived = [m.key, ...(m.key2 ? [m.key2] : []), ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.key2 || null, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = /nogcache/.test(location.hash) ? null : groupCache.get(ck); if (hit) { lastGroup = hit.lg; return send('grouped', m.id, Object.assign({}, hit.res, { ms: Math.round(performance.now() - t0) })); } const aggs = m.aggs || [{ fn: 'count' }];
   const { out } = await filtersOf(m.filters || {});
-  const ps = await askAll({ op: 'group', key: m.key, aggs, filters: out }); const map = new Map();
-  for (const p of ps) p.keys.forEach((k, i) => { const v = p.vals[i], g = map.get(k); if (!g) { map.set(k, Float64Array.from(v)); return; } g[0] += v[0]; aggs.forEach((a, q) => { const s = 1 + q * 2; if (a.fn === 'min') g[s] = Math.min(g[s], v[s]); else if (a.fn === 'max') g[s] = Math.max(g[s], v[s]); else { g[s] += v[s]; g[s + 1] += v[s + 1]; } }); });
-  const keys = [...map.keys()]; keys.sort((a, b) => map.get(b)[0] - map.get(a)[0] || (a < b ? -1 : a > b ? 1 : 0));
-  const head = [m.key].concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
-  const rows = keys.slice(0, 1000).map((k) => { const g = map.get(k); return [k].concat(aggs.map((a, q) => { const s = 1 + q * 2; if (a.fn === 'count') return g[0]; if (a.fn === 'rate') return g[s] / g[0]; if (a.fn === 'avg') return g[s + 1] ? g[s] / g[s + 1] : ''; if (a.fn === 'sum') return g[s + 1] ? g[s] : ''; return isFinite(g[s]) ? g[s] : ''; })); });
-  const res = { headers: head, rows, groups: keys.length }; if (groupCache.size > 50) groupCache.clear(); groupCache.set(ck, res);
-  send('grouped', m.id, { headers: head, rows, groups: keys.length, rowsUsed: ps.reduce((a, p) => a, 0), ms: Math.round(performance.now() - t0) });
+  const ps = await askAll({ op: 'group', key: m.key, key2: m.key2 || undefined, aggs, filters: out }); const map = new Map();
+  const C1 = new Map(), C2 = new Map(), at2 = new Map(), K2 = []; let F2 = null;   // two keys: owners send label lists and pair numbers; texts are joined once per group here
+  for (const p of ps) { if (p.two) { const W = p.W, g1 = p.n1.map((t) => { let v = C1.get(t); if (v === undefined) C1.set(t, (v = C1.size)); return v; }), g2 = p.n2.map((t) => { let v = C2.get(t); if (v === undefined) C2.set(t, (v = C2.size)); return v; });
+      for (let i = 0; i < p.a1.length; i++) { const y1 = g1[p.a1[i]], y2 = g2[p.a2[i]], b = i * W; let in1 = at2.get(y1); if (!in1) at2.set(y1, (in1 = new Map())); let o = in1.get(y2);
+        if (o === undefined) { o = K2.length; in1.set(y2, o); K2.push(p.n1[p.a1[i]] + '\u0000' + p.n2[p.a2[i]]); if (!F2 || (o + 1) * W > F2.length) { const a2 = new Float64Array(Math.max(4096, (o + 1) * W * 2)); if (F2) a2.set(F2); F2 = a2; } for (let k = 0; k < W; k++) F2[o * W + k] = p.flat[b + k]; continue; }
+        o *= W; F2[o] += p.flat[b]; for (let q = 0; q < aggs.length; q++) { const s = 1 + q * 2, fn = aggs[q].fn; if (fn === 'min') F2[o + s] = Math.min(F2[o + s], p.flat[b + s]); else if (fn === 'max') F2[o + s] = Math.max(F2[o + s], p.flat[b + s]); else { F2[o + s] += p.flat[b + s]; F2[o + s + 1] += p.flat[b + s + 1]; } } }
+      continue; }
+    p.keys.forEach((k, i) => { const v = p.flat ? p.flat.subarray(i * p.W, i * p.W + p.W) : p.vals[i], g = map.get(k); if (!g) { map.set(k, Float64Array.from(v)); return; } g[0] += v[0]; aggs.forEach((a, q) => { const s = 1 + q * 2; if (a.fn === 'min') g[s] = Math.min(g[s], v[s]); else if (a.fn === 'max') g[s] = Math.max(g[s], v[s]); else { g[s] += v[s]; g[s + 1] += v[s + 1]; } }); }); }
+  const W0 = 1 + aggs.length * 2, two0 = K2.length > 0, keys0 = two0 ? K2 : [...map.keys()], gs0 = two0 ? null : [...map.values()], G = two0 ? (i) => F2.subarray(i * W0, i * W0 + W0) : (i) => gs0[i];   // two keys stay in one flat array
+  const cnt = two0 ? Float64Array.from(K2, (_, i) => F2[i * W0]) : Float64Array.from(gs0, (g) => g[0]), idx = Uint32Array.from(keys0, (_, i) => i);   // sort by count, then text: no lookups inside the sort
+  const cmp = (a, b) => cnt[b] - cnt[a] || (keys0[a] < keys0[b] ? -1 : keys0[a] > keys0[b] ? 1 : 0), TOP = 1000;
+  let cand = null; if (keys0.length > TOP * 4) { let mx = 0; for (let i = 0; i < cnt.length; i++) if (cnt[i] > mx) mx = cnt[i]; if (mx <= 1048576) { const h = new Uint32Array(mx + 2); for (let i = 0; i < cnt.length; i++) h[cnt[i]]++; let thr = mx, acc = 0; for (; thr > 0; thr--) { acc += h[thr]; if (acc >= TOP) break; } cand = []; for (let i = 0; i < cnt.length; i++) if (cnt[i] >= thr) cand.push(i); } }   // only the groups that can be in the first 1,000 are sorted now (as the current engine does); a summary Save sorts all
+  const top = (cand || Array.from(idx)).sort(cmp).slice(0, TOP), allIdx = () => Array.from(idx).sort(cmp);
+  const two = !!m.key2, head = (two ? [m.key, m.key2] : [m.key]).concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
+  const valOf = (g, a, q) => { const s = 1 + q * 2; if (a.fn === 'count') return g[0]; if (a.fn === 'rate') return g[s] / g[0]; if (a.fn === 'avg' || a.fn === 'sum') return g[s + 1] ? (a.fn === 'avg' ? g[s] / g[s + 1] : g[s]) : NaN; return isFinite(g[s]) ? g[s] : NaN; };
+  const keyCells = (k) => (two ? k.split('\u0000') : [k]);
+  const rows = top.map((i) => { const g = G(i); return keyCells(keys0[i]).concat(aggs.map((a, q) => { const x = valOf(g, a, q); return x !== x ? '' : a.fn === 'avg' || a.fn === 'rate' ? String(Math.round(x * 10000) / 10000) : String(x); })); });   // the same text the current engine gives
+  lastGroup = { allIdx, keys0, G, aggs, head, two, valOf, keyCells };
+  const res = { headers: head, rows, groups: keys0.length, rowsUsed: cnt.reduce((a, x) => a + x, 0) }; if (groupCache.size > 50) groupCache.clear(); groupCache.set(ck, { res, lg: lastGroup });
+  send('grouped', m.id, Object.assign({}, res, { ms: Math.round(performance.now() - t0) }));
 }
 async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push({ kind: 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); send('derived', m.id, { columns, ms: Math.round(performance.now() - t0) }); }
 // Save of a filtered or sorted view (interim; the Save thread's direct-port version replaces it): owners gather their rows per 64K batch, this thread joins each batch, an owner packs it.
@@ -142,18 +155,50 @@ async function saveView(packer, parts) {
 }
 // Grid rows: the view's rows [start, start+count) as cell text, with their 1-based row numbers in the file.
 let fileOrd = null;
-async function doPage(m) {
+async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter and sort applied), as the page shows them, and their file row numbers
   const tot = totalRows(), base = []; let acc = 0; for (let i = 0; i < shardRows.length; i++) { base.push(acc); acc += shardRows[i]; }
   let S, R, O;
   if (order) ({ O, S, R } = order); else if (filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
-  const n = order || filtered ? viewCount : tot, a = Math.max(0, m.start | 0), b = Math.min(n, a + (m.count | 0)), k = Math.max(0, b - a);
+  const n = order || filtered ? viewCount : tot, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a);
   const s = new Int32Array(k), r = new Int32Array(k);
   if (S) { s.set(S.subarray(a, b)); r.set(R.subarray(a, b)); }
   else { let sh = 0; for (let i = 0; i < k; i++) { const g = a + i; while (sh + 1 < base.length && base[sh + 1] <= g) sh++; s[i] = sh; r[i] = g - base[sh]; } }
   const per = owners.map(() => []); for (let i = 0; i < k; i++) per[shardOwner[s[i]]].push(i);
   const rows = new Array(k);
   await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const S1 = Int32Array.from(per[o], (i) => s[i]), R1 = Int32Array.from(per[o], (i) => r[i]); const p = await ask(o, { op: 'rows', S: S1, R: R1 }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; }); }));
-  send('paged', m.id, { start: a, rows, numbers: Array.from({ length: k }, (_, i) => base[s[i]] + r[i] + 1) });
+  return { a, n, rows, numbers: () => Array.from({ length: k }, (_, i) => base[s[i]] + r[i] + 1) };
+}
+async function doPage(m) { const v = await viewSlice(m.start, m.count); send('paged', m.id, { start: v.a, rows: v.rows, numbers: v.numbers() }); }
+// CSV of the rows now shown (filter and sort applied), written from the cells as read from the file: same writer as the current engine
+let csvP = null;
+async function doExport(m) {   // owners write the CSV lines of their own rows; rows in file order come back as one text per owner piece, a sorted view per row
+  const t0 = performance.now(); const { csvHeader } = await (csvP ||= import('../src/export/csv.mjs')); const d = m.delim || ',';
+  const parts = [...(m.bom ? ['\uFEFF'] : []), csvHeader(columns.map((c) => ({ name: c.name })), d)];
+  const tot = totalRows(); let S, R; if (order) ({ S, R } = order); else if (filtered) { fileOrd ||= await fileOrder(); ({ S, R } = fileOrd); }
+  const n = order || filtered ? viewCount : tot;
+  if (!S) { const res = await Promise.all(shardRows.map((k, id) => ask(shardOwner[id], { op: 'csv', d, S: new Int32Array(k).fill(id), R: Int32Array.from({ length: k }, (_, i) => i) }))); for (const p of res) parts.push(p.text); }
+  else { const B = 65536; for (let a = 0; a < n; a += B) { const b = Math.min(n, a + B), per = owners.map(() => []); for (let i = a; i < b; i++) per[shardOwner[S[i]]].push(i);
+      if (order || per.filter((x) => x.length).length > 1) { const lines = new Array(b - a); await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; for (const i of per[o]) { } const p = await ask(o, { op: 'csv', d: d, S: Int32Array.from(per[o], (i) => S[i]), R: Int32Array.from(per[o], (i) => R[i]), split: 1 }); const t = p.text.split('\r\n'); per[o].forEach((i, j) => { lines[i - a] = t[j]; }); })); parts.push(lines.join('\r\n') + '\r\n'); }
+      else { const o = per.findIndex((x) => x.length); const p = await ask(o, { op: 'csv', d, S: S.slice(a, b), R: R.slice(a, b) }); parts.push(p.text); } } }
+  const blob = new Blob(parts, { type: 'text/csv' }); send('exported', m.id, { blob, rows: n, bytes: blob.size, ms: Math.round(performance.now() - t0) });
+}
+// Save the last summary (every group, not only the first 1,000 shown) as LFCP, kept in browser storage like the current engine does
+async function doExportSummary(m) {
+  const lg = lastGroup; if (!lg) return send('error', m.id, { message: 'Run Summarize first.' });
+  const t0 = performance.now(); await LfcPack.init(); const { keys0, G, aggs, head, two, valOf, keyCells } = lg, ix = lg.ix ||= lg.allIdx(), n = ix.length, nk = two ? 2 : 1, cols = {};
+  for (let k = 0; k < nk; k++) cols[head[k]] = ix.map((i) => keyCells(keys0[i])[k]);
+  aggs.forEach((a, q) => { cols[head[nk + q]] = ix.map((i) => { const v = valOf(G(i), a, q); return v !== v ? null : v; }); });
+  const names = Object.keys(cols), colMeta = names.map((nm, i) => ({ id: 'field-' + (i + 1), name: nm.slice(0, 100), type: i < nk ? 'string' : nm === 'count' ? 'integer' : 'number', nullable: true }));
+  const base = String((stored && stored.name) || srcName || 'dataset').replace(/-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dataset';
+  const name = base + '-summary-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
+  const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'summary of ' + String(srcName).slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: n, columns: colMeta }] };
+  const popts = { level: 3, blockBytes: 2097152, share: false }, packer = LfcPack.packStream(Object.assign({}, popts, { meta })), out = [];
+  for (let s0 = 0; s0 < n || (n === 0 && s0 === 0); s0 += 65536) { const o = {}; for (const nm of names) o[nm] = cols[nm].slice(s0, s0 + 65536); out.push(...packer.pushPacked(await LfcPack.packBlock(o, popts))); if (!n) break; }
+  out.push(...packer.finish()); const blob = new Blob(out, { type: 'application/octet-stream' });
+  try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
+    let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push({ name, source: 'summary of ' + srcName, rows: n, bytes: blob.size, columns: colMeta.map((c) => ({ name: c.name, type: c.type, nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
+    const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); } catch {}   // no browser storage: the download still works
+  send('exportedLfcp', m.id, { name, rows: n, bytes: blob.size, blob, ms: Math.round(performance.now() - t0) });
 }
 // Everything the rebuild does not answer yet (saved datasets list, delete, opening a stored file, exports, ...) goes to the current engine, which stays as it is.
 let legacy = null; const legacyWait = new Map();
@@ -168,6 +213,6 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
   if (m.type === 'import' && m.file && !/\.(csv|tsv|tab|txt)$/i.test(m.file.name || '')) { toLegacy(m); legacyOpen = '(import)'; return; }   // other file kinds (zip, Parquet, JSON, spreadsheets, ...) still import through the current engine
   if (m.type === 'import' || m.type === 'open') legacyOpen = null;
-  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
+  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'export' ? doExport : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
   if (!f) return toLegacy(m);
   f(m).catch((err) => send('error', m.id, { message: String(err && err.message || err), stack: err && err.stack })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); };
