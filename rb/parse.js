@@ -34,7 +34,8 @@ function makeParser(mod) {
       else if (k === 2) cols.push({ v: new Int32Array(buf, d[1], R), nullBits: d[4] ? new Uint8Array(buf, d[3], d[4]) : null });
       else if (k === 1) cols.push({ codes: d[2] === R * 2 ? new Uint16Array(buf, d[1], R) : new Uint32Array(buf, d[1], R), dict: { bytes: new Uint8Array(buf, d[3], d[4]), off: new Int32Array(buf, d[5], d[7] + 1) } });
       else cols.push({ bytes: new Uint8Array(buf, d[1], d[2]), off: new Int32Array(buf, d[3], R + 1) });
-      meta.push(k === 1 ? { nulls: -1, distinct: d[7] } : k === 0 ? { nulls: d[7] } : { nulls: d[7], min: S[c * 2], max: S[c * 2 + 1] });
+      let empty = d[7] > 0; if (k === 1) { const o = cols[c].dict.off; empty = false; for (let j = 0; j < d[7]; j++) if (o[j + 1] === o[j]) { empty = true; break; } }   // empty: this range has an empty cell in the column (the column table's empty_cells)
+      meta.push(k === 1 ? { nulls: -1, distinct: d[7], empty } : k === 0 ? { nulls: d[7], empty } : { nulls: d[7], min: S[c * 2], max: S[c * 2 + 1], empty });
     }
     for (let c = 0; c < n; c++) if (plan[c].kind === 'dict' && plan[c].tryDict && meta[c].distinct > Math.max(256, R / 4)) {   // tried as labels but too varied here: plain text from now on
       const t = dictToText(cols[c], R); cols[c] = t.col; meta[c] = { nulls: t.nulls }; plan[c] = { kind: 'text', fmt: 0 }; widened.push(c); }

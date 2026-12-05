@@ -532,7 +532,9 @@ function cRoom(k) { if (CA + k > CB.length) { const b2 = new Uint8Array(Math.max
 function cStr(s) { const L = s.length; cRoom(L * 3); const B = CB; let k = 0; for (; k < L; k++) { const ch = s.charCodeAt(k); if (ch > 127) break; B[CA + k] = ch; } if (k === L) CA += L; else CA += csvEnc.encodeInto(s, B.subarray(CA)).written; }
 function cU8(u) { const L = u.length; cRoom(L); const B = CB; let a = CA; for (let k = 0; k < L; k++) B[a++] = u[k]; CA = a; }
 function cBytes(src, a, e) { cRoom(e - a); const B = CB; let o = CA; for (let k = a; k < e; k++) B[o++] = src[k]; CA = o; }
-function cInt(v) { cRoom(21); const B = CB; if (v < 0) { B[CA++] = 45; v = -v; } let k = 1, t = v; while (t >= 10) { k++; t = Math.floor(t / 10); } let e = CA + k; t = v; do { const q = Math.floor(t / 10); B[--e] = 48 + (t - q * 10); t = q; } while (t > 0); CA += k; }
+function cInt(v) { cRoom(21); const B = CB; if (v < 0) { B[CA++] = 45; v = -v; }
+  if (v < 2147483648) { let t = v | 0, k = 1; for (let u = t; u >= 10; u = (u / 10) | 0) k++; let e = CA + k; do { const q = (t / 10) | 0; B[--e] = 48 + t - q * 10; t = q; } while (t > 0); CA += k; return; }   // small values in 32-bit steps
+  let k = 1, t = v; while (t >= 10) { k++; t = Math.floor(t / 10); } let e = CA + k; t = v; do { const q = Math.floor(t / 10); B[--e] = 48 + (t - q * 10); t = q; } while (t > 0); CA += k; }
 function c2(x) { const B = CB; B[CA] = 48 + ((x / 10) | 0); B[CA + 1] = 48 + (x % 10); CA += 2; }
 function cDate(v, f, dc2) {   // the same text as RbParse.dateText: the date part once per day (cached), the time of day written as digits
   const t = f & 15, day = Math.floor(v / 86400000), tod = v - day * 86400000; let u = dc2.get(day);
@@ -543,7 +545,15 @@ function cDate(v, f, dc2) {   // the same text as RbParse.dateText: the date par
 function cSafe(B, a, e, dc) { for (let k = a; k < e; k++) { const ch = B[k]; if (ch > 127 || ch === dc || ch === 34 || ch === 13 || ch === 10) return false; } return true; }
 function cDict(x, r, d, dc) { const cd = x.codes[r], o = x.dict.off, B = x.dict.bytes, a = o[cd], e = o[cd + 1]; if (cSafe(B, a, e, dc)) { cBytes(B, a, e); return; } let u = x._qb[cd]; if (u === undefined) u = x._qb[cd] = csvEnc.encode(csvQ(utf.decode(B.subarray(a, e)), d)); cU8(u); }
 function cWhole(x, r) { if (x.nullBits && (x.nullBits[r >> 3] >> (r & 7)) & 1) return; const v = x.v[r]; if (Number.isSafeInteger(v)) cInt(v); else cStr(String(v)); }
-function cNum(x, r, f) { const v = x[r]; if (v !== v) return; if (!f && Number.isInteger(v) && Math.abs(v) < 1e15) cInt(v === 0 ? 0 : v); else cStr(f ? v.toFixed(f) : String(v)); }
+function cNum(x, r, f) { const v = x[r]; if (v !== v) return; if (!f) { if (Number.isInteger(v) && Math.abs(v) < 1e15) { cInt(v === 0 ? 0 : v); return; }
+    const neg = v < 0, a = neg ? -v : v;   // String(v) for values with up to 3 decimals: the shortest decimal that reads back as v, written from a scaled whole number
+    if (a < 1e12) for (let k = 1, p = 10; k <= 3; k++, p *= 10) { const s = Math.round(a * p); if (s / p === a) { const ip = Math.floor(s / p); let q = s - ip * p; if (neg) { cRoom(1); CB[CA++] = 45; } cInt(ip); cRoom(4); const B = CB; B[CA++] = 46;
+      if (k === 3) { B[CA++] = 48 + Math.floor(q / 100); q %= 100; B[CA++] = 48 + Math.floor(q / 10); B[CA++] = 48 + (q % 10); } else if (k === 2) { B[CA++] = 48 + Math.floor(q / 10); B[CA++] = 48 + (q % 10); } else B[CA++] = 48 + q; return; } }
+    cStr(String(v)); return; }
+  if (f <= 3) { const neg = v < 0, a = neg ? -v : v, p = f === 1 ? 10 : f === 2 ? 100 : 1000, y = a * p, fl = Math.floor(y), fr = y - fl;   // toFixed's text from a scaled whole number, unless the value sits near a rounding tie
+    if (y < 1e15 && Math.abs(fr - 0.5) > 1e-6 + y * 1e-12) { const s = fr > 0.5 ? fl + 1 : fl, ip = Math.floor(s / p); let q = s - ip * p; if (neg) { cRoom(1); CB[CA++] = 45; } cInt(ip); cRoom(4); const B = CB; B[CA++] = 46;
+      if (f === 3) { B[CA++] = 48 + Math.floor(q / 100); q %= 100; B[CA++] = 48 + Math.floor(q / 10); B[CA++] = 48 + (q % 10); } else if (f === 2) { B[CA++] = 48 + Math.floor(q / 10); B[CA++] = 48 + (q % 10); } else B[CA++] = 48 + q; return; } }
+  cStr(v.toFixed(f)); }
 function csvBytes(S, R, d) {
   const C = headers.length, n = S.length, dc = d.charCodeAt(0), safeD = d === ',' || d === ';' || d === '\t' || d === '|', dateOk = safeD && !/nodatefast/.test(location.hash);
   const SH = [], idx = new Int32Array(n); { const at = new Map(); for (let i = 0; i < n; i++) { let k = at.get(S[i]); if (k === undefined) { k = SH.length; SH.push(shards.get(S[i])); at.set(S[i], k); } idx[i] = k; } }
