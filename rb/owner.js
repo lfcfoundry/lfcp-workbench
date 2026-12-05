@@ -173,7 +173,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'group') return ensure(all, [ci(m.key), m.key2 != null ? ci(m.key2) : -1, ...m.aggs.map((a) => (a.col != null ? ci(a.col) : -1)), ...fc(m.filters)]);
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
-  if (m.op === 'gather' || m.op === 'csv') return ensure([...new Set(m.S)], allCols());
+  if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
 }
 // Query view of a shard: numbers as Float64Array (whole numbers widened lazily), ISO dates as epoch ms, everything else as text {bytes, start, end}. Built once per column on first use.
 const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
@@ -337,10 +337,10 @@ function pump() { if (packing || !packQ.length) return; packing = (async () => {
 self.onmessage = async (ev) => {
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
-    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
+    LAB.clear(); CSVC.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
   } else if (m.t === 'parse' && m.lfc && m.lazy) {   // a saved LFCP file, lazily (#lazyopen): every shard holds only its row count and the plan until a step asks for a column (ensure)
-    LAB.clear(); noStore = false; headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVC.clear(); noStore = false; headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const F = m.file;
       let go; const gate = new Promise((r) => { go = r; });   /* reads wait for the plan: the coordinator's read of block 0 (plan and first page) goes first */
@@ -361,7 +361,7 @@ self.onmessage = async (ev) => {
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
-    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVC.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const R = await LfcPack.open(m.file); let next = m.groups.length ? R.columns(m.groups[0].g.blk, { text: 'bytes' }) : null;
       for (let k = 0; k < m.groups.length; k++) {
@@ -372,7 +372,7 @@ self.onmessage = async (ev) => {
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
-    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVC.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
     const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
     try {
@@ -419,7 +419,7 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'end') {
     self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
-    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVC.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
     let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
@@ -505,6 +505,41 @@ function csvCell(sh, c, r, d) {
   if (p.kind === 'date') { const v = x[r]; if (v !== v) return ''; let mm = csvDates.get(c); if (!mm || mm.size > 200000) csvDates.set(c, (mm = new Map())); const k = v * 8192 + p.fmt; let t = mm.get(k); if (t === undefined) mm.set(k, (t = csvQ(RbParse.dateText(v, p.fmt), d))); return t; }
   return csvQ(RbParse.cellText(sh, sh.plan, c, r), d);
 }
+// CSV export as bytes (no JS strings for label and text cells, no string joins): the very same bytes as the text path (csvCell) above.
+// Lines of rows (S[i], R[i]) in that order into one Uint8Array; lens[i] = byte length of line i including CRLF.
+const csvEnc = new TextEncoder();
+const CSVC = new Map();   // CSV text per date day / number, per column and format: kept between calls (same text every time)
+function csvBytes(S, R, d) {
+  const C = headers.length, n = S.length, dc = d.charCodeAt(0); let buf = new Uint8Array(Math.max(65536, n * 96)), at = 0; const lens = new Int32Array(n);
+  const room = (k) => { if (at + k > buf.length) { const b2 = new Uint8Array(Math.max(buf.length * 2, at + k + 65536)); b2.set(buf.subarray(0, at)); buf = b2; } };
+  const putStr = (s) => { const L = s.length; room(L * 3); let k = 0; for (; k < L; k++) { const ch = s.charCodeAt(k); if (ch > 127) break; buf[at + k] = ch; } if (k === L) at += L; else at += csvEnc.encodeInto(s, buf.subarray(at)).written; };
+  const putU8 = (u) => { const L = u.length; room(L); if (L < 24) for (let k = 0; k < L; k++) buf[at + k] = u[k]; else buf.set(u, at); at += L; };
+  const putInt = (v) => { room(21); if (v < 0) { buf[at++] = 45; v = -v; } if (v < 10) { buf[at++] = 48 + v; return; } let k = 0, t = v; while (t > 0) { k++; t = Math.floor(t / 10); } let e = at + k; t = v; while (t > 0) { const q = Math.floor(t / 10); buf[--e] = 48 + (t - q * 10); t = q; } at += k; };
+  const safeD = d === ',' || d === ';' || d === '\t' || d === '|';   // numbers never need quotes with these
+  const p2b = (x) => { buf[at++] = 48 + ((x / 10) | 0); buf[at++] = 48 + (x % 10); };
+  const putDate = (v, f, dc2) => {   // the same text as RbParse.dateText: the date part once per day (cached), the time of day written as digits
+    const t = f & 15, day = Math.floor(v / 86400000), tod = v - day * 86400000; let u = dc2.get(day);
+    if (u === undefined) { if (dc2.size > 50000) dc2.clear(); u = csvEnc.encode(RbParse.dateText(day * 86400000, t === 2 ? 1 : t === 1 ? f : f & ~64)); dc2.set(day, u); }
+    putU8(u); if (t === 1) return; room(24); const h = Math.floor(tod / 3600000), mi = Math.floor(tod / 60000) % 60, s = Math.floor(tod / 1000) % 60, ml = tod % 1000;
+    if (t === 2) { buf[at++] = (f >> 4) & 1 ? 84 : 32; p2b(h); buf[at++] = 58; p2b(mi); if ((f >> 5) & 1) { buf[at++] = 58; p2b(s); } const fw = (f >> 8) & 15; if (fw) { buf[at++] = 46; const dg = [((ml / 100) | 0), ((ml / 10) | 0) % 10, ml % 10]; for (let k = 0; k < fw; k++) buf[at++] = 48 + (k < 3 ? dg[k] : 0); } if ((f >> 12) & 1) buf[at++] = 90; return; }
+    if ((f >> 6) & 1) { buf[at++] = 32; if ((f >> 7) & 1 || h >= 10) p2b(h); else buf[at++] = 48 + h; buf[at++] = 58; p2b(mi); if ((f >> 8) & 1) { buf[at++] = 58; p2b(s); } } };
+  let shId = -1, sh = null, dq = null, tx = null, nm = null, nc = null, xs = null; const setups = new Map(), colC = CSVC; const cacheFor = (c, f) => { const k = c * 65536 + (f & 65535); let m = colC.get(k); if (!m) colC.set(k, (m = new Map())); return m; };
+  for (let i = 0; i < n; i++) {
+    if (S[i] !== shId) { shId = S[i]; const st = setups.get(shId); if (st) { sh = st.sh; dq = st.dq; tx = st.tx; nm = st.nm; nc = st.nc; xs = st.xs; } else { sh = shards.get(shId); dq = new Array(C); tx = new Array(C); nm = new Array(C); nc = new Array(C); xs = new Array(C); setups.set(shId, { sh, dq, tx, nm, nc, xs });
+      for (let c = 0; c < C; c++) { const p = c < sh.plan.length ? sh.plan[c] : null; if (p && p.kind === 'dict') { const x = sh.cols[c]; if (!x._qb || x._qbd !== d) { x._qb = new Array(x.dict.off.length - 1); x._qbd = d; } dq[c] = x; } else if (p && p.kind === 'text') tx[c] = sh.cols[c]; else if (safeD && p && (p.kind === 'whole' || p.kind === 'number')) { nm[c] = p; nc[c] = cacheFor(c, p.fmt | 0); xs[c] = sh.cols[c]; } else if (safeD && p && p.kind === 'date' && !/nodatefast/.test(location.hash)) { nm[c] = p; nc[c] = cacheFor(c, p.fmt | 0); xs[c] = sh.cols[c]; } } } }
+    const r = R[i], s0 = at;
+    for (let c = 0; c < C; c++) { if (c) { room(1); buf[at++] = dc; }
+      const xq = dq[c]; if (xq) { const cd = xq.codes[r], o = xq.dict.off, B = xq.dict.bytes, a = o[cd], e = o[cd + 1]; let k = a; for (; k < e; k++) { const ch = B[k]; if (ch > 127 || ch === dc || ch === 34 || ch === 13 || ch === 10) break; } if (k === e) { room(e - a); for (k = a; k < e; k++) buf[at++] = B[k]; continue; } let u = xq._qb[cd]; if (u === undefined) { const o = xq.dict.off; u = xq._qb[cd] = csvEnc.encode(csvQ(utf.decode(xq.dict.bytes.subarray(o[cd], o[cd + 1])), d)); } putU8(u); continue; }
+      const np = nm[c]; if (np) { const x = xs[c];
+        if (np.kind === 'date') { const v = x[r]; if (v === v) putDate(v, np.fmt, nc[c]); continue; }
+        if (np.kind === 'whole') { if (!(x.nullBits && (x.nullBits[r >> 3] >> (r & 7)) & 1)) { const v = x.v[r]; if (Number.isSafeInteger(v)) putInt(v); else putStr(String(v)); } continue; }
+        const v = x[r]; if (v !== v) continue; if (!np.fmt && Number.isInteger(v) && Math.abs(v) < 1e15) { putInt(v === 0 ? 0 : v); continue; }
+        putStr(np.fmt ? v.toFixed(np.fmt) : String(v)); continue; }
+      const xt = tx[c]; if (xt) { const a = xt.off[r], e = xt.off[r + 1], B = xt.bytes; let k = a; for (; k < e; k++) { const ch = B[k]; if (ch > 127 || ch === dc || ch === 34 || ch === 13 || ch === 10) break; } if (k === e) { room(e - a); for (k = a; k < e; k++) buf[at++] = B[k]; continue; } }
+      putStr(csvCell(sh, c, r, d)); }
+    room(2); buf[at++] = 13; buf[at++] = 10; lens[i] = at - s0; }
+  return { bytes: buf.subarray(0, at), lens };
+}
 function pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W) {   // two-key counts in a small function of its own: compiled early, runs about 5x faster than inside groupPart
   for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; const pk = i1[r] * n2 + i2[r]; let gi = slot[pk];
     if (gi < 0) { gi = gk.length; gk.push(pk); slot[pk] = gi; if ((gi + 1) * W > acc.length) { const a2 = new Float64Array(acc.length * 2); a2.set(acc); acc = a2; } }
@@ -523,7 +558,16 @@ function labelsFor(c) { let L = LAB.get(c); if (!L) LAB.set(c, (L = { P: new Map
   for (const raw of shards.values()) if (raw.kind[c] === 'dict' && raw.cols[c] && !L.maps.has(raw.id)) { const P = L.P, names = L.names; L.maps.set(raw.id, Int32Array.from(dictStr(raw.cols[c]), (t) => { let v = P.get(t); if (v === undefined) { v = names.length; names.push(t); P.set(t, v); } return v; })); }
   return L; }
 let labWarm = null;
-function warmLabels() { if (labWarm || !plan || /nowarm/.test(location.hash)) return; labWarm = (async () => { pairsWasm();   /* compiled now, not on the first summary (WebKitGTK compiles slowly) */ for (let c = 0; c < plan.length; c++) { if (!idle) return; if (plan[c].kind === 'dict') { labelsFor(c); await new Promise((r) => setTimeout(r, 0)); } } })().finally(() => { labWarm = null; }); }
+// WebKitGTK starts WebAssembly in a slow interpreter and moves a loop to compiled code only after it has run a while: run the summary loops (rb/pairs.c pairs and agg,
+// every code width, with and without a row mask) on small made-up rows once at idle, in short pieces, so the user's first two-key summary runs compiled.
+// Nothing here is kept: the real pass clears what it uses, and it runs whole between two pieces.
+let pairsWarm = false; async function warmPairs() { const X = pairsWasm(); if (pairsWarm || /nowasmwarm/.test(location.hash)) return; pairsWarm = true;
+  const m = 4096, hb = (X.base() + 7) & ~7, need = hb + 64 + m * 26 + 4096; if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536));
+  const pSlot = hb, pGk = hb + 16, pCnt = hb + 32, pR = hb + 48, pC = hb + 64, pG = pC + m * 4, pV = (pG + m * 4 + 7) & ~7, pM = pV + m * 8, pN = pM + m, pAcc = (pN + m + 7) & ~7;
+  const gap = () => new Promise((r) => setTimeout(r, 0)), clear = () => { const b = X.memory.buffer; new Uint8Array(b, hb, pAcc + 64 - hb).fill(0); new Uint8Array(b, pM, m).fill(1); };
+  for (const w of [2, 4]) for (const mk of [0, pM]) { await gap(); if (!idle) { pairsWarm = false; return; } clear(); for (let k = 0; k < 12; k++) { new Int32Array(X.memory.buffer, pSlot, 1)[0] = -1; X.pairs(pC, w, pC, w, pR, pR, 1, m, mk, pSlot, pGk, pCnt, 0, k & 1 ? pG : 0); } }
+  for (const op of [0, 1, 2]) for (const mk of [0, pM]) { await gap(); if (!idle) { pairsWarm = false; return; } clear(); for (let k = 0; k < 12; k++) { X.agg(pG, m, mk, pV, 0, 0, op, pAcc, 1, 0); X.agg(pG, m, mk, 0, pC, k & 1 ? pN : 0, op, pAcc, 1, 0); } } }
+function warmLabels() { if (labWarm || !plan || /nowarm/.test(location.hash)) return; labWarm = (async () => { await warmPairs();   /* compiled now, not on the first summary (WebKitGTK compiles slowly) */ for (let c = 0; c < plan.length; c++) { if (!idle) return; if (plan[c].kind === 'dict') { labelsFor(c); await new Promise((r) => setTimeout(r, 0)); } } })().finally(() => { labWarm = null; }); }
 function keyCodes(raw, c) {   // a key column as codes + label texts: labels as they are; whole numbers by value (empty cells = ''), only values present in this shard
   const x = raw.cols[c]; if (raw.kind[c] === 'dict') return { codes: x.codes, get labels() { return dictStr(x); } };
   const v = x.v, nb = x.nullBits, m = raw.n; let lo = 2147483647, hi = -2147483648, nul = false;
@@ -711,6 +755,7 @@ async function runOp(m) {
     else if (m.op === 'sort') { part = sortPart(m.col, m.dir); self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; }
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
     else if (m.op === 'csv') { const d = m.d, lines = new Array(m.S.length), C = headers.length; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i]; let line = csvCell(sh, 0, r, d); for (let c = 1; c < C; c++) line += d + csvCell(sh, c, r, d); lines[i] = line; } part = { text: lines.join('\r\n') + (lines.length ? '\r\n' : '') }; }
+    else if (m.op === 'csvb') { const c0 = performance.now(); part = csvBytes(m.S, m.R, m.d); part.ms = performance.now() - c0; part.wait = c0 - e0; const bb = part.bytes.buffer.byteLength === part.bytes.length ? part.bytes : part.bytes.slice(); part.bytes = bb; self.postMessage({ t: 'part', qid: m.qid, part }, [bb.buffer, part.lens.buffer]); return; }
     else if (m.op === 'rows') { const few = anyLazy() ? await lzRows(m.S, m.R) : null, out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = [], f = few && few.get(m.S[i]), fs = f ? f.sh : sh, fr = f ? f.at.get(r) : r; for (let c = 0; c < headers.length; c++) { if (c < sh.plan.length) row.push(RbParse.cellText(fs, sh.plan, c, fr)); else row.push(derivedText(sh, c, r)); } out.push(row); } part = { rows: out }; }
     else if (m.op === 'packCols') { await LfcPack.init(); const r = await LfcPack.packBlock(m.cols, m.o); self.postMessage({ t: 'part', qid: m.qid, part: r }, [r.buffer]); return; }
     self.postMessage({ t: 'part', qid: m.qid, part });
