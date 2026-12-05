@@ -349,19 +349,39 @@ async function doExportParquet(m) {
 }
 // CSV of the rows now shown (filter and sort applied), written from the cells as read from the file: same writer as the current engine
 let csvP = null;
+// rb/place.c built to WebAssembly (229 bytes; build line in place.c): places each owner's lines in view order with memory.copy.
+// WebAssembly here because this runs once or twice per export: plain JS ran the same loop cold (50 ms for 11.5 MB in Chromium).
+const PLACE64 = 'AGFzbQEAAAABEAJgAAF/YAd/f39/f39/AX8DAwIAAQUGAQEQgIAEBggBfwFBgIgECwcZAwZtZW1vcnkCAARiYXNlAAAFcGxhY2UAAQqWAQIIAEGAiISAAAuKAQEEfyAGIQcCQCABQQFIDQAgBiEHA0AgBCAALQAAQQJ0IghqIgkgCSgCACIKQQFqNgIAIAcgAyAIaigCACAFIAhqIgkoAgBqIAIgCGooAgAgCkECdGooAgAiCPwKAAAgCSAIIAkoAgBqNgIAIAcgCGohByAAQQFqIQAgAUF/aiIBDQALCyAHIAZrCw==';
+let PLX = null; const placeWasm = () => PLX ||= new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(PLACE64), (c) => c.charCodeAt(0))), {}).exports;
+function placeLinesW(own, ps) { const X = placeWasm(), NO = ps.length; let tot = 0, need = X.base() + own.length + 64 + NO * 32;
+  for (const p of ps) if (p) { tot += p.bytes.length; need += p.bytes.length + p.lens.byteLength + 8; } need += tot;
+  if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536));
+  const mem = X.memory.buffer, U = new Uint8Array(mem), I = new Int32Array(mem); let at = X.base(); const al = () => { at = (at + 7) & ~7; };
+  const pOwn = at; U.set(own, at); at += own.length; al(); const pL = at; at += NO * 4; const pS = at; at += NO * 4; const pC = at; at += NO * 4; const pO = at; at += NO * 4; al();
+  for (let o = 0; o < NO; o++) { I[(pC >> 2) + o] = 0; I[(pO >> 2) + o] = 0; const p = ps[o]; if (!p) { I[(pL >> 2) + o] = 0; I[(pS >> 2) + o] = 0; continue; }
+    I[(pL >> 2) + o] = at; U.set(new Uint8Array(p.lens.buffer, p.lens.byteOffset, p.lens.byteLength), at); at += p.lens.byteLength; al(); I[(pS >> 2) + o] = at; U.set(p.bytes, at); at += p.bytes.length; al(); }
+  const pOut = at, w = X.place(pOwn, own.length, pL, pS, pC, pO, pOut) >>> 0; return U.slice(pOut, pOut + w); }
+// Lines from each owner into view order: one byte loop, no views made per line
+function placeLines(own, ps) { let tot = 0; const NO = ps.length, B = [], LN = [], cur = new Int32Array(NO), off = new Int32Array(NO); for (let o = 0; o < NO; o++) { B.push(ps[o] ? ps[o].bytes : null); LN.push(ps[o] ? ps[o].lens : null); if (ps[o]) tot += ps[o].bytes.length; }
+  const out = new Uint8Array(tot), m = own.length; let at = 0;
+  for (let i = 0; i < m; i++) { const o = own[i], L = LN[o][cur[o]++], src = B[o]; let s0 = off[o]; off[o] = s0 + L; const e = at + L; while (at < e) out[at++] = src[s0++]; }
+  return out; }
 async function doExport(m) {   // owners write the CSV lines of their own rows; rows in file order come back as one text per owner piece, a sorted view per row
   const t0 = performance.now(); const { csvHeader } = await (csvP ||= import('../src/export/csv.mjs')); const d = m.delim || ',';
   const parts = [...(m.bom ? ['\uFEFF'] : []), csvHeader(columns.map((c) => ({ name: c.name })), d)];
-  const tot = totalRows(); let S, R; if (order) { if (order.need) order.need(viewCount); ({ S, R } = order); } else if (filtered) { fileOrd ||= await fileOrder(); ({ S, R } = fileOrd); }
+  const tot = totalRows(); let S, R; if (order) { if (order.need) order.need(viewCount); if (order.PS && !/oldcsv/.test(location.hash)) S = 1; else ({ S, R } = order); } else if (filtered) { fileOrd ||= await fileOrder(); ({ S, R } = fileOrd); }
   const n = order || filtered ? viewCount : tot;
   if (!/oldcsv/.test(location.hash)) {   // owners write bytes; every batch is asked at once (owners answer in turn), the coordinator only places lines in view order
     if (!S) { const res = await Promise.all(shardRows.map((k, id) => { const s = new Int32Array(k).fill(id), r = Int32Array.from({ length: k }, (_, i) => i); return ask(shardOwner[id], { op: 'csvb', d, S: s, R: r }, [s.buffer, r.buffer]); })); for (const p of res) parts.push(p.bytes); }
-    else { const B = 65536, jobs = []; for (let a = 0; a < n; a += B) { const b = Math.min(n, a + B), per = owners.map(() => []); for (let i = a; i < b; i++) per[shardOwner[S[i]]].push(i);
-        jobs.push({ a, b, per, got: per.map((ix, o) => ix.length ? ask(o, { op: 'csvb', d, S: Int32Array.from(ix, (i) => S[i]), R: Int32Array.from(ix, (i) => R[i]) }) : null) }); }
+    else { const B = 65536, NO = owners.length, jobs = [], O = order && order.PS ? order.O : null, cur = new Int32Array(NO);   // a sorted view: each helper's rows of a batch are the next run of its own sorted lists
+      for (let a = 0; a < n; a += B) { const b = Math.min(n, a + B); let own, SS = [], RR = [];
+        if (O) { own = O.subarray(a, b); const cnt = new Int32Array(NO); for (let i = 0; i < own.length; i++) cnt[own[i]]++; for (let o = 0; o < NO; o++) { SS.push(order.PS[o].slice(cur[o], cur[o] + cnt[o])); RR.push(order.PR[o].slice(cur[o], cur[o] + cnt[o])); cur[o] += cnt[o]; } }
+        else { own = new Uint8Array(b - a); const cnt = new Int32Array(NO); for (let i = a; i < b; i++) { const o = shardOwner[S[i]]; own[i - a] = o; cnt[o]++; }
+          const fill = new Int32Array(NO); for (let o = 0; o < NO; o++) { SS.push(new Int32Array(cnt[o])); RR.push(new Int32Array(cnt[o])); }
+          for (let i = a; i < b; i++) { const o = own[i - a], f = fill[o]++; SS[o][f] = S[i]; RR[o][f] = R[i]; } }
+        jobs.push({ own, got: SS.map((s, o) => (s.length ? ask(o, { op: 'csvb', d, S: s, R: RR[o] }, [s.buffer, RR[o].buffer]) : null)) }); }
       for (const j of jobs) { const ps = await Promise.all(j.got), live = ps.filter(Boolean); if (live.length === 1) { parts.push(live[0].bytes); continue; }
-        let tot = 0; for (const p of live) tot += p.bytes.length; const out = new Uint8Array(tot), cur = ps.map(() => 0), off = ps.map(() => 0); let at = 0;
-        for (let i = j.a; i < j.b; i++) { const o = shardOwner[S[i]], p = ps[o], L = p.lens[cur[o]++], s0 = off[o]; off[o] = s0 + L; const src = p.bytes; if (L < 48) for (let k = 0; k < L; k++) out[at + k] = src[s0 + k]; else out.set(src.subarray(s0, s0 + L), at); at += L; }
-        parts.push(out); j.got = null; } }
+        parts.push(/placejs/.test(location.hash) ? placeLines(j.own, ps) : placeLinesW(j.own, ps)); j.got = null; } }
     const blob = new Blob(parts, { type: 'text/csv' }); return send('exported', m.id, { blob, rows: n, bytes: blob.size, ms: Math.round(performance.now() - t0) }); }
   if (!S) { const res = await Promise.all(shardRows.map((k, id) => ask(shardOwner[id], { op: 'csv', d, S: new Int32Array(k).fill(id), R: Int32Array.from({ length: k }, (_, i) => i) }))); for (const p of res) parts.push(p.text); }
   else { const B = 65536; for (let a = 0; a < n; a += B) { const b = Math.min(n, a + B), per = owners.map(() => []); for (let i = a; i < b; i++) per[shardOwner[S[i]]].push(i);
