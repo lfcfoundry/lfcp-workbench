@@ -153,6 +153,7 @@ function unpackInt(z) { if (z.raw) return z.raw; const v = new z.C(z.u.length), 
 const own = (o) => { for (const k in o) { const v = o[k]; if (ArrayBuffer.isView(v)) o[k] = v.slice(); else if (v && typeof v === 'object' && !Array.isArray(v)) o[k] = own(Object.assign({}, v)); } return o; };   /* kept pieces get their own memory: a view into the shard's parse buffer would keep all of it */
 function textZ(x, n) { const st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1); let L = 0, mx = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; L += l; if (l > mx) mx = l; }
   const T = mx < 256 ? Uint8Array : mx < 65536 ? Uint16Array : Uint32Array, len = new T(n), b = new Uint8Array(L); L = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; len[r] = l; b.set(x.bytes.subarray(st[r], en[r]), L); L += l; } return { tb: b, len }; }
+let SCR = null; const scratchF64 = (n) => { if (!SCR || SCR.length < n) SCR = new Float64Array(n); return SCR.subarray(0, n); };   /* an added number column of a compact shard is packed right away (packF64 copies), so one scratch array serves every shard: no 8-bytes-a-row array left behind per shard (WebKitGTK 100x: memory climbed through add column) */
 function coldNew(raw, q, c) {   /* an added column of a compact shard is kept compact too (8 bytes a row otherwise) */
   if (!raw.cold) return; const x = raw.cols[c], z = x.bytes ? textZ(x, raw.n) : packF64(x); raw.cold.z[c] = z; raw.cold.keep[c] = x.bytes ? {} : undefined;
   raw.cold.bytes += abytes(z.u || z.raw) + abytes(z.nb) + abytes(z.tb) + abytes(z.len);
@@ -539,7 +540,7 @@ const derivedText = (raw, c, r) => { const x = raw.cols[c]; if (x && x.bytes) re
 function deriveCol(src, fn, name) {
   if (TEXT_DERIVE.includes(fn)) return deriveText(src, fn, name);
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
-  for (const sh of qshards.values()) { const n = sh.n, out = new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
+  for (const sh of qshards.values()) { const n = sh.n, out = shards.get(sh.id).cold && !/noscratch/.test(location.hash) ? scratchF64(n) : new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
     const raw0 = shards.get(sh.id), rts = raw0.kind[c] === 'ts' && raw0.plan[c];   // any parsed date (ISO or not): derive from its value (UTC, as read), never from character positions
     if ((k === 'ts' || rts) && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) {
       const xs = rts ? raw0.cols[c] : x, per = rts ? 1000 : 1000 / unitMs(tsUnit[c]), t = rts ? raw0.plan[c].fmt & 15 : 2, noTime = rts && (t === 1 || (t === 3 && !((raw0.plan[c].fmt >> 6) & 1)));
