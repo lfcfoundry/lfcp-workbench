@@ -5,7 +5,8 @@ importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/save
 // once here (about 50 ms of this thread), except in Firefox, where the warm-up made the whole job slower (789 vs 650 ms e-commerce); #swarm / #noswarm force it on or off
 // e-commerce Save, warm before the file is picked: Chromium 160 vs 192 ms plain (DuckDB 168-197), WebKitGTK 250 vs 346 (DuckDB 378), Firefox 136 vs 128
 const SWARM = /noswarm/.test(location.hash) ? false : /swarm/.test(location.hash) || !/Firefox\//.test((self.navigator && self.navigator.userAgent) || '');
-const LMODS = /noshmod/.test(location.hash) ? null : LfcPack.modules().then(async (mods) => { if (SWARM && LfcPack.warmShared) { try { await LfcPack.warmShared(16384); } catch (e) {} } return mods; });
+const LMODS = /noshmod/.test(location.hash) ? null : LfcPack.modules();   /* the helpers get the modules at once; the warm-up below never holds them */
+if (SWARM && LfcPack.warmShared) setTimeout(() => { if (impId == null && !headers || /swarmnow/.test(location.hash)) Promise.resolve(LMODS).then(() => LfcPack.warmShared(16384)).catch(() => {}); }, /swarmnow/.test(location.hash) ? 0 : 400);   /* only when no file was picked in the first 0.4 s (a person picking a file takes longer): warming while a file is read made the table usable later (WebKitGTK e-commerce 510 vs 283 ms, lead 3 race 12.5) */
 // The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
 const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
 let pinfP = null;   // rb/pinf.wasm: the zip unpacker for pieces in parallel, compiled on the first zip
