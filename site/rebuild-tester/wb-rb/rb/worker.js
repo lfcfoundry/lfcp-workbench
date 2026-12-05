@@ -1,4 +1,4 @@
-/* build 2026.12.05.1727 rebuild 446bdd9 */
+/* build 2026.12.05.1737 rebuild ab49f39 */
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 'use strict';
 importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
@@ -162,9 +162,9 @@ let colEmpty = null; const colNullable = (c) => !colEmpty || !!colEmpty[c] || !!
 const catColumns = () => headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: colNullable(c) }, plan[c].kind === 'number' && plan[c].fmt ? { fmt: plan[c].fmt } : {}));   // fmt: decimals shown (the current engine's 'decimals' means scaled whole numbers, so the rebuild uses its own name)
 const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
 async function storeTable(gen) {
-  let dir; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { if (gen === importGen && !/keepprepack/.test(location.hash)) owners.forEach((w) => w.postMessage({ t: 'nostore' })); return null; }   // no browser storage here: the table stays in memory only
+  let dir = null; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { if (/nomemstore/.test(location.hash) || srcSize > 1e9) {   /* files over 1 GB: no copy in the tab (WebKitGTK closes a tab above 8 GB) */ if (gen === importGen && !/keepprepack/.test(location.hash)) owners.forEach((w) => w.postMessage({ t: 'nostore' })); return null; } }   /* no browser storage here (WebKitGTK): the packed file is kept in this tab, as the current engine does, so the table can be opened again after another import (#nomemstore: old way, table in memory only until the next import) */
   const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
-  const h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable(); let bytes = 0;
+  const memParts = dir ? null : [], h = dir ? await dir.getFileHandle(name, { create: true }) : null, w = dir ? await h.createWritable() : { write: async (p) => { memParts.push(p); }, close: async () => {}, abort: async () => {} }; let bytes = 0;
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
   await LfcPack.init(); const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta });
   try {
@@ -179,7 +179,8 @@ async function storeTable(gen) {
       } } finally { dead = true; }
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
-  } catch (e) { try { await w.abort(); } catch {} try { await dir.removeEntry(name); } catch {} return null; }
+  } catch (e) { try { await w.abort(); } catch {} try { if (dir) await dir.removeEntry(name); } catch {} return null; }
+  if (!dir) { const file = new File(memParts, name); MEMF.set(name, { file, entry: { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'memory, this tab only', engine: 'rebuild' } }); tmark('stored'); send('stored', null, { name, bytes }); return { name, file: async () => file, bytes }; }
   await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
   tmark('stored'); send('stored', null, { name, bytes }); return { name, file: () => h.getFile(), bytes };
 }
@@ -520,4 +521,5 @@ self.onmessage = (e) => { const m = e.data || {};
     if (m.type === 'delete') { st.pop(); if (!st.length) ALIAS.delete(m.name); }
     return rbMain(Object.assign({}, e, { data: Object.assign({}, m, { name: it.name }) }));
   }
+  if (m.type === 'delete' && m.name && MEMF.has(m.name)) { MEMF.delete(m.name); send('deleted', m.id, { name: m.name }); return; }   /* a table kept in this tab (no browser storage) */
   return rbMain(e); };
