@@ -53,9 +53,11 @@ function wholeMask(x, n, f, mask) {   // same results as the Float64 view (empty
 const qshards = { get: (id) => qview(shards.get(id)), keys: () => shards.keys(), values: function* () { for (const sh of shards.values()) yield qview(sh); } };
 let tsLen = [], tsUnit = [];   // kept for derived columns only; parsed dates are epoch ms
 function quoteParity(b, s, to) { let q = 0, i = 0; for (; i < s; i++) q ^= b[i] === 34 ? 1 : 0; const h = q; for (; i < to; i++) q ^= b[i] === 34 ? 1 : 0; return (h << 1) | q; }
-async function readRange(file, b0, b1, first) {   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
+async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state at b0 and b1 when known: cuts go to the first line end outside quotes */   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
   const pad = 65536; const end = Math.min(file.size, b1 + pad);
   const buf = new Uint8Array(await file.slice(b0, end).arrayBuffer());
+  const lineEnd = (i, q) => { for (; i < buf.length; i++) { const c = buf[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) return i + 1; } return buf.length; };
+  if (q0 != null) { const s = first ? 0 : lineEnd(0, q0), e = b1 >= file.size ? buf.length : lineEnd(Math.min(buf.length, b1 - b0), q1); return { buf, s, e, qh: 0, qb: 0 }; }
   let s = 0; if (!first) { while (s < buf.length && buf[s] !== 10) s++; s++; }
   let e = b1 - b0; if (e >= buf.length) e = buf.length; else { while (e < buf.length && buf[e] !== 10) e++; if (e < buf.length) e++; }
   if (b1 >= file.size) e = buf.length;
@@ -117,10 +119,10 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'parse') {
     headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
-    let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart) : null;
+    let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
-      if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart);
+      if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]);
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
       self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, qh: rd.qh, qb: rd.qb, b0 });
       if (!m.noPrepack) packQ.push(id);

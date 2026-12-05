@@ -13,7 +13,7 @@ function detect(text) { const nl = text.indexOf('\n'); const line = text.slice(0
 let impId = null, impCut = false;   /* the import running now; Cancel stops its owners and answers 'cancelled' */
 const ownerCap = () => { const nav = self.navigator || {}, mem = nav.deviceMemory, mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || ''); let n = Math.max(2, Math.min(nThreads() - 1, 12)); if (/threads=/.test(location.hash)) return n; if (mem && mem < 8) return 2; if (mobile) n = Math.min(n, 4); return n; };   /* the current engine's device rules: 2 helpers under 8 GB, at most 4 on phones; desktops use their threads (up to 12) */
 const readSrc = (rd, src) => rd.read().catch(() => { throw new Error(src.zcrc != null ? RbUnpack.ZIP_BAD : 'This .gz file is damaged or cut short.'); });   // a broken compressed stream reads as a damaged file
-async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
+async function doImport(m, src, qs) {   /* qs: quote state at each range start, known after a first pass found a cut inside quotes */   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
   impId = m.id; impCut = false;
   let file = m.file, rd = null, acc = null; if (src) { srcName = src.name; rd = src.stream.getReader(); acc = new RbUnpack.Acc(); } else { srcName = file.name; srcSize = file.size; } tmark('boot');
   let head; if (src) { while (acc.n < 65536) { const { done, value } = await readSrc(rd, src); if (done) { acc.done = true; break; } acc.push(value); } head = acc.bytes(0, Math.min(acc.n, 65536)); } else head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
@@ -23,7 +23,7 @@ async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpa
   for (let i = 0; i < N; i++) owners.push(new Worker('owner.js' + location.hash));
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
-  if (!src) for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push([b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
+  if (!src) for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push(qs ? [b, Math.min(file.size, b + RANGE), id, qs[id], qs[id + 1] | 0] : [b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
   shardRows = new Array(id).fill(0); let left = N, qnl = false; const qpar = []; const stats = [], shardPlans = [], rcrc = []; let headCrc = 0, zipDone = false; const zd = new Map(), ZD = (k) => { let d = zd.get(k); if (!d) { d = {}; d.p = new Promise((r) => { d.res = r; }); zd.set(k, d); } return d; };
   const done = new Promise((res) => {
     let progDone = 0, progAt = performance.now();   // progress for the page's bar and status line, at most every 100 ms
@@ -55,8 +55,9 @@ async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpa
     owners.forEach((w) => w.postMessage({ t: 'end' }));
   }
   await done;
-  if (!src && qpar.length) { let P = 0, bad = false; for (let k = 0; k < qpar.length; k++) { const q = qpar[k]; if (!q) { bad = true; break; } if (k && (P ^ q[0])) { bad = true; break; } P ^= q[1]; }   /* a cut inside a quoted cell (a line break inside quotes): this file is read by the current engine, whole */
-    if (bad) { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; importGen++; legacyOpen = '(import)'; return toLegacy(m); } }
+  if (!src && !qs && qpar.length) { let P = 0, bad = false; for (let k = 0; k < qpar.length; k++) { const q = qpar[k]; if (!q) { bad = true; break; } if (k && (P ^ q[0])) { bad = true; break; } P ^= q[1]; }   /* a cut inside a quoted cell (a line break inside quotes): this file is read by the current engine, whole */
+    if (bad) { const st = [0]; let Q = 0; for (let k = 0; k < qpar.length; k++) { if (!qpar[k]) { owners.forEach((w) => w.terminate()); owners = []; legacyOpen = '(import)'; return toLegacy(m); } Q ^= qpar[k][1]; st.push(Q); }   /* read again with each cut moved to the first line end outside quotes */
+      owners.forEach((w) => w.terminate()); owners = []; return doImport(m, src, st); } }
   if (src && src.crc != null && !zipDone) { let c = headCrc; for (let k = 0; k < id; k++) { const r = rcrc[k] || [0, 0]; c = RbUnpack.combine(c, r[0], r[1]); } if (c !== src.crc) throw new Error(RbUnpack.ZIP_BAD); }   // the zip entry's CRC-32 from the owners' ranges
   let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
