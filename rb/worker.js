@@ -28,11 +28,36 @@ async function doImport(m) {
   let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan }); })); }
   lastFk = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c) })); viewCount = 0; filtered = false; order = null;
+  importGen++; storeUrgent = false; const gen = importGen; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null);
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   send('live', null, { name: srcName, rows });
   send('imported', m.id, { dataset: { name: srcName, rows, columns: headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })), timing: { owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } } });
 }
+// Storing: at idle the owners' pre-packed pieces are written, in file order, to browser storage as an ordinary stored dataset (the same folder and catalog as the current engine),
+// so the saved-datasets list and reopening work as before. A later Save of the whole table (no derived columns) hands over the stored file: nothing is packed twice.
+const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json'; let storeP = null, stored = null;
+async function storeTable(gen) {
+  let dir; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { return null; }   // no browser storage here: the table stays in memory only
+  const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
+  const h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable(); let bytes = 0;
+  const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: 'csv', sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
+  const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta }); await LfcPack.init();
+  try {
+    for (let id = 0; id < shardOwner.length; id++) {
+      if (gen !== importGen) throw new Error('stale');
+      const blocks = await new Promise((res) => { const o = shardOwner[id], w2 = owners[o], prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (x.t === 'packed' && x.ids[0] === id) { w2.onmessage = prev; res(x.blocks[0]); } else if (prev) prev(e); }; w2.postMessage({ t: 'pack', ids: [id], idleOnly: !storeUrgent }); });
+      for (const b of blocks) for (const p of packer.pushPacked(b)) { await w.write(p); bytes += p.byteLength; }
+    }
+    for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
+    await w.close();
+  } catch (e) { try { await w.abort(); } catch {} try { await dir.removeEntry(name); } catch {} return null; }
+  try { let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push({ name, source: srcName, rows: totalRows(), bytes, columns: columns.slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
+    const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); } catch {}
+  tmark('stored'); send('stored', null, { name, bytes }); return { name, file: () => h.getFile(), bytes };
+}
+let importGen = 0, storeUrgent = false;   // a whole-table Save waits on storing: owners then pack without waiting for idle
 async function doSave(m) {
+  if (!filtered && !order && !derivedN && storeP && !/nostoredsave/.test(location.hash)) { const t0 = performance.now(); storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); const st = await storeP; if (st) { const blob = await st.file(); return send('exported', m.id, { blob, bytes: blob.size, rows: totalRows(), stored: st.name, ms: Math.round(performance.now() - t0) }); } }
   await LfcPack.init(); const t0 = performance.now(); const N = owners.length; const per = owners.map(() => []); shardOwner.forEach((o, id) => per[o].push(id));
   const got = new Map(); let wake = null, next = 0; const parts = [];
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: 'csv', sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };

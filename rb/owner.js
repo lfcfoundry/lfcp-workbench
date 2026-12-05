@@ -51,8 +51,8 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
   for (let c = sh.plan.length; c < sh.cols.length; c++) o[headers[c]] = sh.cols[c].subarray(r0, r1);   // derived columns
   return o;
 }
-let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
-async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0; r0 < sh.n; r0 += SUB) { while (busy || (!idle && !packWait.size)) await new Promise((r) => setTimeout(r, 2)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, Math.min(sh.n, r0 + SUB)), Object.assign({}, POPTS, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); const w = packWait.get(id); if (w) { packWait.delete(id); w(out); } }
+let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
+async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0; r0 < sh.n; r0 += SUB) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, Math.min(sh.n, r0 + SUB)), Object.assign({}, POPTS, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); const w = packWait.get(id); if (w) { packWait.delete(id); w(out); } }
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
 function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); if (!warmed) { warmed = true; try { await RbSave.warm(qshards, headers, POPTS, 1); } catch (e) {} } while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
 self.onmessage = async (ev) => {
@@ -87,7 +87,7 @@ self.onmessage = async (ev) => {
     finally { if (--busy === 0 && svRel) { svRel(); svHold = svRel = null; } }
   } else if (m.t === 'pack') {
     const out = []; const t0 = performance.now();
-    for (const id of m.ids) { if (!packed.has(id)) { if (!packQ.includes(id) && cur !== id) packQ.push(id); pump(); await new Promise((r) => packWait.set(id, r)); } out.push(packed.get(id)); }
+    const f = m.idleOnly ? 0 : 1; forced += f; try { for (const id of m.ids) { if (!packed.has(id)) { if (!packQ.includes(id) && cur !== id) packQ.push(id); pump(); await new Promise((r) => packWait.set(id, r)); } out.push(packed.get(id)); } } finally { forced -= f; }
     self.postMessage({ t: 'packed', rid: m.rid, ids: m.ids, blocks: out, ms: performance.now() - t0 }, out.flat().map((x) => x.buffer)); for (const id of m.ids) packed.delete(id);
   }
 };
