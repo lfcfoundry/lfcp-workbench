@@ -150,7 +150,7 @@ function saved(id, r) {
 const catColumns = () => headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: true }, plan[c].kind === 'number' && plan[c].fmt ? { fmt: plan[c].fmt } : {}));   // fmt: decimals shown (the current engine's 'decimals' means scaled whole numbers, so the rebuild uses its own name)
 const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
 async function storeTable(gen) {
-  let dir; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { return null; }   // no browser storage here: the table stays in memory only
+  let dir; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { if (gen === importGen && !/keepprepack/.test(location.hash)) owners.forEach((w) => w.postMessage({ t: 'nostore' })); return null; }   // no browser storage here: the table stays in memory only
   const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   const h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable(); let bytes = 0;
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };

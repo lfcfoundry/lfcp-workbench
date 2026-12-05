@@ -216,6 +216,7 @@ function unpackInt(z) { if (z.raw) return z.raw; const v = new z.C(z.u.length), 
 const own = (o) => { for (const k in o) { const v = o[k]; if (ArrayBuffer.isView(v)) o[k] = v.slice(); else if (v && typeof v === 'object' && !Array.isArray(v)) o[k] = own(Object.assign({}, v)); } return o; };   /* kept pieces get their own memory: a view into the shard's parse buffer would keep all of it */
 function textZ(x, n) { const st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1); let L = 0, mx = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; L += l; if (l > mx) mx = l; }
   const T = mx < 256 ? Uint8Array : mx < 65536 ? Uint16Array : Uint32Array, len = new T(n), b = new Uint8Array(L); L = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; len[r] = l; b.set(x.bytes.subarray(st[r], en[r]), L); L += l; } return { tb: b, len }; }
+const SHEP = !/noshardep/.test((self.location && self.location.hash) || ''); const shardEp = () => { if (SHEP && lruBytes > LRUMAX) opEp++; };   /* loops that finish one shard before the next (filter, add column): columns of shards already done may go, so one column is not unpacked for every shard at once (WebKitGTK 100x) */
 let SCR = null; const scratchF64 = (n) => { if (!SCR || SCR.length < n) SCR = new Float64Array(n); return SCR.subarray(0, n); };   /* an added number column of a compact shard is packed right away (packF64 copies), so one scratch array serves every shard: no 8-bytes-a-row array left behind per shard (WebKitGTK 100x: memory climbed through add column) */
 function coldNew(raw, q, c) {   /* an added column of a compact shard is kept compact too (8 bytes a row otherwise) */
   if (!raw.cold) return; const x = raw.cols[c], z = x.bytes ? textZ(x, raw.n) : packF64(x); raw.cold.z[c] = z; raw.cold.keep[c] = x.bytes ? {} : undefined;
@@ -329,14 +330,17 @@ let POPTS = { level: 3, blockBytes: 2097152, share: false };
 // On the 4-core cloud box it is a whole-job loss (643 -> 726 ms, 12 rounds): it only pays where spare threads exist. Off unless set; the owner's tester run decides.
 function spareWarm() { const pw = /pwarm=(\d+)x(\d+)/.exec(location.hash); if (!pw || warmed) return; warmed = true; self.__WN = +pw[2]; const w0 = performance.now();
   LfcPack.init().then(() => RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }), +pw[1], (id) => shards.get(id))).catch(() => {}).finally(() => { self.__WN = 0; self.__pwarmMs = Math.round(performance.now() - w0); }); }
-function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; if (packQ.length) pump(); }); }   /* a piece queued while the loop was ending */
+// No browser storage for this page (storing returned nothing, e.g. WebKitGTK here): idle pre-packing would keep every shard's packed copy in memory with nothing
+// to take it (WebKitGTK 30x taxi, forced budget: 2.9 -> 7.4 GB in 30 s idle). Then only pieces someone waits for (a Save) are packed.
+let noStore = false;
+function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { if (noStore) { for (let i = packQ.length - 1; i >= 0; i--) if (!packWait.has(packQ[i])) packQ.splice(i, 1); if (!packQ.length) break; } while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; if (packQ.length) pump(); }); }   /* a piece queued while the loop was ending */
 self.onmessage = async (ev) => {
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
-    LAB.clear(); headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
+    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
   } else if (m.t === 'parse' && m.lfc && m.lazy) {   // a saved LFCP file, lazily (#lazyopen): every shard holds only its row count and the plan until a step asks for a column (ensure)
-    LAB.clear(); headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); noStore = false; headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const F = m.file;
       let go; const gate = new Promise((r) => { go = r; });   /* reads wait for the plan: the coordinator's read of block 0 (plan and first page) goes first */
@@ -357,7 +361,7 @@ self.onmessage = async (ev) => {
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
-    LAB.clear(); headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const R = await LfcPack.open(m.file); let next = m.groups.length ? R.columns(m.groups[0].g.blk, { text: 'bytes' }) : null;
       for (let k = 0; k < m.groups.length; k++) {
@@ -368,7 +372,7 @@ self.onmessage = async (ev) => {
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
-    LAB.clear(); headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
     const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
     try {
@@ -415,7 +419,7 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'end') {
     self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
-    LAB.clear(); headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
     let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
@@ -443,6 +447,7 @@ self.onmessage = async (ev) => {
     self.postMessage({ t: 'replanned' }); pump();
   } else if (m.t === 'lzplan') { if (lzPlanRes) { lzPlanRes(m.plan); lzPlanRes = null; } else lzPlanEarly = m.plan;
   } else if (m.t === 'warm') { loadQ().catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
+  } else if (m.t === 'nostore') { noStore = true; packed.clear();
   } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground(); }
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
@@ -487,7 +492,7 @@ function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell pass
 }
 function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
-  for (const sh of qshards.values()) { const mask = new Uint8Array(sh.n).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
+  for (const sh of qshards.values()) { shardEp(); const mask = new Uint8Array(sh.n).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
@@ -615,7 +620,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
 const TEXT_DERIVE = ['upper', 'lower', 'trim', 'first'];   /* these give text; the rest give numbers */
 function deriveText(src, fn, name) {   // a text column from the source cell's text (exactly as the file has it), kept as one byte buffer per shard
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'text', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const TF = self.__deriveText, enc = new TextEncoder();
-  for (const sh of qshards.values()) { const raw = shards.get(sh.id), n = sh.n, memo = new Map(), parts = [], start = new Int32Array(n), end = new Int32Array(n); let L = 0;
+  for (const sh of qshards.values()) { shardEp(); const raw = shards.get(sh.id), n = sh.n, memo = new Map(), parts = [], start = new Int32Array(n), end = new Int32Array(n); let L = 0;
     for (let r = 0; r < n; r++) { const t = c < raw.plan.length ? RbParse.cellText(raw, raw.plan, c, r) : derivedText(raw, c, r); let v = memo.get(t); if (v === undefined) { v = TF(fn, t); if (fn === 'first' && v.length === 1 && v.charCodeAt(0) >= 0xd800 && v.charCodeAt(0) < 0xdc00) v = String.fromCodePoint(t.codePointAt(0)); if (memo.size < 100000) memo.set(t, v); }   /* first letter: a whole character (an emoji is two UTF-16 units; half of one cannot be stored as UTF-8) */ parts.push(v); start[r] = L; L += v.length; end[r] = L; }
     const joined = parts.join(''), bytes = enc.encode(joined); let col;
     if (bytes.length === joined.length) col = { bytes, start, end };   // plain ASCII: character and byte positions agree
@@ -626,7 +631,7 @@ const derivedText = (raw, c, r) => { const x = raw.cols[c]; if (x && x.bytes) re
 function deriveCol(src, fn, name) {
   if (TEXT_DERIVE.includes(fn)) return deriveText(src, fn, name);
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
-  for (const sh of qshards.values()) { const n = sh.n, out = shards.get(sh.id).cold && !/noscratch/.test(location.hash) ? scratchF64(n) : new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
+  for (const sh of qshards.values()) { shardEp(); const n = sh.n, out = shards.get(sh.id).cold && !/noscratch/.test(location.hash) ? scratchF64(n) : new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
     const raw0 = shards.get(sh.id), rts = raw0.kind[c] === 'ts' && raw0.plan[c];   // any parsed date (ISO or not): derive from its value (UTC, as read), never from character positions
     if ((k === 'ts' || rts) && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) {
       const xs = rts ? raw0.cols[c] : x, per = rts ? 1000 : 1000 / unitMs(tsUnit[c]), t = rts ? raw0.plan[c].fmt & 15 : 2, noTime = rts && (t === 1 || (t === 3 && !((raw0.plan[c].fmt >> 6) & 1)));
