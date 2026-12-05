@@ -129,7 +129,9 @@ const RbSave = (() => {
   // which is slower there; on real 8/16-thread machines it is not measured yet. The tester sweeps it with #packers=N (2, 3, 4, 6, ...): confirm the count on the owner's device before shipping.
   const MIN_PACK = /packrows(\d+)/.test(self.location.hash) ? +/packrows(\d+)/.exec(self.location.hash)[1] : 65536;
   const PFIX = /packers=(\d+)/.test(self.location.hash) ? +/packers=(\d+)/.exec(self.location.hash)[1] : 0;
-  function packersFor(n, N) { if (PFIX) return Math.max(1, Math.min(N, PFIX)); const half = Math.max(2, (N + 1) >> 1); return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), half)))); }
+  // Big views (every owner would pack at least 4 full batches): every owner packs. 30x taxi (6.0M rows, 3 owners on 4 cores), 2 rounds each: Save Chromium 6.6 -> 6.1 s,
+  // Firefox 10.2 -> 8.8 s, WebKitGTK 7.3 -> 7.0 s. There the per-batch work is long, so the cold-call and split costs above do not matter. #packers=N still overrides.
+  function packersFor(n, N) { if (PFIX) return Math.max(1, Math.min(N, PFIX)); if (!/nobigpack/.test(self.location.hash) && Math.ceil(n / BATCH) >= 4 * N) return N; const half = Math.max(2, (N + 1) >> 1); return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), half)))); }
   // each packer's first batch of a big view is small (Firefox 158, 10x taxi: the first packBlock call on a 131K-row batch took 0.65-1.4 s, Save 3.1 -> 2.7 s; Chromium and WebKitGTK level)
   const FS = /nofirstsmall/.test(self.location.hash) ? 0 : /firstsmall=(\d+)/.test(self.location.hash) ? +/firstsmall=(\d+)/.exec(self.location.hash)[1] : 16384;
   function plans(order, n, N) { const NP = packersFor(n, N); let bnd;
