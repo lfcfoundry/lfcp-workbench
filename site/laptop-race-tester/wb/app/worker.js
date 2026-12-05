@@ -1,9 +1,10 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.04.0148 */
+/* build 2026.12.04.2107 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
-let msgEpoch = 0;   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
+let msgEpoch = 0;
+function idleRun(f) { if (self.__noIdleWarm || !isChromium) return setTimeout(f, 0); let e = msgEpoch; const tick = () => { if (msgEpoch === e && !opBusy) f(); else { e = msgEpoch; setTimeout(tick, 15); } }; setTimeout(tick, 15); }   // a warm-up runs only after 15 ms with no new message (it was landing right in front of the first summarize); Chromium only: Firefox totals read about 7% slower with it, WebKitGTK's e-commerce import 70-85 ms slower   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
 const NOTRIAL = { numberTrial: false };   // lfc-pack 1.4.1: the internal import copy and Save are packed without the number-format trial (about 14% of pack time; files are bigger there); a repack when idle can use the default. Ignored by the older library.
 
 const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
@@ -2618,7 +2619,11 @@ async function importOnce(m) {
     const v = await validate(name, rows);
     if (!v.ok) throw new IngestError('The written file failed footer validation: ' + v.reason);
     await catEdit((cat) => { cat.push({ name, source: file.name, rows, bytes: outBytes, columns: cols, created: Date.now(), storage: STORAGE }); return cat; });
-    if (view && view.live && view.name === name) { try { const f2 = await store.file(name), R2 = await LfcPack.open(f2); const L0 = view.live; Object.assign(view, { dictCols: keptDict.get(name) || null, R: R2, f: f2, flat: isFlatFile(R2), live: null }); liveChunks = null; if (m.keepText !== false && !(self.navigator && self.navigator.deviceMemory && self.navigator.deviceMemory < 8) && L0 && L0.keepText) { try { view.liveT = L0.keepText(view); } catch { view.liveT = null; } } textFromChunks(view); } catch { /* keep reading the kept columns */ } }   // the saved file takes over from the kept columns (same rows, same order)
+    const keepLive = m.keepLive !== false && !!liveChunks && file.size <= KEEP_MAX && !(self.navigator && self.navigator.deviceMemory && self.navigator.deviceMemory < 8);   // the imported bytes stay the view after storing: a later Save packs bytes on the kept helpers (Chromium taxi 0.82-0.91 s to 0.42-0.44 s, e-commerce 0.28-0.34 to 0.21-0.23 s; memory 213 to about 290 MB and 36 to about 70 MB)
+    if (keepLive && view && view.live && view.name === name && !view.dictCols && keptDict.get(name)) view.dictCols = keptDict.get(name);   // the import's dictionary ids, as the stored view gets them (first summarize and text filters after storing)
+    if (keepLive && view && view.live && view.name === name) for (const ch of liveChunks) for (let k = 0; k < ch.cols.length; k++) if (ArrayBuffer.isView(ch.cols[k])) ch.cols[k] = null;   // number columns live on in the live view's whole-column copies: the per-chunk copies go
+    if (keepLive && view && view.live && view.name === name && !m.noKeepText) textFromChunks(view);   // the idle text pass, as after the switch to the stored file
+    if (!keepLive && view && view.live && view.name === name) { try { const f2 = await store.file(name), R2 = await LfcPack.open(f2); const L0 = view.live; Object.assign(view, { dictCols: keptDict.get(name) || null, R: R2, f: f2, flat: isFlatFile(R2), live: null }); liveChunks = null; if (m.keepText !== false && !(self.navigator && self.navigator.deviceMemory && self.navigator.deviceMemory < 8) && L0 && L0.keepText) { try { view.liveT = L0.keepText(view); } catch { view.liveT = null; } } textFromChunks(view); } catch { /* keep reading the kept columns */ } }   // the saved file takes over from the kept columns (same rows, same order)
     if (NOQ && (t.stray || t.padN || t.truN)) { const bits = []; if (t.stray) bits.push('some cells held a quote mark inside plain text, so they were read as written'); if (t.padN) bits.push(t.padN + ' short row' + (t.padN === 1 ? ' was' : 's were') + ' filled with empty cells'); if (t.truN) bits.push(t.truN + ' row' + (t.truN === 1 ? ' had' : 's had') + ' more cells than the header, and the extra cells were left out'); send('notice', m.id, { text: bits[0].charAt(0).toUpperCase() + bits.join('; ').slice(1) + '.' }); }
     else if (t.stray && !m.normalized) send('notice', m.id, { text: 'Some cells held a quote mark inside plain text, so they were read as written.' });   // nothing is rewritten on this path: the notice says only what happened
     if (storingCopy) { storingCopy = false; setTimeout(prepSave, 0); } storedDone();
@@ -3049,11 +3054,11 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     },
   };
   view = { name, R: null, f: null, total: rows, rows: null, columns: colsMeta, indices: null, filtered: false, cols: nums, flat: true, cache: new Map(), live: L };
-  if (OPFS) setTimeout(() => { if (!view || view.name !== name) return; try { const p = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false }); p.push(enc.encode('{"a":1,"b":"x"}\n'.repeat(64))); p.finish(); } catch {} }, 0);   // the Save packer on this thread is used first by a small Save (under 2 batches, no helpers): pack a few rows now so its first real Save runs warm
+  if (OPFS) idleRun(() => { if (!view || view.name !== name) return; try { const p = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false }); p.push(enc.encode('{"a":1,"b":"x"}\n'.repeat(64))); p.finish(); } catch {} });   // the Save packer on this thread is used first by a small Save (under 2 batches, no helpers): pack a few rows now so its first real Save runs warm
   storingCopy = true; storedWait = new Promise((r) => { storedRes = r; });   // the table is usable now; the next Save's file is asked for when the stored copy is done (made during the storing, a Save on the owner's Ryzen, Firefox 161, hung or crashed in 4 of 6 e-commerce runs, tester 2203): the Save file is asked for at once (Firefox queues it behind the import's own storage calls; asked at the first query it took up to 266 ms on H4)
   send('live', id, { name, total: rows, columns: colsMeta });
   if (sharedOk() && rows <= SHARED_MAX_ROWS && !self.__noSpare) setTimeout(() => spareStart(L), 0);   // spare helpers (a quarter of the threads, up to 4) made ready for a parallel Save while the table is live
-  if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); setTimeout(step, 0); } }; setTimeout(step, 0); }
+  if (colMod.primeTopN) { const pl = [...nums.values()]; let pi = 0; const step = () => { if (pi < pl.length) { colMod.primeTopN(pl[pi++]); idleRun(step); } }; idleRun(step); }
   // The text columns the import does not keep as dictionary ids are made from the kept chunks as soon as the import has finished (see textFromChunks): a Save as LFCP or a text sort
   // right after the import finds them in memory instead of decoding them from the file (6 columns: 0.7-0.9 s). Done after, not during, the import so the import time does not change.
   const restK = []; for (let k = 0; k < n; k++) if (!kindOf[k] && !chunks.every((c) => c.cols[k].codes)) restK.push(k);
@@ -3565,7 +3570,7 @@ function dropKeep(force) { if (self.__keepBusy && !force) { self.__keepDrop = tr
 // Pack workers are kept for a later Save only for files up to KEEP_MAX: each holds its LFC-pack memory (wasm memory never shrinks); on the 471 MB Wikimedia file the four kept
 // workers held about 190 MB in Firefox, while a Save there is long enough that a fresh worker's start (about 0.4 s) matters little.
 const KEEP_MAX = 268435456;
-function keepWorkers(ws, wide, big) { dropKeep(); if (!ws.length || big || !(isFirefox || wide)) { for (const w of ws) w.terminate(); return; } self.__keep = ws.slice(); for (const w of ws) { w.onmessage = null; w.onerror = null; } self.__keepT = setTimeout(dropKeep, 60000); }
+function keepWorkers(ws, wide, big) { dropKeep(); if (!ws.length || big || !(isFirefox || wide || isChromium)) { for (const w of ws) w.terminate(); return; } self.__keep = ws.slice(); for (const w of ws) { w.onmessage = null; w.onerror = null; } self.__keepT = setTimeout(dropKeep, 60000); }
 const SAVE_IDS = false;   // off: Save gathered dictionary text per batch and LFC-pack packed it ~0.25 s slower (first Save +10% in Chromium); warmCols now fills number columns kept as dictionaries from the dictionary instead
 let opBusy = 0;   // a Save or export in progress: the idle text pass (textFromChunks) waits instead of taking turns with it on this thread (unless one of them waits for a column that pass is making)
 // one cell of numFromText: the number, NaN for an empty cell, or undefined when the text would not print back the same
@@ -3634,7 +3639,7 @@ async function exportLfcp(m) {
     const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { if (c.derived || (c.type !== 'string' && (view.cols.has(c.name) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[c.name] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => !!LT && LT.names.has(c.name) && !view.cols.has(c.name), allWarm = liveB || cols.every((c) => view.cols.has(c.name) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
-    const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS ? 2 : 13) ? self.__keep : null;
+    const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS || (isChromium && view.live) ? 2 : 13) ? self.__keep : null;
     const SP = self.__spare, parOK = !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
     let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
@@ -3642,7 +3647,8 @@ async function exportLfcp(m) {
     if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
     const drain = async () => { while (results.has(emit)) { const r = results.get(emit); results.delete(emit); emit++; await write(packer2.pushPacked(r)); } };
-    function saveMsg(w) { return (e) => { const d = e.data || {}; if (d.rid < 0) return; /* the spare helper's start-up warm-up answer (rid -1) is not a Save block: counting it made pending negative and left a stray result, so the Save looped forever on a many-thread device */ if (lent) lent.wp.set(w, lent.wp.get(w) - 1); pending--; if (d.error) failed = new Error(d.error); else results.set(d.rid, d.r); if (wake) { const r = wake; wake = null; r(); } }; }
+    const hpT = new Map();   // per-helper Save timing for the raw line (blocks answered, first and last answer, ms from the Save's own clock)
+    function saveMsg(w) { return (e) => { const d = e.data || {}; if (d.rid < 0) return; { const tn = performance.now() - t0, h = (hpT.get(w) || hpT.set(w, { n: 0, f: tn, l: tn }).get(w)); h.n++; h.l = tn; } /* the spare helper's start-up warm-up answer (rid -1) is not a Save block: counting it made pending negative and left a stray result, so the Save looped forever on a many-thread device */ if (lent) lent.wp.set(w, lent.wp.get(w) - 1); pending--; if (d.error) failed = new Error(d.error); else results.set(d.rid, d.r); if (wake) { const r = wake; wake = null; r(); } }; }
     par = null;
     if (parOK) {
       const spec = [], skip = new Set();
@@ -3660,7 +3666,7 @@ async function exportLfcp(m) {
     if (pool && !par) for (const w of pool) w.onmessage = saveMsg(w);
     let seq = 0;
     for (let start = 0; start < count; start += BATCH) {
-      if (lent) await yieldNow();   // let the import's pack workers report in: with lfc-pack 1.x packBlock never yields to the message queue, so a lent worker that came free was never seen during the Save
+      if (lent || par) await yieldNow();   // let the import's pack workers report in: with lfc-pack 1.x packBlock never yields to the message queue, so a lent worker that came free was never seen during the Save
       if (m.repack && msgEpoch !== ep) throw new Error('repack stopped');   // the page did something: the repack stops and removes its file
       const end = Math.min(count, start + BATCH); let ts = performance.now();
       if (allWarm && LfcPack.packBlock) {   // every column is in memory: gather the batch column by column and pack it as columns (no row objects, no JSON text)
@@ -3711,7 +3717,7 @@ async function exportLfcp(m) {
       tm.text += performance.now() - ts; ts = performance.now(); await write(packer2.push(enc.encode(text))); tm.pack += performance.now() - ts;
     }
     if (pool) { const ts = performance.now(); while (pending > 0 || results.size) { if (failed) throw failed; await drain(); if (pending > 0) await new Promise((r) => { wake = r; }); else if (results.size) throw new Error('Save lost track of a packed block.'); } tm.pack += performance.now() - ts; if (kept) { self.__keepBusy = false; if (self.__keepDrop) dropKeep(); else self.__keepT = setTimeout(dropKeep, 60000); } else if (lent) { const l = lent; lent = null; l.L.give(l.ws); } else if (par) { for (const w of pool) w.onmessage = () => {}; } else pool.forEach((w) => w.terminate()); }   // spare helpers stay for the next Save
-    PH.loop = Math.round(performance.now() - t0); await write(packer2.finish()); await writable.close(); closed = true; writable = null; PH.close = Math.round(performance.now() - t0);
+    PH.loop = Math.round(performance.now() - t0); if (hpT.size) { const hv = [...hpT.values()]; PH.hp = { path: lent ? 'lend' : par ? 'par' : pool ? 'pool' : 'one', k: hv.length, pk: pool ? pool.length : 0, n: hv.reduce((a, x) => a + x.n, 0), b: hv.map((x) => x.n), f: [Math.round(Math.min(...hv.map((x) => x.f))), Math.round(Math.max(...hv.map((x) => x.f)))], l: [Math.round(Math.min(...hv.map((x) => x.l))), Math.round(Math.max(...hv.map((x) => x.l)))] }; } await write(packer2.finish()); await writable.close(); closed = true; writable = null; PH.close = Math.round(performance.now() - t0);
     const outCols = cols.map((c) => { const o = Object.assign({}, c); delete o.derived; delete o.from; delete o.fn; return o; }), srcName = view.name;
     // the footer check, the catalog read and the file handle are asked for together (in Firefox each waits its turn behind an import that is still storing its copy)
     // The footer is checked before the answer; the catalog entry is written right after it, in the catalog queue, so a list or an open that follows reads it
