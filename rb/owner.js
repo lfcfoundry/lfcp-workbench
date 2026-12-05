@@ -190,10 +190,10 @@ function pump() { if (packing || !packQ.length) return; packing = (async () => {
 self.onmessage = async (ev) => {
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
-    headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
+    LAB.clear(); headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
-    headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
     const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
     try {
@@ -240,7 +240,7 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'end') {
     self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
-    headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
     let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
@@ -253,6 +253,7 @@ self.onmessage = async (ev) => {
     }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); loadQ().catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
+    LAB.clear();
     plan = m.plan; enc = m.enc || enc;
     for (const sh of shards.values()) {
       if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
@@ -265,7 +266,7 @@ self.onmessage = async (ev) => {
     }
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned' }); pump();
-  } else if (m.t === 'idle') { idle = m.on; if (idle) pump();
+  } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); }
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init();
@@ -330,24 +331,57 @@ function pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W) {   // two-key counts
 }
 function keyText(sh, c, r) { const k = sh.kind[c], x = sh.cols[c]; if (k === 'text') return cellText(x, r); const v = x[r]; return v !== v ? '' : k === 'ts' ? tsText(v, c) : String(v); }
 // Two label keys (the usual case): every shard's labels are numbered owner-wide first, so all rows count straight into one table: no per-shard groups to merge.
+// rb/pairs.c built to WebAssembly (3.1 KB; the coordinator uses its merge): clang --target=wasm32 -O3 -nostdlib -Wl,--no-entry -Wl,--export-memory -Wl,--initial-memory=1048576 -Wl,--max-memory=4294967296 -Wl,-z,stack-size=65536 -Wl,--export=pairs -Wl,--export=merge -Wl,--export=agg -Wl,--export=base -Wl,--strip-all pairs.c -o pairs.wasm
+const PAIRS64 = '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';
+let PX = null; const pairsWasm = () => PX ||= new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(PAIRS64), (c) => c.charCodeAt(0))), {}).exports;
+// Owner-wide label numbers per label column, made once (at the first idle, or by the first summary that needs them) and kept until the next import or plan change:
+// a two-key summary then maps no label text (e-commerce: 2-10 ms per owner on every first summary of a column). Memory: one string per distinct label of the owner.
+const LAB = new Map();
+function labelsFor(c) { let L = LAB.get(c); if (!L) LAB.set(c, (L = { P: new Map(), names: [], maps: new Map() }));
+  for (const raw of shards.values()) if (raw.kind[c] === 'dict' && !L.maps.has(raw.id)) { const P = L.P, names = L.names; L.maps.set(raw.id, Int32Array.from(dictStr(raw.cols[c]), (t) => { let v = P.get(t); if (v === undefined) { v = names.length; names.push(t); P.set(t, v); } return v; })); }
+  return L; }
+let labWarm = null;
+function warmLabels() { if (labWarm || !plan || /nowarm/.test(location.hash)) return; labWarm = (async () => { pairsWasm();   /* compiled now, not on the first summary (WebKitGTK compiles slowly) */ for (let c = 0; c < plan.length; c++) { if (!idle) return; if (plan[c].kind === 'dict') { labelsFor(c); await new Promise((r) => setTimeout(r, 0)); } } })().finally(() => { labWarm = null; }); }
+function keyCodes(raw, c) {   // a key column as codes + label texts: labels as they are; whole numbers by value (empty cells = ''), only values present in this shard
+  const x = raw.cols[c]; if (raw.kind[c] === 'dict') return { codes: x.codes, get labels() { return dictStr(x); } };
+  const v = x.v, nb = x.nullBits, m = raw.n; let lo = 2147483647, hi = -2147483648, nul = false;
+  for (let r = 0; r < m; r++) { if (nb && isNull(nb, r)) { nul = true; continue; } const y = v[r]; if (y < lo) lo = y; if (y > hi) hi = y; }
+  if (hi < lo) { lo = 0; hi = -1; } if (hi - lo >= 1 << 20) return null;
+  const R = hi - lo + 1, at = new Int32Array(R + 1).fill(-1), codes = new Int32Array(m);
+  for (let r = 0; r < m; r++) at[nb && isNull(nb, r) ? R : v[r] - lo] = 0;
+  const labels = []; for (let k = 0; k <= R; k++) if (at[k] === 0) { at[k] = labels.length; labels.push(k === R ? '' : String(k + lo)); }
+  for (let r = 0; r < m; r++) codes[r] = at[nb && isNull(nb, r) ? R : v[r] - lo];
+  return { codes, labels };
+}
 function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with sums, averages, lowest or highest
   const A = aggs.length, W = 1 + A * 2, all = [...shards.values()];
-  const one = kc2 < 0; if (!all.every((raw) => raw.kind[kc] === 'dict' && (one || raw.kind[kc2] === 'dict')) || aggs.some((a) => a.fn === 'rate')) return null;
-  const P1 = new Map(), P2 = new Map(), n1 = [], n2 = [], num = (P, names, t) => { let v = P.get(t); if (v === undefined) { v = names.length; names.push(t); P.set(t, v); } return v; };
-  const maps = all.map((raw) => [Int32Array.from(dictStr(raw.cols[kc]), (t) => num(P1, n1, t)), one ? new Int32Array(1) : Int32Array.from(dictStr(raw.cols[kc2]), (t) => num(P2, n2, t))]);
+  const one = kc2 < 0, okKey = (raw, c) => raw.kind[c] === 'dict' || (!one && raw.kind[c] === 'whole'); if (!all.every((raw) => okKey(raw, kc) && (one || okKey(raw, kc2))) || aggs.some((a) => a.fn === 'rate')) return null;
+  const KC = all.map((raw) => [keyCodes(raw, kc), one ? null : keyCodes(raw, kc2)]); if (KC.some((x) => !x[0] || (!one && !x[1]))) return null;   // label codes, or whole numbers as codes (values present in the shard, in order)
+  const P1 = new Map(), P2 = new Map(); let n1 = [], n2 = []; const num = (P, names, t) => { let v = P.get(t); if (v === undefined) { v = names.length; names.push(t); P.set(t, v); } return v; };
+  const allDict = (c) => all.every((raw) => raw.kind[c] === 'dict'), L1 = allDict(kc) ? labelsFor(kc) : null, L2 = !one && allDict(kc2) ? labelsFor(kc2) : null;
+  if (L1) n1 = L1.names; if (L2) n2 = L2.names;
+  const maps = KC.map(([x1, x2], k) => [L1 ? L1.maps.get(all[k].id) : Int32Array.from(x1.labels, (t) => num(P1, n1, t)), one ? new Int32Array(1) : L2 ? L2.maps.get(all[k].id) : Int32Array.from(x2.labels, (t) => num(P2, n2, t))]);
   if (one) n2.push('');
   const N2 = n2.length, cells = n1.length * N2; if (cells > 1 << 22) return null;
-  const slot = new Int32Array(cells).fill(-1), gk = []; let acc = new Float64Array(Math.min(cells, 4096) * W);
-  const grow = (gi) => { if ((gi + 1) * W > acc.length) { const a2 = new Float64Array(Math.max(acc.length * 2, (gi + 1) * W)); a2.set(acc); acc = a2; } for (let q = 0; q < A; q++) { const fn = aggs[q].fn; if (fn === 'min') acc[gi * W + 1 + q * 2] = Infinity; else if (fn === 'max') acc[gi * W + 1 + q * 2] = -Infinity; } };
+  // The row pass runs in WebAssembly (rb/pairs.c): no warm-up, so the first two-key summary is as fast as the next (JavaScript ran this loop 3-5x slower on a first call)
+  const X = pairsWasm(), hb = X.base(), G0 = { n: 0 }, rowsAll = all.reduce((a, raw) => a + raw.n, 0), maxG = Math.min(cells, rowsAll) + 1;   // groups, counts and totals all live in WebAssembly memory
+  let need = 0; for (let k = 0; k < all.length; k++) need = Math.max(need, (maps[k][0].length + maps[k][1].length) * 4 + all[k].n * (13 + 9 * A) + 64 * (A + 8));
+  need += hb + cells * 4 + maxG * (8 + W * 8) + 64; if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536));
+  const buf = X.memory.buffer, pSlot = hb, pGk = pSlot + cells * 4, pCnt = pGk + maxG * 4, pAcc = (pCnt + maxG * 4 + 7) & ~7, pVar = pAcc + maxG * W * 8; new Int32Array(buf, pSlot, cells).fill(-1);
+  const acc = new Float64Array(buf, pAcc, maxG * W); acc.fill(0); const ops = aggs.map((a) => (a.fn === 'min' ? 1 : a.fn === 'max' ? 2 : 0));
   all.forEach((raw, k) => { const m = raw.n; let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
     const vals = aggs.map((a) => { if (a.fn === 'count') return null; const c = colIdx(a.col); if (raw.kind[c] === 'whole') return raw.cols[c]; const sh = qview(raw); return sh.kind[c] === 'text' ? null : sh.cols[c]; });
-    const r1 = maps[k][0], r2 = maps[k][1]; const gs = pairIndex(raw.cols[kc].codes, one ? new Uint8Array(m) : raw.cols[kc2].codes, r1, r2, N2, m, mask, slot, gk, grow);
-    acc = gs.acc || acc; for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; acc[gs.g[r] * W]++; }
-    aggs.forEach((a, q) => { const y = vals[q]; if (!y) return; const s = 1 + q * 2, fn = a.fn, gg = gs.g; for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; let x; if (y.v) { if (y.nullBits && isNull(y.nullBits, r)) continue; x = y.v[r]; } else x = y[r]; if (x !== x) continue; const o = gg[r] * W + s; if (fn === 'min') { if (x < acc[o]) acc[o] = x; } else if (fn === 'max') { if (x > acc[o]) acc[o] = x; } else acc[o] += x; acc[o + 1]++; } }); });
+    const needG = vals.some((v) => v), r1 = maps[k][0], r2 = maps[k][1], c1 = KC[k][0].codes, c2 = one ? null : KC[k][1].codes;
+    let o = pVar; const put = (a) => { const at = (o + 7) & ~7; new Uint8Array(buf, at, a.byteLength).set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)); o = at + a.byteLength; return at; };
+    const q1 = put(r1), q2 = put(r2), qc1 = put(c1), qc2 = c2 ? put(c2) : 0, qm = mask ? put(mask) : 0, qg = needG ? (o + 7) & ~7 : 0; if (needG) o = qg + m * 4;
+    const g0 = G0.n; G0.n = X.pairs(qc1, c1.BYTES_PER_ELEMENT, qc2, c2 ? c2.BYTES_PER_ELEMENT : 0, q1, q2, N2, m, qm, pSlot, pGk, pCnt, G0.n, qg);
+    for (let gi = g0; gi < G0.n; gi++) for (let q = 0; q < A; q++) { if (ops[q] === 1) acc[gi * W + 1 + q * 2] = Infinity; else if (ops[q] === 2) acc[gi * W + 1 + q * 2] = -Infinity; }
+    if (!needG) return; const mk = o;
+    vals.forEach((y, q) => { if (!y) return; o = mk; if (y.v) X.agg(qg, m, qm, 0, put(y.v), y.nullBits ? put(y.nullBits) : 0, ops[q], pAcc, W, 1 + q * 2); else X.agg(qg, m, qm, put(y), 0, 0, ops[q], pAcc, W, 1 + q * 2); }); });
+  const GN = G0.n, cnt = new Int32Array(buf, pCnt, GN), gk = new Int32Array(buf, pGk, GN); for (let gi = 0; gi < GN; gi++) acc[gi * W] = cnt[gi];
   const a1 = new Int32Array(gk.length), a2 = new Int32Array(gk.length); for (let i = 0; i < gk.length; i++) { a1[i] = Math.floor(gk[i] / N2); a2[i] = gk[i] % N2; }
   if (one) return { keys: Array.from(a1, (i) => n1[i]), flat: acc.slice(0, gk.length * W), W };
   return { two: 1, n1, n2, a1, a2, flat: acc.slice(0, gk.length * W), W };
-  function pairIndex(c1, c2, r1, r2, N2, m, mask, slot, gk, grow) { const g = new Int32Array(m); for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; const pk = r1[c1[r]] * N2 + r2[c2[r]]; let gi = slot[pk]; if (gi < 0) { gi = gk.length; gk.push(pk); slot[pk] = gi; grow(gi); } g[r] = gi; } return { g, acc }; }
 }
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
