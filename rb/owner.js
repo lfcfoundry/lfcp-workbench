@@ -631,7 +631,8 @@ async function pqWarm() {   // load the writer and run it once on small made-up 
 async function pqEncode(m) {
   if (!pqW) { if (!self.RbPqw) importScripts('pqw.js'); pqW = pqW || fetch(new URL('pqw.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)).then((mod) => RbPqw.load(mod)); }
   const W = await pqW, nb = m.nb, chunks = [], tr = [], codec = m.codec === 0 ? 0 : 1, tc = [], ta = []; let tq = performance.now(); const T0 = performance.timeOrigin + tq;
-  for (let c = 0; c < m.types.length; c++) { const ty = m.types[c]; let src;
+  const cs = m.cs || m.types.map((_, c) => c);
+  for (const c of cs) { const ty = m.types[c]; let src;
     if (ty === 'i32') { const v = new Int32Array(nb); let bits = null; for (const p of m.pieces) { const x = p.cols[c], P = p.P; for (let j = 0; j < P.length; j++) v[P[j]] = x.v[j]; if (x.nb) { bits ||= new Uint8Array((nb + 7) >> 3); for (let j = 0; j < P.length; j++) if ((x.nb[j >> 3] >> (j & 7)) & 1) bits[P[j] >> 3] |= 1 << (P[j] & 7); } } src = { t: 'i32', v, nb: bits }; }
     else if (ty === 'str') { const len = new Int32Array(nb); for (const p of m.pieces) { const o = p.cols[c].off, P = p.P; for (let j = 0; j < P.length; j++) len[P[j]] = o[j + 1] - o[j]; }
       const off = new Int32Array(nb + 1); for (let i = 0; i < nb; i++) off[i + 1] = off[i] + len[i]; const bytes = new Uint8Array(off[nb]);
@@ -639,7 +640,7 @@ async function pqEncode(m) {
       src = { t: 'text', off, bytes }; }
     else { const v = new Float64Array(nb); for (const p of m.pieces) { const x = p.cols[c].v, P = p.P; for (let j = 0; j < P.length; j++) v[P[j]] = x[j]; } src = { t: ty, v }; }
     const t1 = performance.now(); ta.push(t1 - tq); const ch = W.chunk(src, null, nb, codec); chunks.push(ch); tr.push(ch.bytes.buffer); tq = performance.now(); tc.push(tq - t1); }
-  return { groups: [{ id: m.b, rows: nb, chunks }], tr, tc, ta, T: [T0, performance.timeOrigin + performance.now()] };
+  return { groups: [{ id: m.b, rows: nb, chunks, cs }], tr, tc, ta, T: [T0, performance.timeOrigin + performance.now()] };
 }
 function pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W) {   // two-key counts in a small function of its own: compiled early, runs about 5x faster than inside groupPart
   for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; const pk = i1[r] * n2 + i2[r]; let gi = slot[pk];
