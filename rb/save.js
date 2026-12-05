@@ -13,15 +13,22 @@ const RbSave = (() => {
   let me = -1, N = 0, ports = [], parts = new Map(), packing = Promise.resolve(), job = null;
   function ownerPorts(m, onDone) { me = m.me; N = m.n; ports = m.ports; ports.forEach((p) => { if (p) p.onmessage = (e) => onPiece(e.data); }); }
   // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
-  function gatherPart(b, a, z, P, sh, row, shards, nc) { const n = z - a, cols = [], tr = [P.buffer];
-    for (let c = 0; c < nc; c++) { const k = kindOf(shards.get(sh[a]) ? shards.get(sh[a]).cols[c] : null);
-      if (k === 't' || k === 'c') { let cap = 0;
-        for (let i = a; i < z; i++) { const x = shards.get(sh[i]).cols[c]; if (x.codes) { const d = x.dict, v = x.codes[row[i]]; cap += d.off[v + 1] - d.off[v]; } else cap += x.end[row[i]] - x.start[row[i]]; }
-        const bytes = new Uint8Array(cap), len = new Int32Array(n); let o = 0;
-        for (let i = a, j = 0; i < z; i++, j++) { const x = shards.get(sh[i]).cols[c]; let B, s, l; if (x.codes) { const d = x.dict, v = x.codes[row[i]]; B = d.bytes; s = d.off[v]; l = d.off[v + 1] - s; } else { B = x.bytes; s = x.start[row[i]]; l = x.end[row[i]] - s; }
-          if (l < 32) { for (let y = 0; y < l; y++) bytes[o + y] = B[s + y]; } else bytes.set(B.subarray(s, s + l), o); o += l; len[j] = l; }
-        cols.push({ bytes, len }); tr.push(bytes.buffer, len.buffer); }
-      else { const v = new Float64Array(n); for (let i = a, j = 0; i < z; i++, j++) { const x = shards.get(sh[i]).cols[c]; v[j] = (k === 'd' ? x.values : x)[row[i]]; } cols.push(v); tr.push(v.buffer); } }
+  // per column, the owner's shard arrays indexed by shard id, built once per Save: the loops below then never look a shard up per row
+  function colArrays(shards, nc) { const ids = [...shards.keys()], CA = [];
+    for (let c = 0; c < nc; c++) { const first = ids.length ? shards.get(ids[0]).cols[c] : null, k = kindOf(first);
+      if (k === 'n' || k === 'd') { const A = []; for (const id of ids) { const x = shards.get(id).cols[c]; A[id] = k === 'd' ? x.values : x; } CA.push({ k: 'n', A }); }
+      else { const TB = [], TS = [], TE = []; for (const id of ids) { let x = shards.get(id).cols[c]; if (x.codes) { const d = x.dict, n = x.codes.length, st = new Int32Array(n), en = new Int32Array(n); for (let r = 0; r < n; r++) { const v = x.codes[r]; st[r] = d.off[v]; en[r] = d.off[v + 1]; } x = { bytes: d.bytes, start: st, end: en }; } TB[id] = x.bytes; TS[id] = x.start; TE[id] = x.end; } CA.push({ k: 't', TB, TS, TE }); } }
+    return CA; }
+  // number columns go through their own small functions that only ever see Float64Arrays, so the engines keep them on the fast path
+  function gF64(A, sh, row, a, z) { const v = new Float64Array(z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
+  function sF64(v, q, P) { for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; }
+  function gText(C, sh, row, a, z) { const n = z - a, { TB, TS, TE } = C; let cap = 0; for (let i = a; i < z; i++) { const s = sh[i], r = row[i]; cap += TE[s][r] - TS[s][r]; }
+    const bytes = new Uint8Array(cap), len = new Int32Array(n); let o = 0;
+    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], r = row[i], B = TB[s], st = TS[s][r], l = TE[s][r] - st; if (l < 32) { for (let y = 0; y < l; y++) bytes[o + y] = B[st + y]; } else bytes.set(B.subarray(st, st + l), o); o += l; len[j] = l; }
+    return { bytes, len }; }
+  // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
+  function gatherPart(b, a, z, P, sh, row, CA) { const cols = [], tr = [P.buffer];
+    for (const C of CA) { if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
     return { piece: { sid: job ? job.sid : 0, b, P, cols }, tr };
   }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {};
@@ -30,13 +37,13 @@ const RbSave = (() => {
         const start = new Int32Array(n), end = new Int32Array(n); let s = 0; for (let i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; }
         const bytes = new Uint8Array(cap); for (const p of L) { const q = p.cols[c], QB = q.bytes; let x = 0; for (let j = 0; j < p.P.length; j++) { const l = q.len[j], d = start[p.P[j]]; if (l < 32) { for (let y = 0; y < l; y++) bytes[d + y] = QB[x + y]; } else bytes.set(QB.subarray(x, x + l), d); x += l; } }
         o[names[c]] = { bytes, start, end }; }
-      else { const v = new Float64Array(n); for (const p of L) { const q = p.cols[c], P = p.P; for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; } o[names[c]] = k === 'd' ? Object.assign({}, ts[c], { values: v }) : v; } }
+      else { const v = new Float64Array(n); for (const p of L) sF64(v, p.cols[c], p.P); o[names[c]] = k === 'd' ? Object.assign({}, ts[c], { values: v }) : v; } }
     return o;
   }
   // {t:'saveView', sid, nb, plan:{pb,pos,sh,row}, names, kinds, ts, opts} on an owner: gather, send pieces, pack own batches
   function ownerSave(m, shards, post) { job = { sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb }; parts = new Map();
-    const { pb, pos, sh, row } = m.plan, nc = m.names.length;
-    for (let b = 0; b < m.nb; b++) { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, shards, nc); const dst = b % N; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); }
+    const { pb, pos, sh, row } = m.plan, nc = m.names.length, CA = colArrays(shards, nc);
+    for (let b = 0; b < m.nb; b++) { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, CA); const dst = b % N; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); }
     for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
     let mine = 0; for (let b = me; b < m.nb; b += N) mine++; job.mine = mine; job.sent = 0;
     return new Promise((res) => { job.done = res; if (!mine) res(); });   // resolves once this owner's own batches are packed and sent
@@ -49,14 +56,15 @@ const RbSave = (() => {
     for (let r = 0; r < k; r++) { const s = ids[r % ids.length], sh0 = shards.get(s), n = Math.min(sh0.n, BATCH), shv = new Int32Array(n).fill(s), row = new Int32Array(n), P = new Int32Array(n);
       for (let i = 0; i < n; i++) { row[i] = (i * 7919) % sh0.n; P[i] = i; }
       const kinds = sh0.cols.map(kindOf), ts = sh0.cols.map((x) => (x && x.values ? { kind: 'ts', unit: x.unit, fmt: x.fmt } : null));
-      const sv = job; job = null; const { piece } = gatherPart(0, 0, n, P, shv, row, shards, nc); job = sv; await LfcPack.packBlock(assemble([piece], names, kinds, ts), opts); } }
+      const sv = job; job = null; const { piece } = gatherPart(0, 0, n, P, shv, row, colArrays(shards, nc)); job = sv; await LfcPack.packBlock(assemble([piece], names, kinds, ts), opts); } }
   // ---- coordinator side ----
   // order: { O: owner per output row, S: shard id, R: row in shard } (the view's rows in output order); n rows
   // returns the packed batches in order through onBlock(b, r); resolves when all are in
-  function plans(order, n, N) { const nb = Math.ceil(n / BATCH), cnt = Array.from({ length: N }, () => new Int32Array(nb));
-    for (let j = 0; j < n; j++) cnt[order.O[j]][(j / BATCH) | 0]++;
+  // batches: about 16,384 rows, their count a multiple of the owners so each owner packs the same number (taxi Save -5 to -9% in all 3 browsers)
+  function plans(order, n, N) { const nb = N * Math.ceil(n / (N * BATCH)), B = Math.ceil(n / nb), cnt = Array.from({ length: N }, () => new Int32Array(nb));
+    for (let j = 0; j < n; j++) cnt[order.O[j]][(j / B) | 0]++;
     const P = cnt.map((c) => { const pb = new Int32Array(nb + 1); for (let b = 0; b < nb; b++) pb[b + 1] = pb[b] + c[b]; const m = pb[nb]; return { pb, at: pb.slice(0, nb), pos: new Int32Array(m), sh: new Int32Array(m), row: new Int32Array(m) }; });
-    for (let j = 0; j < n; j++) { const p = P[order.O[j]], b = (j / BATCH) | 0, i = p.at[b]++; p.pos[i] = j - b * BATCH; p.sh[i] = order.S[j]; p.row[i] = order.R[j]; }
+    for (let j = 0; j < n; j++) { const p = P[order.O[j]], b = (j / B) | 0, i = p.at[b]++; p.pos[i] = j - b * B; p.sh[i] = order.S[j]; p.row[i] = order.R[j]; }
     return { nb, P };
   }
   // owners: Worker[]; ports must already be wired (wirePorts); colInfo: { names, kinds, ts } from the shard plan
