@@ -11,7 +11,8 @@
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
-  const call = (msg) => new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); });
+  const FR = self.FieldReport ? FieldReport.start({ name: 'lfcp-workbench', version: ($('ver') && $('ver').textContent) || '' }) : null;   /* hidden speed report and error log: five quick taps in the top-left corner (no network) */
+  const call = (msg) => new Promise((resolve) => { const id = 'j' + (++seq), t0 = performance.now(); waiters.set(id, FR ? (r) => { if (r && r.type !== 'error') FR.time(msg.type, performance.now() - t0); resolve(r); } : resolve); worker.postMessage(Object.assign({ id }, msg)); });
   const table = (rows, keys) => rows.length ? '<div class="wrap"><table><thead><tr>' + keys.map((k) => '<th>' + esc(k) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + keys.map((k) => '<td title="' + esc(r[k]) + '">' + esc(r[k]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p>No rows.</p>';
 
   worker.onmessage = (e) => {
