@@ -1,6 +1,6 @@
 // LFCP Workbench rebuild: shard owner. Parses its byte ranges into shards it keeps, packs them at idle, answers queries on its own rows.
 'use strict';
-importScripts('../vendor/lfcp/1.7.2/lfc-pack-format1.js', 'save.js', 'parse.js');
+importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : '1.7.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js');
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
 const packed = new Map(); const packWait = new Map();
 const NaN_ = NaN;
@@ -71,7 +71,7 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
 let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
 async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0; r0 < sh.n; r0 += SUB) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, Math.min(sh.n, r0 + SUB)), Object.assign({}, POPTS, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); const w = packWait.get(id); if (w) { packWait.delete(id); w(out); } }
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
-function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
+function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'parse') {
