@@ -172,10 +172,30 @@ function pairCounts(i1, i2, n2, m, mask, slot, gk, acc, W) {   // two-key counts
   return acc;
 }
 function keyText(sh, c, r) { const k = sh.kind[c], x = sh.cols[c]; if (k === 'text') return cellText(x, r); const v = x[r]; return v !== v ? '' : k === 'ts' ? tsText(v, c) : String(v); }
+// Two label keys (the usual case): every shard's labels are numbered owner-wide first, so all rows count straight into one table: no per-shard groups to merge.
+function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with sums, averages, lowest or highest
+  const A = aggs.length, W = 1 + A * 2, all = [...shards.values()];
+  const one = kc2 < 0; if (!all.every((raw) => raw.kind[kc] === 'dict' && (one || raw.kind[kc2] === 'dict')) || aggs.some((a) => a.fn === 'rate')) return null;
+  const P1 = new Map(), P2 = new Map(), n1 = [], n2 = [], num = (P, names, t) => { let v = P.get(t); if (v === undefined) { v = names.length; names.push(t); P.set(t, v); } return v; };
+  const maps = all.map((raw) => [Int32Array.from(dictStr(raw.cols[kc]), (t) => num(P1, n1, t)), one ? new Int32Array(1) : Int32Array.from(dictStr(raw.cols[kc2]), (t) => num(P2, n2, t))]);
+  if (one) n2.push('');
+  const N2 = n2.length, cells = n1.length * N2; if (cells > 1 << 22) return null;
+  const slot = new Int32Array(cells).fill(-1), gk = []; let acc = new Float64Array(Math.min(cells, 4096) * W);
+  const grow = (gi) => { if ((gi + 1) * W > acc.length) { const a2 = new Float64Array(Math.max(acc.length * 2, (gi + 1) * W)); a2.set(acc); acc = a2; } for (let q = 0; q < A; q++) { const fn = aggs[q].fn; if (fn === 'min') acc[gi * W + 1 + q * 2] = Infinity; else if (fn === 'max') acc[gi * W + 1 + q * 2] = -Infinity; } };
+  all.forEach((raw, k) => { const m = raw.n; let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    const vals = aggs.map((a) => { if (a.fn === 'count') return null; const c = colIdx(a.col); if (raw.kind[c] === 'whole') return raw.cols[c]; const sh = qview(raw); return sh.kind[c] === 'text' ? null : sh.cols[c]; });
+    const r1 = maps[k][0], r2 = maps[k][1]; const gs = pairIndex(raw.cols[kc].codes, one ? new Uint8Array(m) : raw.cols[kc2].codes, r1, r2, N2, m, mask, slot, gk, grow);
+    acc = gs.acc || acc; for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; acc[gs.g[r] * W]++; }
+    aggs.forEach((a, q) => { const y = vals[q]; if (!y) return; const s = 1 + q * 2, fn = a.fn, gg = gs.g; for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; let x; if (y.v) { if (y.nullBits && isNull(y.nullBits, r)) continue; x = y.v[r]; } else x = y[r]; if (x !== x) continue; const o = gg[r] * W + s; if (fn === 'min') { if (x < acc[o]) acc[o] = x; } else if (fn === 'max') { if (x > acc[o]) acc[o] = x; } else acc[o] += x; acc[o + 1]++; } }); });
+  const a1 = new Int32Array(gk.length), a2 = new Int32Array(gk.length); for (let i = 0; i < gk.length; i++) { a1[i] = Math.floor(gk[i] / N2); a2[i] = gk[i] % N2; }
+  if (one) return { keys: Array.from(a1, (i) => n1[i]), flat: acc.slice(0, gk.length * W), W };
+  return { two: 1, n1, n2, a1, a2, flat: acc.slice(0, gk.length * W), W };
+  function pairIndex(c1, c2, r1, r2, N2, m, mask, slot, gk, grow) { const g = new Int32Array(m); for (let r = 0; r < m; r++) { if (mask !== null && mask[r] === 0) continue; const pk = r1[c1[r]] * N2 + r2[c2[r]]; let gi = slot[pk]; if (gi < 0) { gi = gk.length; gk.push(pk); slot[pk] = gi; grow(gi); } g[r] = gi; } return { g, acc }; }
+}
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 2); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 2] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 2] = -Infinity; } return g; };
-  const kc2 = key2 != null ? colIdx(key2) : -1; const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
+  const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
