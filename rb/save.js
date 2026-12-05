@@ -130,10 +130,15 @@ const RbSave = (() => {
   const MIN_PACK = /packrows(\d+)/.test(self.location.hash) ? +/packrows(\d+)/.exec(self.location.hash)[1] : 65536;
   const PFIX = /packers=(\d+)/.test(self.location.hash) ? +/packers=(\d+)/.exec(self.location.hash)[1] : 0;
   function packersFor(n, N) { if (PFIX) return Math.max(1, Math.min(N, PFIX)); const half = Math.max(2, (N + 1) >> 1); return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), half)))); }
-  function plans(order, n, N) { const NP = packersFor(n, N), nb = NP * Math.ceil(n / (NP * BATCH)), B = Math.ceil(n / nb), cnt = Array.from({ length: N }, () => new Int32Array(nb));
-    for (let j = 0; j < n; j++) cnt[order.O[j]][(j / B) | 0]++;
+  // each packer's first batch of a big view is small (Firefox 158, 10x taxi: the first packBlock call on a 131K-row batch took 0.65-1.4 s, Save 3.1 -> 2.7 s; Chromium and WebKitGTK level)
+  const FS = /nofirstsmall/.test(self.location.hash) ? 0 : /firstsmall=(\d+)/.test(self.location.hash) ? +/firstsmall=(\d+)/.exec(self.location.hash)[1] : 16384;
+  function plans(order, n, N) { const NP = packersFor(n, N); let bnd;
+    if (FS && n >= 4 * NP * BATCH) { const rest = n - NP * FS, nr = NP * Math.ceil(rest / (NP * BATCH)), B = Math.ceil(rest / nr); bnd = [0]; for (let k = 1; k <= NP; k++) bnd.push(k * FS); for (let k = 1; k <= nr; k++) bnd.push(Math.min(n, NP * FS + k * B)); }
+    else { const nb0 = NP * Math.ceil(n / (NP * BATCH)), B = Math.ceil(n / nb0); bnd = []; for (let k = 0; k <= nb0; k++) bnd.push(Math.min(n, k * B)); }
+    const nb = bnd.length - 1, cnt = Array.from({ length: N }, () => new Int32Array(nb));
+    for (let j = 0, b = 0; j < n; j++) { while (j >= bnd[b + 1]) b++; cnt[order.O[j]][b]++; }
     const P = cnt.map((c) => { const pb = new Int32Array(nb + 1); for (let b = 0; b < nb; b++) pb[b + 1] = pb[b] + c[b]; const m = pb[nb]; return { pb, at: pb.slice(0, nb), pos: new Int32Array(m), sh: new Int32Array(m), row: new Int32Array(m) }; });
-    for (let j = 0; j < n; j++) { const p = P[order.O[j]], b = (j / B) | 0, i = p.at[b]++; p.pos[i] = j - b * B; p.sh[i] = order.S[j]; p.row[i] = order.R[j]; }
+    for (let j = 0, b = 0; j < n; j++) { while (j >= bnd[b + 1]) b++; const p = P[order.O[j]], i = p.at[b]++; p.pos[i] = j - bnd[b]; p.sh[i] = order.S[j]; p.row[i] = order.R[j]; }
     return { nb, P };
   }
   // owners: Worker[]; ports must already be wired (wirePorts); colInfo: { names, kinds, ts } from the shard plan
