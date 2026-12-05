@@ -1,0 +1,208 @@
+<!doctype html><meta charset="utf-8"><title>Rebuild self-test: what users get</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px}td{padding:2px 8px;vertical-align:top}.ok{color:#176}.bad{color:#b00;font-weight:600}</style>
+<h1>Rebuild self-test: what users get</h1>
+<p id="st">Running. The same steps run on the current engine and on the rebuilt one; every answer must be identical.</p>
+<table id="t"></table>
+<script src="test-user-files.js"></script>
+<script type="module">
+// Opens the rebuilt engine (rb/worker.js) and the current engine (app/worker.js) side by side and does what a user does:
+// import, read every cell, scroll, filter, sort, summarize (one and two keys), add columns, Save and open the saved file again.
+// Each check passes only when the rebuild gives exactly the current engine's answer (and, where the answer is known, the right one).
+// Query: data=URL of a CSV to use instead of the built-in messy file; lines=N keeps its first N lines. post=1 sends results to /post (test runners).
+const q = new URLSearchParams(location.search), POST = q.get('post') === '1';
+const post = (o) => POST ? fetch('/post', { method: 'POST', body: JSON.stringify(o) }).catch(() => {}) : null;
+const live = q.get('live') || '../app/worker.js', rebuild = q.get('rb') || 'worker.js';
+const SKIP = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 'tmark', 'imported']);
+
+function engine(url) {
+  const w = new Worker(url); let seq = 0; const wait = new Map(); const errs = [];
+  w.onerror = (e) => errs.push(e.message);
+  w.onmessage = (e) => { const m = e.data || {}; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'cancelled') return; wait.delete(m.id); g.r(m); };
+  const call = (m, ms = 120000) => new Promise((r) => { const id = 'u' + (++seq); const t = setTimeout(() => { wait.delete(id); r({ type: 'error', message: 'no answer in ' + ms / 1000 + ' s to ' + m.type }); }, ms); wait.set(id, { imp: m.type === 'import', r: (x) => { clearTimeout(t); r(x); } }); w.postMessage(Object.assign({ id }, m)); });
+  return { call, errs, end: () => w.terminate(), next: () => 'u' + (seq + 1), post: (m) => w.postMessage(m) };
+}
+
+// The built-in file: the same messy CSV as the app's own self-test (blank lines, empty names and scores, quoted cells with line breaks and quote marks), plus a label column.
+function messy() {
+  const L = ['id,name,score,when,note,shop\r\n'];
+  for (let i = 0; i < 20000; i++) {
+    if (i === 5 || i % 997 === 0) L.push('\r\n');
+    L.push(`${i},${i < 2 ? '' : 'name ' + 'x'.repeat(i % 23)},${i % 7 ? (i % 100) + '.5' : ''},2026-11-${String(1 + i % 28).padStart(2, '0')},${i === 0 ? '' : i % 50 === 0 ? '"multi\nline, ""quoted"""' : 'note ' + i},${['North', 'South', 'East', 'West', 'Café'][i % 5]}\r\n`);
+  }
+  return new File(L, 'selftest.csv', { type: 'text/csv' });
+}
+async function given() {
+  if (!q.get('data')) return messy();
+  let t = await (await fetch(q.get('data'))).arrayBuffer(); const n = +(q.get('lines') || 0);
+  if (n) { const u = new Uint8Array(t); let k = 0, i = 0; for (; i < u.length && k < n; i++) if (u[i] === 10) k++; t = t.slice(0, i); }
+  return new File([t], q.get('data').split('/').pop(), { type: 'text/csv' });
+}
+
+const text = async (r) => r && r.blob ? await r.blob.text() : '(' + (r && (r.message || r.type)) + ')';
+const cols = (d) => JSON.stringify(d.columns.map((c) => [c.name, c.type]));   // how many decimals a column keeps inside is each engine's own business; the cells are checked below
+const grp = (r) => r.type === 'grouped' ? JSON.stringify([r.headers, r.rows, r.groups, r.rowsUsed]) : '(' + r.message + ')';
+
+// Everything a user can see, in order. Returns name -> answer (strings, so they compare exactly).
+async function walk(url, file) {
+  const E = engine(url), A = {}, c = E.call;
+  const imp = await c({ type: 'import', file, delimiter: 'auto' });
+  A.imported = imp.type; if (imp.type !== 'done') { A.err = imp.message; E.end(); return A; }
+  const d = imp.dataset; A.rows = String(d.rows); A.columns = cols(d); A.names = d.columns.map((x) => x.name);
+  await c({ type: 'open', name: d.name });
+  const nm = A.names, id = nm[0], score = nm.find((n) => /score|amount|fare|price|total/i.test(n)) || nm[2] || nm[1], key = nm.find((n) => /shop|country|vendor|payment/i.test(n)) || nm[1], key2 = nm.find((n, i) => i > 0 && n !== key && n !== score) || nm[1];
+  A.picked = [id, score, key, key2].join(', ');
+  A.all = await text(await c({ type: 'export', delim: ',', bom: false }));
+  const pg = async (s, n) => { const r = await c({ type: 'page', start: s, count: n }); return r.rows ? JSON.stringify([r.start, r.rows]) : '(' + r.message + ')'; };
+  A.page0 = await pg(0, 60); A.pageMid = await pg(Math.floor(d.rows * 0.75), 40); A.pageEnd = await pg(Math.max(0, d.rows - 30), 30);
+  const view = async (filters, sort) => { const r = await c({ type: 'query', filters, sort }); if (r.type === 'error') return '(' + r.message + ')'; const er = Object.values(r.errors || {}).filter(Boolean); if (er.length) return '(' + er.join('; ') + ')'; return r.count + '\n' + await pg(0, 25) + '\n' + await text(await c({ type: 'export', delim: ',', bom: false })); };
+  A.filterNum = await view({ [id]: '>=' + (d.rows - 10) }, null);
+  A.filterRange = await view({ [id]: '>=' + Math.floor(d.rows / 2) }, null);
+  A.filterContains = await view({ [nm[4] || nm[1]]: 'multi' }, null);
+  A.filterEquals = await view({ [key]: '=' + (await c({ type: 'page', start: 3, count: 1 })).rows[0][nm.indexOf(key)] }, null);
+  A.filterEmpty = await view({ [score]: '=' }, null);
+  A.filterBad = await view({ [id]: '>=abc' }, null);
+  A.sortNumDown = await view({}, { col: score, dir: 'desc' });
+  A.sortNumUp = await view({}, { col: score, dir: 'asc' });
+  A.sortText = await view({}, { col: key2, dir: 'asc' });
+  A.filterSort = await view({ [id]: '>=' + Math.floor(d.rows / 3) }, { col: key, dir: 'desc' });
+  const g = async (k, aggs, filters, k2) => grp(await c({ type: 'groupby', key: k, key2: k2, aggs, filters: filters || {} }));
+  A.sumCount = await g(key, [{ fn: 'count' }]);
+  A.sumAvg = await g(key, [{ fn: 'count' }, { fn: 'avg', col: score }]);
+  A.sumMin = await g(key, [{ fn: 'count' }, { fn: 'min', col: score }]); A.sumMax = await g(key, [{ fn: 'count' }, { fn: 'max', col: score }]); A.sumSum = await g(key, [{ fn: 'count' }, { fn: 'sum', col: score }]);
+  A.sumFiltered = await g(key, [{ fn: 'count' }, { fn: 'avg', col: score }], { [id]: '>=' + Math.floor(d.rows / 2) });
+  A.sumTwoKeys = await g(key, [{ fn: 'count' }], null, key2);
+  A.sumTwoKeysAvg = await g(key, [{ fn: 'count' }, { fn: 'avg', col: score }], null, key2);
+  A.sumAgain = await g(key, [{ fn: 'count' }]);
+  const sv = await c({ type: 'exportSummary' }); A.saveSummary = sv.type === 'error' ? '(' + sv.message + ')' : [sv.type, typeof sv.name, sv.rows].join(' ');   // the file's bytes carry its own name; its cells are checked when it is opened at the end
+  const dateCol = nm.find((n) => /when|date|time/i.test(n));
+  const dv = async (source, fn, name) => { const r = await c({ type: 'derive', source, fn, name }); return r.type === 'error' ? '(' + r.message + ')' : JSON.stringify(r.columns.map((x) => [x.name, x.type])); };
+  A.addColumns = (dateCol ? await dv(dateCol, 'day', 'u_day') : '') + await dv(key2, 'length', 'u_len') + await dv(key, 'upper', 'u_up');
+  await c({ type: 'query', filters: {}, sort: null });
+  A.addedCells = await text(await c({ type: 'export', delim: ',', bom: false }));
+  A.sumOnAdded = await g('u_up', [{ fn: 'count' }, { fn: 'avg', col: 'u_len' }]);
+  A.filterOnAdded = await view({ u_len: '>=10' }, { col: 'u_len', dir: 'desc' });
+  await c({ type: 'query', filters: {}, sort: null });
+  { const x = await c({ type: 'export', delim: ',', bom: true }), u = x.blob ? new Uint8Array(await x.blob.arrayBuffer()) : new Uint8Array(0); A.excelExport = (u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF ? 'BOM ' : 'no BOM ') + (new TextDecoder().decode(u) === A.addedCells ? 'same cells' : 'different cells'); }
+  const save = await c({ type: 'exportLfcp' });
+  A.saveRows = save.type === 'error' ? '(' + save.message + ')' : String(save.rows);
+  A.saveName = save.type + ' ' + typeof save.name;
+  const by = []; const reo = async (nm) => { const r = await c({ type: 'open', name: nm }); if (r.type === 'error') return '(' + r.message + ')'; by.push(r.rebuild ? 'rebuild' : 'current engine'); await c({ type: 'query', filters: {}, sort: null }); return text(await c({ type: 'export', delim: ',', bom: false })); };   // a saved file is opened from the list kept in this browser, as a user does
+  await new Promise((r) => setTimeout(r, 1500));   // Save keeps its file just after answering
+  A.saveReopened = save.name ? await reo(save.name) : '(no name)';
+  A.summaryReopened = sv.name ? await reo(sv.name) : '(no name)';
+  A.reopenedBy = by.join(', ');
+  A.saveSame = A.saveReopened === A.addedCells ? 'every cell back' : 'cells differ';
+  A.workerErrors = E.errs.join('; ');
+  E.end(); return A;
+}
+// The built-in file's true answers (independent of either engine).
+function truth(A) {
+  if (q.get('data')) return {};
+  return { rows: A.rows === '20000', filterNum: /^10\n/.test(A.filterNum || ''), filterRange: /^10000\n/.test(A.filterRange || ''), filterContains: /^399\n/.test(A.filterContains || ''), filterBad: /^\(/.test(A.filterBad || ''), saveSame: A.saveSame === 'every cell back', excelExport: A.excelExport === 'BOM same cells', reopenedBy: A.reopenedBy === (/rbopen/.test(rebuild) || !(navigator.storage && navigator.storage.getDirectory) ? 'rebuild, rebuild' : 'current engine, current engine'), sumAvg: sumOk(A.sumAvg, 'avg'), sumMin: sumOk(A.sumMin, 'min'), sumMax: sumOk(A.sumMax, 'max'), sumSum: sumOk(A.sumSum, 'sum'), sumFiltered: sumOk(A.sumFiltered, 'avg', 10000), sumTwoKeysAvg: sumOk(A.sumTwoKeysAvg, 'avg', 0, true) };
+}
+// Count and score per group, worked out from the generator itself (optionally only rows with id >= from, optionally by shop and name), compared to 1 part in 10,000
+function sumOk(got, fn, from, two) {
+  let r; try { r = JSON.parse(got)[1]; } catch { return false; }
+  const S = {}; for (let i = from || 0; i < 20000; i++) { const k = ['North', 'South', 'East', 'West', 'Caf\u00e9'][i % 5] + (two ? '\0' + (i < 2 ? '' : 'name ' + 'x'.repeat(i % 23)) : ''), o = S[k] ||= { n: 0, c: 0, s: 0, lo: Infinity, hi: -Infinity }; o.n++; if (i % 7) { const v = (i % 100) + 0.5; o.c++; o.s += v; o.lo = Math.min(o.lo, v); o.hi = Math.max(o.hi, v); } }
+  return r.length === Object.keys(S).length && r.every((x) => { const o = S[two ? x[0] + '\0' + x[1] : x[0]], n = x[two ? 2 : 1], v = x[two ? 3 : 2]; if (!o) return false; if (!o.c) return +n === o.n && (v === '' || v == null);   /* a group with no scores has no average */ const want = fn === 'avg' ? o.s / o.c : fn === 'min' ? o.lo : fn === 'max' ? o.hi : o.s; return +n === o.n && Math.abs(+v - want) < 1e-4 * Math.max(1, Math.abs(want)); });
+}
+
+
+// The app's own self-test files that test something a user sees (other file kinds, awkward text, short and bad rows, fixed width, cancel), each opened in both engines and exported.
+// Answer per file: the import result, row count, column names and types, then every cell as CSV (or the error message).
+async function small(url) {
+  const F = await self.userTestFiles(), E = engine(url), A = {};
+  const plain = []; for (let i = 0; i < 6000; i++) plain.push(i + ',row ' + i + ',' + (i % 9) + '.25\r\n');
+  const pv = []; for (let i = 0; i < 3000; i++) pv.push('en ' + (i % 50 === 0 ? '"Foo_' + i + '"_Bar' : i % 70 === 0 ? '"Stray_' + i : 'Page_' + i) + ' ' + (i % 900) + ' ' + (i % 7));
+  const sv = ['project title views bytes']; for (let i = 0; i < 4000; i++) sv.push('en ' + (i % 40 === 0 ? '"Foo_' + i : i % 55 === 0 ? 'Bar_' + i + '"' : 'Page_' + i) + ' ' + (i % 900) + ' ' + (i % 7)); sv.splice(2000, 0, 'en Short', '');
+  const ws = ['Zoë', '日本語', '😀 smile', 'abc', '', 'éclair', 'x'], dl = ['id,title']; for (let i = 0; i < 400; i++) dl.push(i + ',' + ws[i % ws.length]);
+  const fw = ['id   name        score', '1    Ann Lee     10.5', '2    Bob         7', '3    Cy Young    8.25', '4    Di          9', '5    Ed Norton   6'].join('\n') + '\n';
+  const mixed = ['id,name,score\r\n', ...plain]; mixed[4501] = '007,row 4500,0.25\r\n';
+  const midShort = ['id,name,score\r\n', ...plain]; midShort[4001] = '4000,only two\r\n';
+  const badRows = ['a,b']; for (let i = 0; i < 24; i++) badRows.push(i % 2 ? '3' : '1,2');
+  const cases = [
+    ['weird', ['id,__proto__,1,"a""b",note\r\n1,x,2,y,"back\\slash"\r\n2,x,3,y,"tab\there"\r\n3,é,4,y,"😀   end"\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n'], 'weird.csv'],
+    ['short1', ['a,b\r\n1,2\r\n3\r\n'], 'short.csv'], ['midShort', midShort, 'plainbad.csv'], ['mixed', mixed, 'mixed.csv'],
+    ['views', [pv.join('\n') + '\n'], 'views.txt'], ['views2', [pv.join('\n') + '\nen Short 5\n'], 'views2.txt'], ['views3', [sv.join('\n') + '\n'], 'views3.txt'],
+    ['derive', [dl.join('\n') + '\n'], 'derive-bytes.csv'], ['fwGuess', [fw], 'fw.txt'], ['fwTyped', [fw], 'fw2.txt', { delimiter: 'fixed', widths: '5,12' }],
+    ['dbf', [F.dbfBytes], 'tiny.dbf'], ['dta', [F.dtaBytes], 'tiny.dta'], ['xls', [F.xlsBytes], 'tiny.xls'], ['xlsb', [F.xlbBytes], 'tiny.xlsb'], ['xlsm', [F.xlmBytes], 'tiny.xlsm'],
+    ['pqBrotli', [F.pqbBytes], 'tiny-brotli.parquet'], ['arrowLz4', [F.arwBytes], 'tiny-nc.arrow'], ['arrowZstd', [F.zsBytes], 'zstd.arrows'], ['mostlyBad', [badRows.join('\r\n') + '\r\n'], 'bad.csv'],
+  ];
+  for (const [k, parts, name, opt] of cases) {
+    const r = await E.call(Object.assign({ type: 'import', file: new File(parts, name), delimiter: 'auto' }, opt || {}));
+    if (r.type !== 'done') { A[k] = { type: r.type, message: r.message || '' }; continue; }
+    const d = r.dataset; await E.call({ type: 'open', name: d.name });
+    if (k === 'derive') { await E.call({ type: 'derive', source: 'title', fn: 'first', name: 'f1' }); await E.call({ type: 'derive', source: 'title', fn: 'length', name: 'n1' }); }
+    await E.call({ type: 'query', filters: {}, sort: null });
+    const x = await E.call({ type: 'export', delim: ',', bom: false });
+    A[k] = { type: 'done', rows: d.rows, cols: d.columns.map((c) => c.name + ':' + c.type).join(','), csv: x.blob ? await x.blob.text() : '(' + x.message + ')' };
+    if (k === 'derive') { const pg = await E.call({ type: 'page', start: 0, count: 400 }); A[k].firstLen = pg.rows ? pg.rows.every((row, i) => { const t = ws[i % ws.length]; return String(row[2] ?? '') === ([...t][0] || '') && String(row[3]) === String(t.length); }) : false; }
+  }
+  { const id = E.next(), p = E.call({ type: 'import', file: messy(), delimiter: ',' }); E.post({ type: 'cancel', id }); const c = await p; A.cancel = { type: c.type }; }
+  E.end(); return A;
+}
+const SMALL = {   // what a user must see for each file (the app's own self-test expectations)
+  weird: ['awkward text and column names are read back exactly', (a) => a.rows === 4 && a.csv === 'id,__proto__,1,"a""b",note\r\n1,x,2,y,back\\slash\r\n2,x,3,y,tab\there\r\n3,\u00e9,4,y,\ud83d\ude00 \u2028 end\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n', 1],   // exact text: the current engine loses the __proto__ column's cells
+  short1: ['a file with one short row is tidied and imported', (a) => a.rows === 2],
+  midShort: ['a short row in the middle of a long file is tidied and imported', (a) => a.rows === 6000],
+  mixed: ['a text-like cell ("007") in a number column keeps that column as text', (a) => a.rows === 6000 && a.csv.includes('\n007,row 4500,')],
+  views: ['space-separated rows with quote marks in the titles import every row', (a) => a.rows === 2999],
+  views2: ['the same list with a short row at the end imports', (a) => a.rows === 3000],
+  views3: ['a big space-separated list with plain quote marks, a short row and a blank line is read as it is', (a) => a.rows === 4001 && a.csv.includes('Foo_0') && a.csv.includes('Bar_55')],
+  derive: ['first letter and length are right for accents, CJK and emoji', (a) => a.firstLen === true, 1],   // the first letter of an emoji is the whole emoji (the current engine gives half of it)
+  fwGuess: ['fixed-width text is guessed', (a) => a.rows === 5],
+  fwTyped: ['typed widths with Delimiter set to Fixed width', (a) => a.rows === 5],
+  dbf: ['a dBase file is read, deleted rows skipped', (a) => a.rows === 2 && /^id:[a-z]+,name:/.test(a.cols)],
+  dta: ['a Stata file is read, missing values left empty', (a) => a.rows === 2 && /^id:[a-z]+,name:/.test(a.cols)],
+  xls: ['an old Excel (.xls) file is read, with its date column as dates', (a) => a.rows === 2 && /:integer,[^,]*:string,[^,]*:date$/.test(a.cols)],
+  xlsb: ['an Excel binary (.xlsb) file is read, with its date column as dates', (a) => a.rows === 2 && /:integer,[^,]*:string,[^,]*:date$/.test(a.cols)],
+  xlsm: ['an Excel macro-enabled (.xlsm) file is read, with its date column as dates', (a) => a.rows === 2 && /:integer,[^,]*:string,[^,]*:date$/.test(a.cols)],
+  pqBrotli: ['a Parquet file with BROTLI pages is read', (a) => a.rows === 200 && /^id:[a-z]+,name:[a-z]+,score:[a-z]+$/.test(a.cols)],
+  arrowLz4: ['an Arrow file with LZ4 buffers, nulls, a dictionary column and timestamps is read', (a) => a.rows === 300],
+  arrowZstd: ['an Arrow file compressed with ZSTD is read', (a) => a.rows === 4],
+  mostlyBad: ['a file that is mostly bad rows stops the import and names its line', (a) => a.type === 'error' && /Line 3/.test(a.message)],
+  cancel: ['cancel stops the import', (a) => a.type === 'cancelled'],
+};
+const LABEL = {
+  imported: 'import finishes', rows: 'row count', columns: 'column names and types', all: 'every cell read back (whole table exported)',
+  page0: 'first rows shown', pageMid: 'scrolling to three quarters shows the right rows', pageEnd: 'scrolling to the end shows the last rows',
+  filterNum: 'number filter finds the last 10 rows', filterRange: 'range filter keeps half the rows', filterContains: 'text filter (contains) finds the quoted multi-line notes',
+  filterEquals: 'equals filter on a label', filterEmpty: 'filter for empty cells', filterBad: 'a bad filter shows a message',
+  sortNumDown: 'sort numbers high to low (empty last)', sortNumUp: 'sort numbers low to high', sortText: 'sort by a text column', filterSort: 'filter and sort together',
+  sumCount: 'summary: count by label', sumAvg: 'summary: count and average', sumMin: 'summary: lowest', sumMax: 'summary: highest', sumSum: 'summary: sum', sumFiltered: 'summary with a filter',
+  sumTwoKeys: 'summary by two keys', sumTwoKeysAvg: 'summary by two keys with average', sumAgain: 'the same summary asked again',
+  saveSummary: 'Save summary', summaryReopened: 'saved summary opens with the same cells', addColumns: 'add columns (day, length, capitals)', addedCells: 'added columns: every cell',
+  sumOnAdded: 'summary on added columns', filterOnAdded: 'filter and sort on an added column', excelExport: 'Excel-friendly export has the byte-order mark and the same cells',
+  saveRows: 'Save writes every row', saveName: 'Save answers with a file name (the download is named from it)', saveReopened: 'saved file opens with the same cells as the current engine', saveSame: 'saved file gives back every cell, added columns included', workerErrors: 'no errors inside the engine', reopenedBy: 'saved files open in the right engine (the rebuild: saves kept in this tab, or every save with #rbopen)', crossOpen: 'a dataset the current app saved opens through the rebuild with the same cells',
+};
+const t0 = performance.now(), file = await given();
+const L = await walk(live, file), R = await walk(rebuild, file), T = truth(R), out = [];
+// A dataset the current app saved in this browser opens in the rebuild with the same cells (only where there is browser storage: without it each engine keeps its own saves)
+if (navigator.storage && navigator.storage.getDirectory) {
+  const E1 = engine(live), r1 = await E1.call({ type: 'import', file, delimiter: 'auto' }); let t1 = '', t2 = '', by = '';
+  if (r1.type === 'done') { await E1.call({ type: 'open', name: r1.dataset.name }); t1 = await text(await E1.call({ type: 'export', delim: ',', bom: false })); const E2 = engine(rebuild), o = await E2.call({ type: 'open', name: r1.dataset.name }); by = o.rebuild ? 'rebuild' : 'current engine'; t2 = await text(await E2.call({ type: 'export', delim: ',', bom: false })); E2.end(); }
+  E1.end(); L.crossOpen = R.crossOpen = 'x'; T.crossOpen = !!t1 && t1 === t2 && by === (/rbopen/.test(rebuild) ? 'rebuild' : 'current engine'); if (!T.crossOpen) R.crossOpen = by + ': ' + (t1 === t2 ? 'same cells' : 'cells differ' + firstDiff(t1, t2));
+}
+const liveWrong = [];
+for (const k of Object.keys(LABEL)) {
+  if (!(k in L) && !(k in R)) continue;
+  const same = L[k] === R[k] || k === 'reopenedBy' || k === 'crossOpen', known = k in T, ok = (known ? T[k] : same) && !(k === 'imported' && R[k] !== 'done');
+  const why = known && !T[k] ? 'rebuild gives the wrong answer' + (same ? ' (so does the current engine)' : '') + (typeof R[k] === 'string' ? ': ' + R[k].slice(0, 160) : '')
+    : !known && !same ? 'rebuild differs from the current engine' + (typeof R[k] === 'string' && typeof L[k] === 'string' ? firstDiff(L[k], R[k]) : '')
+    : known && !same ? 'right; the current engine gives a different (wrong) answer' + firstDiff(L[k], R[k]) : '';
+  if (ok && why) liveWrong.push(LABEL[k]);
+  out.push({ name: LABEL[k], ok, why });
+}
+const LS = await small(live), RS = await small(rebuild);
+for (const [k, [name, want, exact]] of Object.entries(SMALL)) {
+  const l = LS[k] || {}, r = RS[k] || {}, same = JSON.stringify(l) === JSON.stringify(r), right = (() => { try { return !!want(r); } catch { return false; } })();
+  const why = !right ? 'rebuild gives the wrong answer: ' + JSON.stringify(r).slice(0, 200) + (same ? ' (so does the current engine)' : '') : !same ? 'right, but differs from the current engine' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : '';
+  out.push({ name, ok: right && (same || !!exact), why: right && !same && exact ? 'right; the current engine differs' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : why });
+}
+function firstDiff(a, b) { let i = 0; while (i < a.length && a[i] === b[i]) i++; return ' at character ' + i + ': current ' + JSON.stringify(a.slice(Math.max(0, i - 20), i + 40)) + ' rebuild ' + JSON.stringify(b.slice(Math.max(0, i - 20), i + 40)); }
+const pass = out.every((x) => x.ok), ms = Math.round(performance.now() - t0);
+document.getElementById('st').textContent = (pass ? 'PASS' : 'FAIL') + ': ' + out.filter((x) => x.ok).length + ' of ' + out.length + ' checks (' + ms + ' ms, file ' + file.name + ', columns used: ' + R.picked + ').';
+document.getElementById('t').innerHTML = out.map((x) => '<tr><td class="' + (x.ok ? 'ok' : 'bad') + '">' + (x.ok ? 'ok' : 'FAIL') + '</td><td>' + x.name + '</td><td>' + (x.why || '').replace(/</g, '&lt;') + '</td></tr>').join('');
+window.__res = { pass, out, ms, liveWrong };
+await post({ pass, ms, rows: R.rows, n: out.length, failed: out.filter((x) => !x.ok), liveWrong: out.filter((x) => x.ok && x.why) }); await post({ END: 1 });
+</script>
