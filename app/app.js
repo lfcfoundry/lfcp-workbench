@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const $ = (id) => document.getElementById(id);
-  const worker = new Worker(/[?&]engine=rebuild/.test(location.search) ? '../rb/worker.js' : (window.__WORKER_URL || './worker.js'));   // engine=rebuild: the rebuilt engine (rb/), still being built
+  const worker = new Worker(/[?&]engine=rebuild/.test(location.search) ? '../rb/worker.js' + location.hash : (window.__WORKER_URL || './worker.js'));   // engine=rebuild: the rebuilt engine (rb/), still being built
   if (window.__WORKER_URL) {   // a page opened from a file has an opaque origin, where a worker cannot start its own helpers: the worker asks, the page starts them and hands over ports (see mkWorker in worker.js)
     const hs = new Map(); let hid = 0;
     const spawn = (k) => { const ids = [], ports = []; for (let i = 0; i < k; i++) { const h = new Worker(window.__WORKER_URL), ch = new MessageChannel(), id = ++hid; h.postMessage({ type: 'attachPort', port: ch.port1 }, [ch.port1]); hs.set(id, h); ids.push(id); ports.push(ch.port2); } worker.postMessage({ type: 'ports', ids, ports }, ports); };
