@@ -6,7 +6,7 @@
 // e-commerce 129,330 rows 118-138 / 91-99 / 100-151. Owners must be warm: run RbSave.warm at idle after parsing (cold: 320-370 ms).
 'use strict';
 const RbSave = (() => {
-  const BATCH = 131072, TD = new TextDecoder('latin1'); const NORAW = /noraw/.test((self.location && self.location.hash) || ''); const NOCREF = /nocref/.test((self.location && self.location.hash) || '');
+  const BATCH = 131072, TD = new TextDecoder('latin1'); const NORAW = /noraw/.test((self.location && self.location.hash) || ''); const NOCREF = /nocref/.test((self.location && self.location.hash) || ''); const NOROUND = /noround/.test((self.location && self.location.hash) || ''); const NOWIN = /nowin/.test((self.location && self.location.hash) || '');
   // ---- column access (shard column -> value kind) ----
   const kindOf = (col) => ArrayBuffer.isView(col) ? 'n' : col && col.values ? 'd' : col && col.codes ? 'c' : 't';
   // ---- owner side ----
@@ -97,15 +97,20 @@ const RbSave = (() => {
   // {t:'saveView', sid, nb, plan:{pb,pos,sh,row}, names, kinds, ts, opts} on an owner: gather, send pieces, pack own batches
   function ownerSave(m, shards, post, raw) { const GS = (performance.timeOrigin + performance.now()); job = { np: m.np || N, GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb }; parts = new Map();
     const { pb, pos, sh, row } = m.plan, nc = m.names.length, CA = colArrays(shards, nc, raw); if (/zprof/.test(self.location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 2, me, colArraysMs: Math.round(performance.timeOrigin + performance.now() - GS), kinds: CA.map((C) => C.k).join('') }) });
-    for (let b = 0; b < m.nb; b++) { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, CA); const dst = b % job.np; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); }
-    job.GE = (performance.timeOrigin + performance.now());
-    for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
-    let mine = 0; for (let b = me; b < m.nb; b += job.np) mine++; job.mine = mine; job.sent = 0;
-    return new Promise((res) => { job.done = res; if (!mine) res(); });   // resolves once this owner's own batches are packed and sent
+    const one = (b) => { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, CA); const dst = b % job.np; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); };
+    if (NOROUND) { for (let b = 0; b < m.nb; b++) one(b); job.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
+      let mine = 0; for (let b = me; b < m.nb; b += job.np) mine++; job.mine = mine; job.sent = 0; return new Promise((res) => { job.done = res; if (!mine) res(); }); }
+    // collect one round of batches (one per packing helper), then let this owner pack what is complete before collecting more: Save holds about a round of pieces, not the whole view
+    // (30x taxi Chromium: memory Save adds 1.26 -> 0.78 GB with the compact-shard read; time level)
+    const jb = job; jb.sent = 0;
+    return (async () => { const W = 2 * jb.np; for (let b = 0; b < m.nb; b++) { while (!NOWIN && (jb.acks || 0) < b + 1 - W) await new Promise((r) => { jb.wake = r; }); one(b); if ((b + 1) % jb.np === 0 && b + 1 < m.nb) { await new Promise((r) => setTimeout(r, 0)); await packing; } }
+      jb.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === jb.sid) onPiece(p);
+      let mine = 0; for (let b = me; b < m.nb; b += jb.np) mine++; jb.mine = mine; return new Promise((res) => { jb.done = res; if (!mine || jb.sent === mine) res(); }); })();   // resolves once this owner's own batches are packed and sent
   }
   const early = [];
-  function onPiece(p) { if (!job || p.sid !== job.sid) { early.push(p); return; } let L = parts.get(p.b); if (!L) parts.set(p.b, L = []); L.push(p);
-    if (L.length === N) { parts.delete(p.b); const j = job; packing = packing.then(async () => { const t0 = performance.now(), z0 = globalThis.__ZT || 0; const o = assemble(L, j.names, j.kinds, j.ts); const t1 = performance.now(); let r; try { r = await LfcPack.packBlock(o, packOpts(j.opts, o)); if (/zprof/.test(self.location.hash)) { const t2 = performance.now(); fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, me, gs: j.GS, ge: j.GE, ps: performance.timeOrigin + t0, pe: performance.timeOrigin + t2, b: p.b, asm: Math.round(t1 - t0), pack: Math.round(t2 - t1), zstd: Math.round((globalThis.__ZT || 0) - z0) }) }); } } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } j.post({ t: 'svPacked', sid: j.sid, b: p.b, r }, [r.buffer]); if (++j.sent === j.mine && j.done) j.done(); }); } }
+  function onAck(sid) { if (!job || job.sid !== sid) return; job.acks = (job.acks || 0) + 1; const w = job.wake; if (w) { job.wake = null; w(); } }
+  function onPiece(p) { if (p.ack) { onAck(p.sid); return; } if (!job || p.sid !== job.sid) { early.push(p); return; } let L = parts.get(p.b); if (!L) parts.set(p.b, L = []); L.push(p);
+    if (L.length === N) { parts.delete(p.b); const j = job; packing = packing.then(async () => { const t0 = performance.now(), z0 = globalThis.__ZT || 0; const o = assemble(L, j.names, j.kinds, j.ts); const t1 = performance.now(); let r; try { r = await LfcPack.packBlock(o, packOpts(j.opts, o)); if (/zprof/.test(self.location.hash)) { const t2 = performance.now(); fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, me, gs: j.GS, ge: j.GE, ps: performance.timeOrigin + t0, pe: performance.timeOrigin + t2, b: p.b, asm: Math.round(t1 - t0), pack: Math.round(t2 - t1), zstd: Math.round((globalThis.__ZT || 0) - z0) }) }); } } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } j.post({ t: 'svPacked', sid: j.sid, b: p.b, r }, [r.buffer]); for (const q of ports) if (q) q.postMessage({ ack: 1, sid: j.sid, b: p.b }); onAck(j.sid); if (++j.sent === j.mine && j.done) j.done(); }); } }
   // idle warm-up after parsing: gather, assemble and pack real batches of this owner's own rows (makes Save's code hot; ~3 batches)
   async function warm(shards, names, opts, k = 3, raw) { const ids = [...shards.keys()]; if (!ids.length) return; const nc = names.length;
     for (let r = 0; r < k; r++) { const s = ids[r % ids.length], sh0 = shards.get(s), n = Math.min(sh0.n, BATCH), shv = new Int32Array(n).fill(s), row = new Int32Array(n), P = new Int32Array(n);
