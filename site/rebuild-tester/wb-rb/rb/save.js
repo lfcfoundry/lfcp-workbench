@@ -11,7 +11,10 @@ const RbSave = (() => {
   const kindOf = (col) => ArrayBuffer.isView(col) ? 'n' : col && col.values ? 'd' : col && col.codes ? 'c' : 't';
   // ---- owner side ----
   let me = -1, N = 0, ports = [], parts = new Map(), packing = Promise.resolve(), job = null;
-  function ownerPorts(m, onDone) { me = m.me; N = m.n; ports = m.ports; ports.forEach((p) => { if (p) p.onmessage = (e) => onPiece(e.data); }); }
+  function ownerPorts(m, onDone) { me = m.me; N = m.n; ports = m.ports; ports.forEach((p) => { if (p) p.onmessage = (e) => onPiece(e.data); }); if (m.dports) { dports = m.dports; dports.forEach((p) => { p.onmessage = (e) => onPiece(e.data); }); } }
+  let dports = null;
+  // dedicated packer worker (#dpack): small heap, so WebKitGTK collects Save's per-batch garbage; the owners only gather
+  function packerJob(m, post) { job = { np: m.np, GS: (performance.timeOrigin + performance.now()), sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb, mine: Infinity, sent: 0 }; parts = new Map(); packing = Promise.resolve(LfcPack.init()); for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p); }
   // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
   // per column, the owner's shard arrays indexed by shard id, built once per Save: the loops below then never look a shard up per row
   function colArrays(shards, nc, raw) { const ids = [...shards.keys()], CA = [];
@@ -83,7 +86,7 @@ const RbSave = (() => {
   function factsOf(v) { let mn = Infinity, mx = -Infinity, nl = 0, ints = true; for (let i = 0; i < v.length; i++) { const x = v[i]; if (x !== x) { nl++; continue; } if (x < mn) mn = x; if (x > mx) mx = x; if (ints && x !== Math.floor(x)) ints = false; }
     return nl === v.length ? { nulls: nl } : { min: mn, max: mx, nulls: nl, ints }; }
   function factsI32(v) { let mn = 2147483647, mx = -2147483648; for (let i = 0; i < v.length; i++) { const x = v[i]; if (x < mn) mn = x; if (x > mx) mx = x; } return { min: mn, max: mx, nulls: 0, ints: true }; }
-  function packOpts(opts, o) { if (!opts.tier || /t18/.test(self.location.hash)) return opts; const facts = {}; for (const k in o) { const v = o[k]; if (v instanceof Int32Array) facts[k] = factsI32(v); else if (v instanceof Float64Array) facts[k] = factsOf(v); else if (v && v.values) { const f = factsOf(v.values); facts[k] = f; } } globalThis.__TIER = 'save'; globalThis.__FACTS = facts; return Object.assign({}, opts, { facts }); }
+  function packOpts(opts, o) { if (!opts.tier || opts.tier === 'quick' || /t18/.test(self.location.hash)) return opts; const facts = {}; for (const k in o) { const v = o[k]; if (v instanceof Int32Array) facts[k] = factsI32(v); else if (v instanceof Float64Array) facts[k] = factsOf(v); else if (v && v.values) { const f = factsOf(v.values); facts[k] = f; } } globalThis.__TIER = 'save'; globalThis.__FACTS = facts; return Object.assign({}, opts, { facts }); }
   // a label of up to 6 bytes as one exact number (bytes plus length, under 2^53, negative): no text decode for short labels such as invoice numbers; longer labels keep text keys, so the two never collide
   // longer labels: a positive 52-bit hash (two FNV-1a lanes); a hash hit is checked byte by byte, and a real collision falls back to a text key
   function longKey(b) { let h1 = 0x811c9dc5, h2 = 0x01000193 ^ b.length; for (let i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619); h2 = Math.imul(h2 ^ b[i], 2246822519); } return 1 + (h1 >>> 0) * 1048576 + ((h2 >>> 12) & 1048575); }
@@ -108,15 +111,15 @@ const RbSave = (() => {
   // {t:'saveView', sid, nb, plan:{pb,pos,sh,row}, names, kinds, ts, opts} on an owner: gather, send pieces, pack own batches
   function ownerSave(m, shards, post, raw) { const GS = (performance.timeOrigin + performance.now()); job = { np: m.np || N, GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb }; parts = new Map();
     const { pb, pos, sh, row } = m.plan, nc = m.names.length, CA = colArrays(shards, nc, raw); if (/zprof/.test(self.location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 2, me, colArraysMs: Math.round(performance.timeOrigin + performance.now() - GS), kinds: CA.map((C) => C.k).join('') }) });
-    const one = (b) => { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, copyP(pos, a, z), sh, row, CA); const dst = b % job.np; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); };
+    const one = (b) => { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, copyP(pos, a, z), sh, row, CA); const dst = b % job.np; if (m.dp && dports) dports[dst].postMessage(piece, tr); else if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); };
     if (NOROUND) { for (let b = 0; b < m.nb; b++) one(b); job.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
-      let mine = 0; for (let b = me; b < m.nb; b += job.np) mine++; job.mine = mine; job.sent = 0; return new Promise((res) => { job.done = res; if (!mine) res(); }); }
+      let mine = 0; if (!m.dp) for (let b = me; b < m.nb; b += job.np) mine++; job.mine = mine; job.sent = 0; return new Promise((res) => { job.done = res; if (!mine) res(); }); }
     // collect one round of batches (one per packing helper), then let this owner pack what is complete before collecting more: Save holds about a round of pieces, not the whole view
     // (30x taxi Chromium: memory Save adds 1.26 -> 0.78 GB with the compact-shard read; time level)
     const jb = job; jb.sent = 0;
     return (async () => { const W = 2 * jb.np; for (let b = 0; b < m.nb; b++) { while (!NOWIN && (jb.acks || 0) < b + 1 - W) await new Promise((r) => { jb.wake = r; }); one(b); if ((b + 1) % jb.np === 0 && b + 1 < m.nb) { await new Promise((r) => setTimeout(r, 0)); await packing; } }
       jb.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === jb.sid) onPiece(p);
-      let mine = 0; for (let b = me; b < m.nb; b += jb.np) mine++; jb.mine = mine; return new Promise((res) => { jb.done = res; if (!mine || jb.sent === mine) res(); }); })();   // resolves once this owner's own batches are packed and sent
+      let mine = 0; if (!m.dp) for (let b = me; b < m.nb; b += jb.np) mine++; jb.mine = mine; return new Promise((res) => { jb.done = res; if (!mine || jb.sent === mine) res(); }); })();   // resolves once this owner's own batches are packed and sent
   }
   const early = [];
   function onAck(sid) { if (!job || job.sid !== sid) return; job.acks = (job.acks || 0) + 1; const w = job.wake; if (w) { job.wake = null; w(); } }
@@ -156,15 +159,18 @@ const RbSave = (() => {
     return { nb, P };
   }
   // owners: Worker[]; ports must already be wired (wirePorts); colInfo: { names, kinds, ts } from the shard plan
-  function saveView(owners, order, n, colInfo, opts, onBlock) { const sid = Math.random(), { nb, P } = plans(order, n, owners.length), np = packersFor(n, owners.length); let left = nb;
+  function saveView(owners, order, n, colInfo, opts, onBlock, packers) { const sid = Math.random(), { nb, P } = plans(order, n, owners.length), np = packersFor(n, owners.length); let left = nb;
     return new Promise((res, rej) => { if (!nb) return res(0);
+      if (packers) packers.slice(0, np).forEach((w) => { w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); }; w.postMessage({ t: 'pkJob', sid, nb, np, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }); });
       owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); else if (prev) prev(e); }; w.__prevOn = prev;
-        const p = P[o]; w.postMessage({ t: 'saveView', sid, nb, np, plan: { pb: p.pb, pos: p.pos, sh: p.sh, row: p.row }, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }, [p.pb.buffer, p.pos.buffer, p.sh.buffer, p.row.buffer]); }); });
+        const p = P[o]; w.postMessage({ t: 'saveView', sid, nb, np, dp: packers ? 1 : 0, plan: { pb: p.pb, pos: p.pos, sh: p.sh, row: p.row }, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }, [p.pb.buffer, p.pos.buffer, p.sh.buffer, p.row.buffer]); }); });
   }
   // direct owner-to-owner ports, once after the owners start
-  function wirePorts(owners) { const N = owners.length, pt = Array.from({ length: N }, () => new Array(N).fill(null));
+  function wirePorts(owners, packers) { const N = owners.length, pt = Array.from({ length: N }, () => new Array(N).fill(null)), P = packers ? packers.length : 0, dp = owners.map(() => []), pk = Array.from({ length: P }, () => []);
     for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) { const ch = new MessageChannel(); pt[a][b] = ch.port1; pt[b][a] = ch.port2; }
-    owners.forEach((w, k) => w.postMessage({ t: 'svPorts', me: k, n: N, ports: pt[k] }, pt[k].filter(Boolean))); }
-  return { BATCH, kindOf, ownerPorts, ownerSave, warm, saveView, wirePorts, plans, gatherPart, assemble };
+    for (let a = 0; a < N; a++) for (let j = 0; j < P; j++) { const ch = new MessageChannel(); dp[a][j] = ch.port1; pk[j][a] = ch.port2; }
+    owners.forEach((w, k) => w.postMessage({ t: 'svPorts', me: k, n: N, ports: pt[k], dports: P ? dp[k] : null }, pt[k].filter(Boolean).concat(dp[k])));
+    for (let j = 0; j < P; j++) packers[j].postMessage({ t: 'svPorts', me: -1, n: N, ports: pk[j] }, pk[j]); }
+  return { BATCH, kindOf, ownerPorts, packerJob, ownerSave, warm, saveView, wirePorts, plans, gatherPart, assemble };
 })();
 if (typeof self !== 'undefined') self.RbSave = RbSave;
