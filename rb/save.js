@@ -102,9 +102,12 @@ const RbSave = (() => {
   // batches: about 16,384 rows, their count a multiple of the owners so each owner packs the same number (taxi Save -5 to -9% in all 3 browsers)
   // packers: at most one per MIN_PACK rows of the view (at least 2, at most the owners). More owners than that only gather and send their pieces:
   // with many owners on few cores, every extra packer split the work into more, smaller, colder packBlock calls (WebKitGTK taxi Save 530 ms at 4 threads, 1742 at 16)
-  // 2 packers beat 3-4 on 4 cores in all 3 browsers (taxi 4 threads: WebKitGTK 333 vs 425 ms, Chromium 209 vs 229; 16 threads WebKitGTK 440 vs 680); 1 packer is slower; big views get more, at most half the owners
-  const MIN_PACK = /packrows(\d+)/.test(self.location.hash) ? +/packrows(\d+)/.exec(self.location.hash)[1] : 131072;
-  function packersFor(n, N) { return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), N >> 1)))); }
+  // Packers = clamp(ceil(rows / 65,536), 2, about half the cores): one per 65,536 rows of the view, at least 2, and at most half of the reported threads (the rest collect rows, run the page and the coordinator).
+  // Measured on a 4-core cloud machine only (taxi, 4 threads: 2 packers WebKitGTK 333 vs 425 ms with 3, Chromium 209 vs 229; 1 packer slower). With faked 8/16 threads on 4 real cores this rule gives 4-8 packers,
+  // which is slower there; on real 8/16-thread machines it is not measured yet. The tester sweeps it with #packers=N (2, 3, 4, 6, ...): confirm the count on the owner's device before shipping.
+  const MIN_PACK = /packrows(\d+)/.test(self.location.hash) ? +/packrows(\d+)/.exec(self.location.hash)[1] : 65536;
+  const PFIX = /packers=(\d+)/.test(self.location.hash) ? +/packers=(\d+)/.exec(self.location.hash)[1] : 0;
+  function packersFor(n, N) { if (PFIX) return Math.max(1, Math.min(N, PFIX)); const half = Math.max(2, (N + 1) >> 1); return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), half)))); }
   function plans(order, n, N) { const NP = packersFor(n, N), nb = NP * Math.ceil(n / (NP * BATCH)), B = Math.ceil(n / nb), cnt = Array.from({ length: N }, () => new Int32Array(nb));
     for (let j = 0; j < n; j++) cnt[order.O[j]][(j / B) | 0]++;
     const P = cnt.map((c) => { const pb = new Int32Array(nb + 1); for (let b = 0; b < nb; b++) pb[b + 1] = pb[b] + c[b]; const m = pb[nb]; return { pb, at: pb.slice(0, nb), pos: new Int32Array(m), sh: new Int32Array(m), row: new Int32Array(m) }; });
