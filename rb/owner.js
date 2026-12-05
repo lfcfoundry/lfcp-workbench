@@ -51,6 +51,67 @@ function pqShard(id, g, r, pcols) {
   const sh = { id, r0: 0, n, cols, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
   shards.set(id, sh); return sh;
 }
+// A saved LFCP file opened by the rebuild: one flat block becomes one shard, its columns (LfcPack R.columns, text as bytes) turned straight into the shard kinds.
+// cols: the catalog's columns ({ name, type, decimals | fmt }). decimals: the current engine kept the column as whole numbers scaled by 10^decimals; fmt: the rebuild's own count of decimals to show.
+const enc8 = new TextEncoder();
+function dateMs(s) {
+  let m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d))?(?:\.(\d{1,9}))?)?(Z)?$/.exec(s);
+  if (m) return Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), m[7] ? +(m[7] + '00').slice(0, 3) : 0);
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}):(\d\d)(?::(\d\d))?)?$/.exec(s);
+  return m ? Date.UTC(+m[3], m[1] - 1, +m[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) : NaN;
+}
+// ISO dates straight from the bytes (YYYY-MM-DD, or with HH:MM:SS after a space or T, optional fraction and Z): digits and ranges checked, so the shown text is exactly the stored text; any other form returns NaN (then the slow, checked way)
+const DIM = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function isoMs(B, a, e, fmt) {
+  const L = e - a, t = fmt & 15, fw = (fmt >> 8) & 15, z = (fmt >> 12) & 1; if (t === 1 ? L !== 10 : !(t === 2 && (fmt & 32) && L === 19 + (fw ? fw + 1 : 0) + z)) return NaN;
+  const d = (i) => { const c = B[a + i] - 48; return c >= 0 && c <= 9 ? c : -1e9; };
+  if (B[a + 4] !== 45 || B[a + 7] !== 45) return NaN;
+  const Y = d(0) * 1000 + d(1) * 100 + d(2) * 10 + d(3), M = d(5) * 10 + d(6), D = d(8) * 10 + d(9);
+  if (!(Y >= 0 && M >= 1 && M <= 12 && D >= 1 && D <= (M === 2 && (Y % 4 === 0 && (Y % 100 !== 0 || Y % 400 === 0)) ? 29 : DIM[M - 1]))) return NaN;
+  const y = Y - (M <= 2 ? 1 : 0), era = Math.floor(y / 400), yoe = y - era * 400, doy = Math.floor((153 * (M + (M > 2 ? -3 : 9)) + 2) / 5) + D - 1, days = era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468;
+  if (t === 1) return days * 864e5;
+  if (B[a + 10] !== ((fmt & 16) ? 84 : 32) || B[a + 13] !== 58 || B[a + 16] !== 58) return NaN;
+  const h = d(11) * 10 + d(12), mi = d(14) * 10 + d(15), sc = d(17) * 10 + d(18);
+  let ms = 0; if (fw) { if (B[a + 19] !== 46) return NaN; for (let k = 0; k < fw; k++) { const c = d(20 + k); if (c < 0 || (k >= 3 && c !== 0)) return NaN; if (k < 3) ms += c * (k === 0 ? 100 : k === 1 ? 10 : 1); } }   /* digits past the thousandths are always 0 when printed (milliseconds kept) */
+  if (z && B[e - 1] !== 90) return NaN;
+  return h >= 0 && h < 24 && mi >= 0 && mi < 60 && sc >= 0 && sc < 60 ? days * 864e5 + ((h * 60 + mi) * 60 + sc) * 1000 + ms : NaN;
+}
+function packLabels(lb, L) { const off = new Int32Array(L + 1); let len = 0; for (let k = 0; k < L; k++) { len += lb.end[k] - lb.start[k]; off[k + 1] = len; } const bytes = new Uint8Array(len); for (let k = 0; k < L; k++) bytes.set(lb.bytes.subarray(lb.start[k], lb.end[k]), off[k]); return { bytes, off }; }
+function lfcShard(id, b, cols) {
+  const n = b.n, out = [], pl = [], meta = [], dec = new TextDecoder();
+  for (const col of cols) {
+    let v = b.cols[col.name]; const scale = col.decimals ? 10 ** col.decimals : 1, show = col.decimals || col.fmt || 0;
+    if (v == null) v = new Array(n).fill(null);
+    if (Array.isArray(v) && v.some((x) => typeof x === 'string')) v = { strs: v };   // text without the bytes form: made into bytes below
+    if (ArrayBuffer.isView(v) || Array.isArray(v)) {   // numbers (an Array has empty cells as null)
+      const f = new Float64Array(n); let nulls = 0, mn = Infinity, mx = -Infinity, whole = col.type !== 'number' || !show;
+      for (let i = 0; i < n; i++) { let x = v[i]; if (x == null || x !== x) { f[i] = NaN; nulls++; continue; } x = scale > 1 ? x / scale : +x; f[i] = x; if (x < mn) mn = x; if (x > mx) mx = x; if (whole && !Number.isInteger(x)) whole = false; }
+      if (col.type === 'date') throw PQFB();   // a date kept as numbers: the current engine reads it
+      if (col.type === 'integer' && whole && mn >= -2147483648 && mx <= 2147483647) { const w = new Int32Array(n); let nb = null; for (let i = 0; i < n; i++) { const x = f[i]; if (x !== x) (nb ||= new Uint8Array((n + 7) >> 3))[i >> 3] |= 1 << (i & 7); else w[i] = x; } pl.push({ kind: 'whole', fmt: 0 }); out.push({ v: w, nullBits: nb }); }
+      else { pl.push({ kind: 'number', fmt: show }); out.push(f); }
+      meta.push({ nulls, min: mn, max: mx }); continue;
+    }
+    let labels, ids;   // text: as labels and ids (dict, or each distinct text once), or cells end to end
+    if (v.ids && v.labels) { labels = packLabels(v.labels, v.labels.start.length); ids = v.ids instanceof Uint32Array ? v.ids : Uint32Array.from(v.ids); }
+    if (col.type === 'date') {   // dates are kept as text in the file: read each distinct text once and check it prints back the same, else the current engine reads the file
+      const src = labels ? { B: labels.bytes, a: (k) => labels.off[k], e: (k) => labels.off[k + 1], n: labels.off.length - 1 } : v.strs ? null : { B: v.bytes, a: (i) => v.start[i], e: (i) => v.end[i], n };
+      const txt = src ? null : v.strs.map((x) => (x == null ? '' : x)), str = (k) => (src ? dec.decode(src.B.subarray(src.a(k), src.e(k))) : txt[k]), cnt = src ? src.n : n;
+      let first = ''; for (let k = 0; k < cnt && !first; k++) first = str(k); let fmt = first ? RbParse.guessDate([first]) : 1; if ((fmt & 15) === 3) { const all = []; for (let k = 0; k < cnt; k++) { const t = str(k); if (t) all.push(t); } fmt = RbParse.guessDate(all); }   /* month/day/year: zero padding is judged on every value */ if (!fmt) throw PQFB();
+      const val = new Float64Array(cnt);   // each label (or cell) once: the quick ISO reader, else the checked way (parse, then print it back and compare)
+      for (let k = 0; k < cnt; k++) { if (src && src.e(k) === src.a(k)) { val[k] = NaN; continue; } let x = src ? isoMs(src.B, src.a(k), src.e(k), fmt) : NaN; if (x !== x) { const t = str(k); if (t === '') { val[k] = NaN; continue; } x = dateMs(t); if (!(x === x && RbParse.dateText(x, fmt) === t)) throw PQFB(); } val[k] = x; }
+      const f = labels ? new Float64Array(n) : val; let nulls = 0, mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < n; i++) { const x = labels ? (f[i] = val[ids[i]]) : f[i]; if (x !== x) nulls++; else { if (x < mn) mn = x; if (x > mx) mx = x; } }
+      pl.push({ kind: 'date', fmt }); out.push(f); meta.push({ nulls, min: mn, max: mx }); continue;
+    }
+    if (labels) { pl.push({ kind: 'dict', fmt: 0 }); out.push({ codes: ids, dict: labels }); meta.push({ nulls: -1, distinct: labels.off.length - 1 }); continue; }
+    const off = new Int32Array(n + 1); let bytes, nulls = 0;
+    if (v.strs) { const parts = v.strs.map((x) => (x == null ? '' : String(x))); bytes = enc8.encode(parts.join('')); let at = 0; for (let i = 0; i < n; i++) { if (!parts[i]) nulls++; at += enc8.encode(parts[i]).length; off[i + 1] = at; } }
+    else { let len = 0; for (let i = 0; i < n; i++) { const L = v.end[i] - v.start[i]; if (!L) nulls++; len += L; off[i + 1] = len; } bytes = new Uint8Array(len); for (let i = 0; i < n; i++) bytes.set(v.bytes.subarray(v.start[i], v.end[i]), off[i]); }
+    const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); out.push(x); meta.push({ nulls });
+  }
+  const sh = { id, r0: 0, n, cols: out, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
+  shards.set(id, sh); return sh;
+}
 // Query view of a shard: numbers as Float64Array (whole numbers widened lazily), ISO dates as epoch ms, everything else as text {bytes, start, end}. Built once per column on first use.
 const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
 function qmake(sh, c) {   /* the query view's copy of column c (whole numbers as Float64 with NaN, dict and other dates as text), for a cold shard */
@@ -205,6 +266,17 @@ self.onmessage = async (ev) => {
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
     LAB.clear(); headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
+  } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
+    LAB.clear(); headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
+    try {
+      await LfcPack.init(); const R = await LfcPack.open(m.file); let next = m.groups.length ? R.columns(m.groups[0].g.blk, { text: 'bytes' }) : null;
+      for (let k = 0; k < m.groups.length; k++) {
+        const { id } = m.groups[k]; const a0 = performance.now(); const b = await next; tr += performance.now() - a0; if (k + 1 < m.groups.length) next = R.columns(m.groups[k + 1].g.blk, { text: 'bytes' });
+        const p0 = performance.now(); const sh = lfcShard(id, b, m.cols); tp += performance.now() - p0;
+        self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
+      }
+    } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
+    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
     LAB.clear(); headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };

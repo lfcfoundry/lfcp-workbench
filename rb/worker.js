@@ -22,7 +22,7 @@ const pqOk = (ft) => ft.cols.length && ft.groups.length && ft.cols.every((c) => 
 const pqWidest = (a, b) => (!a ? b : a.kind === 'date' && b.kind === 'date' && (a.fmt & 15) === (b.fmt & 15) ? ((a.fmt >> 8) & 15) >= ((b.fmt >> 8) & 15) ? a : b : RbParse.widest(a, b));   // Parquet dates are the same epoch ms in every group: only the shown fraction can differ
 async function doImport(m, src, qs) {   /* qs: quote state at each range start, known after a first pass found a cut inside quotes */   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
   impId = m.id; const tImp0 = performance.now(), tok = impTok = {}; const cut = () => impTok !== tok;
-  let file = m.file, rd = null, acc = null; const pq = src && src.pq ? src.pq : null; if (pq) src = null; srcFmt = pq ? 'parquet' : 'csv'; if (src) { srcName = src.name; rd = src.stream.getReader(); acc = new RbUnpack.Acc(); } else { srcName = file.name; srcSize = file.size; } tmark('boot');
+  let file = m.file, rd = null, acc = null; const pq = src && src.pq ? src.pq : null, lfc = !!(pq && pq.lfc); if (pq) src = null; srcFmt = lfc ? 'lfcp' : pq ? 'parquet' : 'csv'; if (src) { srcName = src.name; rd = src.stream.getReader(); acc = new RbUnpack.Acc(); } else { srcName = file.name; srcSize = file.size; } tmark('boot');
   let head; if (pq) head = new Uint8Array(0); else if (src) { while (acc.n < 65536) { const { done, value } = await readSrc(rd, src); if (done) { acc.done = true; break; } acc.push(value); } head = acc.bytes(0, Math.min(acc.n, 65536)); } else head = new Uint8Array(await file.slice(0, 65536).arrayBuffer()); if (cut()) return;
   const S = pq ? { found: true, headers: pq.cols.map((c) => c.name), plan: pq.cols.map(() => ({ kind: 'text', fmt: 0 })), delim: ',', hdrEnd: 0, enc: 'utf-8' } : RbParse.sample(head, src ? acc.done && acc.n <= 65536 : file.size <= 65536, m.delimiter); if (!S.found) { legacyOpen = '(import)'; return toLegacy(m); }   /* no delimiter found (fixed-width text, one column): the current engine reads it */ headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
   const mod = await modP; if (cut()) return;
@@ -36,7 +36,7 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   const done = new Promise((res, rej) => {
     let progDone = 0, progAt = performance.now();   // progress for the page's bar and status line, at most every 100 ms
     owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.qh != null) qpar[x.id] = [x.qh, x.qb]; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.enc && x.enc !== enc) enc = 'windows-1252'; if (x.crc != null) rcrc[x.id] = [x.crc, x.len]; } else if (x.t && x.t[0] === 'z') ZD(x.t + x.i).res(x); else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } else if (x.t === 'pqerr') rej(Object.assign(new Error(x.message), { pqFallback: x.message === 'pqfallback' })); };
-      w.postMessage({ t: 'parse', nOwners: N, stream: !!src, pq: !!pq, cols: pq ? pq.cols : null, groups: pq ? per[o] : null, file, ranges: pq ? [] : per[o], noPrepack: /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
+      w.postMessage({ t: 'parse', nOwners: N, stream: !!src, pq: !!pq && !lfc, lfc, cols: pq ? pq.cols : null, groups: pq ? per[o] : null, file, ranges: pq ? [] : per[o], noPrepack: lfc || /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
   if (src && src.comp && src.size != null && /zippieces/.test(location.hash)) {   // OFF by default: on the 4-core test machine pieces were slower (unpacking and reading share the cores); meant for 8+ thread devices, unmeasured there yet   // zip (deflate): every owner unpacks one piece of the compressed entry at once (rb/pinf.c), resolves it with the previous piece's last 32 KiB, and parses its own lines
     rd.cancel().catch(() => {}); const pmod = await (pinfP ||= fetch(new URL('pinf.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))), K = N, csz = src.csz;
@@ -68,11 +68,13 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
       owners.forEach((w) => w.terminate()); owners = []; return doImport(m, src, st); } }
   if (src && src.crc != null && !zipDone) { let c = headCrc; for (let k = 0; k < id; k++) { const r = rcrc[k] || [0, 0]; c = RbUnpack.combine(c, r[0], r[1]); } if (c !== src.crc) throw new Error(RbUnpack.ZIP_BAD); }   // the zip entry's CRC-32 from the owners' ranges
   let final = pq ? null : plan; for (const sp of shardPlans) final = pq ? (final ? final.map((p, c) => pqWidest(p, sp[c])) : sp) : final.map((p, c) => RbParse.widest(p, sp[c]));
+  if (lfc && shardPlans.some((sp) => sp.some((p, c) => p.kind === 'date' && (final[c].kind !== 'date' || final[c].fmt !== p.fmt)))) throw Object.assign(new Error('pqfallback'), { pqFallback: true });   // a saved file whose dates read differently in different blocks: the current engine opens it
   if (pq) srcSize = file.size;
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
   lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
-  importGen++; storeUrgent = false; const gen = importGen; storeDone = null; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; });
+  importGen++; storeUrgent = false; const gen = importGen; storeDone = null; if (lfc) { storeDone = { name: srcName, file: async () => file }; storeP = Promise.resolve(storeDone); } else storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; });
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
+  if (lfc) { impId = null; return send('opened', m.id, { name: srcName, total: rows, columns: pq.entryColumns, rebuild: true, ms: Math.round(performance.now() - tImp0), timing: { owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } }); }   // a saved file opened: answer as the current engine does
   send('live', null, { name: srcName, rows });
   if (cut()) return; impId = null;
   const sample = await viewSlice(0, 20).then((v) => v.rows.map((r) => Object.fromEntries(headers.map((h, c) => [h, r[c]])))).catch(() => []);
@@ -81,6 +83,22 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
 // Storing: at idle the owners' pre-packed pieces are written, in file order, to browser storage as an ordinary stored dataset (the same folder and catalog as the current engine),
 // so the saved-datasets list and reopening work as before. A later Save of the whole table (no derived columns) hands over the stored file: nothing is packed twice.
 const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json'; let storeP = null, stored = null;
+// Saved files kept in this tab when the browser has no storage (WebKitGTK here): name -> { file, entry }. They join the saved-datasets list and open like stored ones.
+const MEMF = new Map();
+async function findSaved(name) {
+  const mf = MEMF.get(name); if (mf) return mf;
+  try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR), cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()), entry = cat.find((c) => c.name === name);
+    return entry ? { file: await (await dir.getFileHandle(name)).getFile(), entry } : null; } catch { return null; }
+}
+// Open a saved LFCP file in the rebuild: each flat block becomes one shard in an owner (owner.js lfcShard), like Parquet row groups; anything else (nested or exact-mode blocks, more than one table, dates it cannot read back exactly) throws, and the current engine opens it
+async function openSaved(m) {
+  const got = await findSaved(m.name); if (!got) throw new Error('not here');
+  await LfcPack.init(); const R = await LfcPack.open(got.file);
+  if (!R.blocks.length || R.blocks.some((b) => b.kind !== 'f' || b.table)) throw new Error('not flat');
+  const cols = got.entry.columns.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0, fmt: c.fmt || 0 }));
+  const file = got.file instanceof File && got.file.name === m.name ? got.file : new File([got.file], m.name);
+  await doImport({ id: m.id, type: 'import', file }, { pq: { lfc: true, cols, entryColumns: got.entry.columns, groups: R.blocks.map((b, i) => ({ blk: i, rows: b.rows })) } });
+}
 // One catalog writer at a time: the stored copy, a Save and a saved summary can finish together, and each reads the list, adds itself and writes it back
 let catQ = Promise.resolve();
 const catAdd = (dir, entry) => (catQ = catQ.then(async () => { let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push(entry);
@@ -89,9 +107,11 @@ const catAdd = (dir, entry) => (catQ = catQ.then(async () => { let cat = []; try
 function saved(id, r) {
   r.name = r.stored || String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   if (r.rows == null) r.rows = filtered || order ? viewCount : totalRows(); send('exportedLfcp', id, r); if (r.stored) return;
+  const entry = { name: r.name, source: srcName, rows: r.rows, bytes: r.bytes, columns: catColumns(), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' };
   (async () => { try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }), w = await (await dir.getFileHandle(r.name, { create: true })).createWritable(); await w.write(r.blob); await w.close();
-    await catAdd(dir, { name: r.name, source: srcName, rows: r.rows, bytes: r.bytes, columns: headers.map((h, c) => ({ name: h, type: oldType(c), nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch {} })();   // no browser storage: the download still works
+    await catAdd(dir, entry); } catch { MEMF.set(r.name, { file: new File([r.blob], r.name), entry: Object.assign(entry, { storage: 'memory, this tab only' }) }); } })();   // no browser storage: kept in this tab (the download still works)
 }
+const catColumns = () => headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: true }, plan[c].kind === 'number' && plan[c].fmt ? { fmt: plan[c].fmt } : {}));   // fmt: decimals shown (the current engine's 'decimals' means scaled whole numbers, so the rebuild uses its own name)
 const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
 async function storeTable(gen) {
   let dir; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { return null; }   // no browser storage here: the table stays in memory only
@@ -111,7 +131,7 @@ async function storeTable(gen) {
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
   } catch (e) { try { await w.abort(); } catch {} try { await dir.removeEntry(name); } catch {} return null; }
-  await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: columns.slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
+  await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
   tmark('stored'); send('stored', null, { name, bytes }); return { name, file: () => h.getFile(), bytes };
 }
 let importGen = 0, storeUrgent = false, storeDone = null;   // a whole-table Save waits on storing: owners then pack without waiting for idle
@@ -271,14 +291,15 @@ async function doExportSummary(m) {
   const popts = { level: 3, blockBytes: 2097152, share: false, numberTrial: false }, packer = LfcPack.packStream(Object.assign({}, popts, { meta })), out = [];   /* Save fast, shrink when idle */
   for (let s0 = 0; s0 < n || (n === 0 && s0 === 0); s0 += 65536) { const o = {}; for (const nm of names) o[nm] = cols[nm].slice(s0, s0 + 65536); out.push(...packer.pushPacked(await LfcPack.packBlock(o, popts))); if (!n) break; }
   out.push(...packer.finish()); const blob = new Blob(out, { type: 'application/octet-stream' });
+  const entry = { name, source: 'summary of ' + srcName, rows: n, bytes: blob.size, columns: colMeta.map((c) => ({ name: c.name, type: c.type, nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' };
   try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
-    await catAdd(dir, { name, source: 'summary of ' + srcName, rows: n, bytes: blob.size, columns: colMeta.map((c) => ({ name: c.name, type: c.type, nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch {}   // no browser storage: the download still works
+    await catAdd(dir, entry); } catch { MEMF.set(name, { file: new File([blob], name), entry: Object.assign(entry, { storage: 'memory, this tab only' }) }); }   // no browser storage: kept in this tab (the download still works)
   send('exportedLfcp', m.id, { name, rows: n, bytes: blob.size, blob, ms: Math.round(performance.now() - t0) });
 }
 // Everything the rebuild does not answer yet (saved datasets list, delete, opening a stored file, exports, ...) goes to the current engine, which stays as it is.
 let legacy = null; const legacyWait = new Map();
-function toLegacy(m) { if (!legacy) { legacy = new Worker('../app/worker.js'); legacy.onmessage = (e) => { const x = e.data || {}; if (x.id != null && legacyWait.has(x.id)) { if (!['progress', 'preview', 'previewGrow', 'notice'].includes(x.type)) legacyWait.delete(x.id); } self.postMessage(x); }; }
-  legacyWait.set(m.id, 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }
+function toLegacy(m) { if (!legacy) { legacy = new Worker('../app/worker.js'); legacy.onmessage = (e) => { let x = e.data || {}; if (x.id != null && legacyWait.has(x.id)) { const f = legacyWait.get(x.id); if (!['progress', 'preview', 'previewGrow', 'notice'].includes(x.type)) { legacyWait.delete(x.id); if (typeof f === 'function') x = f(x); } } self.postMessage(x); }; }
+  legacyWait.set(m.id, m.type === 'list' && MEMF.size ? (x) => (Array.isArray(x.datasets) ? Object.assign({}, x, { datasets: x.datasets.concat([...MEMF.values()].map((v) => v.entry).filter((e) => !x.datasets.some((d) => d.name === e.name))) }) : x) : 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }   // the list: saves the rebuild keeps in this tab join the current engine's
 let legacyOpen = null;
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); if (on) warmSummarySave(); };
@@ -290,7 +311,10 @@ function warmSummarySave() { if (summaryWarm || /nowarm/.test(location.hash)) re
 const IDLE_MS = 300;   // storing waits until nothing was asked for this long: the user's steps never queue behind it
 self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type === 'attachPort') return;
   if (m.type === 'cancel') { if (m.id != null && m.id === impId) { impTok = null; impId = null; owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; importGen++; storeP = null; send('cancelled', m.id, {}); } else if (legacy && legacyWait.has(m.id)) legacy.postMessage(m); return; } clearTimeout(idleT); setIdle(false);
-  if (m.type === 'open' && m.name && m.name !== srcName) return toLegacy(m);   // a stored dataset: the current engine opens it
+  if (m.type === 'open' && m.name && m.name !== srcName) {   // a saved dataset. The rebuild reads the saves it keeps in this tab (no browser storage, as in WebKitGTK here, where the current engine never saw them), and with #rbopen every saved file;
+    // otherwise the current engine opens it: it reads only the blocks a step needs, so the table shows at once (measured Dec 5: reading every block first is 0.3-0.8 s before the first rows, and open + filter + sort + summary takes longer in total)
+    if (legacyOpen === '(import)' || /oldopen/.test(location.hash) || (!MEMF.has(m.name) && !/rbopen/.test(location.hash))) return toLegacy(m);
+    clearTimeout(idleT); setIdle(false); legacyOpen = null; openSaved(m).catch(() => { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; srcName = null; toLegacy(m); }).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
   if (m.type === 'import' && m.file && RbUnpack.packed(m.file)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; RbUnpack.open(m.file, m.zipEntry, pinfP ||= fetch(new URL('pinf.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))).then((src) => { if (src) return doImport(m, src); toLegacy(m); legacyOpen = '(import)'; }).catch((err) => send('error', m.id, { message: String(err && err.message || err) })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }   // zipped CSV / .csv.gz: unpacked as a stream straight into the rebuild reader
   if (m.type === 'import' && m.file && /\.parquet$/i.test(m.file.name || '') && !/oldpq/.test(location.hash)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; const leg = () => { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; toLegacy(m); legacyOpen = '(import)'; };   // Parquet: row groups straight into the owners' shards; kinds the new reader does not take yet (nested, decimal, time zones, 64-bit beyond 2^53) go to the current engine

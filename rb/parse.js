@@ -142,5 +142,5 @@ function widenInPlace(sh, plan, c, to) {
 }
 const WIDTH = { whole: 1, number: 2, date: 2, dict: 3, text: 4 };
 function widest(a, b) { if (a.kind === b.kind && (a.fmt | 0) === (b.fmt | 0)) return a; if ((a.kind === 'whole' && b.kind === 'number' && !b.fmt) || (b.kind === 'whole' && a.kind === 'number' && !a.fmt)) return { kind: 'number', fmt: 0 }; return { kind: 'text', fmt: 0 }; }
-self.RbParse = { KIND, makeParser, sample, cellText, dateText, splitLines, packCols, widenInPlace, widest };
+self.RbParse = { KIND, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, widenInPlace, widest };
 })();
