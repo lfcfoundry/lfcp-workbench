@@ -45,7 +45,7 @@ async function doImport(m, src) {   // src: an unpacked zip entry or .gz (RbUnpa
   let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
   { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
   lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null;
-  importGen++; storeUrgent = false; const gen = importGen; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null);
+  importGen++; storeUrgent = false; const gen = importGen; storeDone = null; storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; });
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   send('live', null, { name: srcName, rows });
   if (impCut) return; impId = null;
@@ -62,8 +62,8 @@ async function storeTable(gen) {
   await LfcPack.init(); const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta });
   try {
     const got = new Map(), ws = new Map(), own = owners.slice(), nS = shardOwner.length;   /* every owner packs its own pieces at once (all owners in parallel); they are written in file order */
-    let dead = false; own.forEach((w2) => { const prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (!dead && x.t === 'packed' && x.ids.length === 1 && x.ids[0] < nS && !got.has(x.ids[0])) { got.set(x.ids[0], x.blocks[0]); const r = ws.get(x.ids[0]); if (r) { ws.delete(x.ids[0]); r(); } } else if (prev) prev(e); }; });   /* left in place, idle once done: later hooks wrap this one */
-    try { for (let id = 0; id < nS; id++) own[shardOwner[id]].postMessage({ t: 'pack', ids: [id], idleOnly: !storeUrgent });
+    let dead = false; own.forEach((w2) => { const prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (!dead && x.t === 'packed' && x.rid === 'st' && !got.has(x.ids[0])) { got.set(x.ids[0], x.blocks[0]); const r = ws.get(x.ids[0]); if (r) { ws.delete(x.ids[0]); r(); } } else if (prev) prev(e); }; });   /* left in place, idle once done: later hooks wrap this one */
+    try { for (let id = 0; id < nS; id++) own[shardOwner[id]].postMessage({ t: 'pack', rid: 'st', ids: [id], idleOnly: !storeUrgent });
       for (let id = 0; id < nS; id++) {
         if (gen !== importGen) throw new Error('stale');
         if (!got.has(id)) await new Promise((r) => ws.set(id, r));
@@ -76,9 +76,10 @@ async function storeTable(gen) {
     const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); } catch {}
   tmark('stored'); send('stored', null, { name, bytes }); return { name, file: () => h.getFile(), bytes };
 }
-let importGen = 0, storeUrgent = false;   // a whole-table Save waits on storing: owners then pack without waiting for idle
+let importGen = 0, storeUrgent = false, storeDone = null;   // a whole-table Save waits on storing: owners then pack without waiting for idle
 async function doSave(m) {
-  if (!filtered && !order && !derivedN && storeP && !/nostoredsave/.test(location.hash)) { const t0 = performance.now(); storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); const st = await storeP; if (st) { const blob = await st.file(); return send('exported', m.id, { blob, bytes: blob.size, rows: totalRows(), stored: st.name, ms: Math.round(performance.now() - t0) }); } }
+  if (!filtered && !order && !derivedN && storeDone && !/nostoredsave/.test(location.hash))   /* stored already: hand over that file. Not stored yet: the owners pack the table now (faster than finishing the store first, e-commerce 0.52-0.58 vs 0.62-0.72 s) */
+ { const t0 = performance.now(); storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); const st = await storeP; if (st) { const blob = await st.file(); return send('exported', m.id, { blob, bytes: blob.size, rows: totalRows(), stored: st.name, ms: Math.round(performance.now() - t0) }); } }
   await LfcPack.init(); const t0 = performance.now(); const N = owners.length; const per = owners.map(() => []); shardOwner.forEach((o, id) => per[o].push(id));
   const got = new Map(); let wake = null, next = 0; const parts = [];
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: 'csv', sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
@@ -88,7 +89,7 @@ async function doSave(m) {
     for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   fileOrd = null;
   if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
-  owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const x = e.data; if (x.t !== 'packed') return prev && prev(e); if (x.t === 'packed') { x.ids.forEach((id, k) => got.set(id, x.blocks[k])); if (wake) { const r = wake; wake = null; r(); } } };
+  owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const x = e.data; if (x.t !== 'packed' || x.rid === 'st') return prev && prev(e); if (x.t === 'packed') { x.ids.forEach((id, k) => got.set(id, x.blocks[k])); if (wake) { const r = wake; wake = null; r(); } } };
     for (const id of per[o]) w.postMessage({ t: 'pack', ids: [id] }); });
   while (next < shardOwner.length) { while (!got.has(next)) await new Promise((r) => { wake = r; }); for (const blk of got.get(next)) for (const p of packer.pushPacked(blk)) parts.push(p); got.delete(next); next++; }
   for (const p of packer.finish()) parts.push(p);
