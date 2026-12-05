@@ -330,7 +330,7 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
   for (let c = sh.plan.length; c < sh.cols.length; c++) { const x = sh.cols[c]; o[headers[c]] = x.bytes ? { bytes: x.bytes, start: x.start.subarray(r0, r1), end: x.end.subarray(r0, r1) } : x.subarray(r0, r1); }   // derived columns
   return o;
 }
-let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
+let spareW = false; let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
 async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0, r1; r0 < sh.n; r0 = r1) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); r1 = Math.min(sh.n, r0 + (forced ? FSUB : SUB)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, r1), Object.assign({}, POPTS, forced ? { numberTrial: false } : null, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); if (sh.cold) sh.pc = null; if (cur === id) cur = -1; const ws = packWait.get(id);   /* not 'being packed' any more before the waiters run: a second waiter that finds the copy taken queues it again (else it waited for ever: Save right after import, while storing) */ if (ws) { packWait.delete(id); ws.forEach((f) => f()); } }
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
 // Tester switch #pwarm=KxN (e.g. 16x128): right after this owner's read-in, K small Save packs of N rows each, yielding between packs,
@@ -344,6 +344,7 @@ let noStore = false;
 function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { if (noStore) { for (let i = packQ.length - 1; i >= 0; i--) if (!packWait.has(packQ[i])) packQ.splice(i, 1); if (!packQ.length) break; } while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; if (packQ.length) pump(); }); }   /* a piece queued while the loop was ending */
 self.onmessage = async (ev) => {
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
+  if (m.t === 'parse' && spareW) { spareW = false; idle = false; }   // the spare's warm-up stops at its next gap
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
@@ -455,7 +456,7 @@ self.onmessage = async (ev) => {
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned' }); pump();
   } else if (m.t === 'lzplan') { if (lzPlanRes) { lzPlanRes(m.plan); lzPlanRes = null; } else lzPlanEarly = m.plan;
-  } else if (m.t === 'warm') { loadQ().catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
+  } else if (m.t === 'warm') { loadQ().catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => { if (plan || /nospairs/.test(location.hash)) return; spareW = idle = true; return warmPairs().finally(() => { if (spareW) idle = false; spareW = false; }); }).then(   /* a spare also compiles and runs the summary loops now (first summary in WebKitGTK paid 5-19 ms per helper for it) */() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
   } else if (m.t === 'nostore') { noStore = true; packed.clear();
   } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground(); }
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
@@ -730,7 +731,7 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
     vals.forEach((y, q) => { if (!y) return; o = mk; if (y.v) X.agg(qg, m, qm, 0, put(y.v), y.nullBits ? put(y.nullBits) : 0, ops[q], pAcc, W, 1 + q * 2); else X.agg(qg, m, qm, put(y), 0, 0, ops[q], pAcc, W, 1 + q * 2); }); });
   const GN = G0.n, cnt = new Int32Array(buf, pCnt, GN), gk = new Int32Array(buf, pGk, GN); for (let gi = 0; gi < GN; gi++) acc[gi * W] = cnt[gi];
   const a1 = new Int32Array(gk.length), a2 = new Int32Array(gk.length); for (let i = 0; i < gk.length; i++) { a1[i] = Math.floor(gk[i] / N2); a2[i] = gk[i] % N2; }
-  if (one) return { keys: Array.from(a1, (i) => n1[i]), flat: acc.slice(0, gk.length * W), W };
+  if (one && /onekeytext/.test(location.hash)) return { keys: Array.from(a1, (i) => n1[i]), flat: acc.slice(0, gk.length * W), W };   /* one label key: label list and numbers like two keys (n2 = ['']), so the coordinator numbers labels as each answer arrives and joins in WebAssembly; #onekeytext = old text keys */
   return { two: 1, n1, n2, a1, a2, flat: acc.slice(0, gk.length * W), W };
 }
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
