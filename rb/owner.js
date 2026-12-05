@@ -134,9 +134,9 @@ function lfcCols(b, cols, want) {
 let LZR = null, LZC = null, LZdrop = null, lzPlanRes = null, lzPlanEarly = null;
 async function warmRead() {   /* a spare owner runs the saved-file read a few times on small made-up blocks, so the first real open does not pay for first-run code (Chromium taxi block 0: 27 ms cold, 5-10 ms warm) */
   await LfcPack.init(); const tx = (n, f) => { const parts = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let i = 0; i < n; i++) { const t = f(i); parts.push(t); st[i] = L; L += t.length; en[i] = L; } return { bytes: enc8.encode(parts.join('')), start: st, end: en }; };
-  const meta = [{ name: 'a', type: 'integer' }, { name: 'b', type: 'number', decimals: 0, fmt: 2 }, { name: 'c', type: 'string' }, { name: 'd', type: 'date' }, { name: 'e', type: 'string' }, { name: 'f', type: 'number', decimals: 0, fmt: 0 }, { name: 'g', type: 'date' }, { name: 'h', type: 'integer' }];
-  for (let k = 0; k < 4; k++) { const n = 3000 + k * 1000;
-    const cols = { a: Int32Array.from({ length: n }, (_, i) => (i * 7919) % 263), b: Float64Array.from({ length: n }, (_, i) => ((i * 31) % 9000) / 100), c: tx(n, (i) => 'k' + (i % 13)), d: tx(n, (i) => '2024-0' + (1 + (i % 9)) + '-1' + (i % 10) + ' 10:' + String(10 + (i % 50)) + ':' + String(10 + ((i * 7) % 50)) + '.000000'), e: tx(n, (i) => 'free text ' + i * k), f: Float64Array.from({ length: n }, (_, i) => (i % 17 ? i * 1.5 : NaN)), g: tx(n, (i) => '12/' + String(10 + (i % 18)) + '/2010 08:' + String(10 + (i % 50))), h: Int32Array.from({ length: n }, (_, i) => 536365 + (i >> 4)) };
+  const meta = [{ name: 'a', type: 'integer' }, { name: 'b', type: 'number', decimals: 0, fmt: 2 }, { name: 'c', type: 'string' }, { name: 'd', type: 'date' }, { name: 'e', type: 'string' }, { name: 'f', type: 'number', decimals: 0, fmt: 0 }, { name: 'g', type: 'date' }, { name: 'h', type: 'integer' }, { name: 'i', type: 'number', decimals: 0, fmt: 0 }, { name: 'j', type: 'string' }];
+  for (let k = 0; k < 7; k++) { const n = k < 4 ? 3000 + k * 1000 : 16384; await new Promise((r) => setTimeout(r, 0));   /* the last rounds are block-sized, with empty numbers and mid-sized label sets as in real files (WebKitGTK: a cold first block read 23 ms, warm 6) */
+    const cols = { a: Int32Array.from({ length: n }, (_, i) => (i * 7919) % 263), i: Float64Array.from({ length: n }, (_, i) => (i % 17 === 0 ? NaN : i * 3)), j: tx(n, (i) => 'item ' + ((i * 7) % 3900)), b: Float64Array.from({ length: n }, (_, i) => ((i * 31) % 9000) / 100), c: tx(n, (i) => 'k' + (i % 13)), d: tx(n, (i) => '2024-0' + (1 + (i % 9)) + '-1' + (i % 10) + ' 10:' + String(10 + (i % 50)) + ':' + String(10 + ((i * 7) % 50)) + '.000000'), e: tx(n, (i) => 'free text ' + i * k), f: Float64Array.from({ length: n }, (_, i) => (i % 17 ? i * 1.5 : NaN)), g: tx(n, (i) => '12/' + String(10 + (i % 18)) + '/2010 08:' + String(10 + (i % 50))), h: Int32Array.from({ length: n }, (_, i) => 536365 + (i >> 4)) };
     const R = await LfcPack.open(await LfcPack.packBlock(cols, POPTS)); const b = await R.columns(0, { text: 'bytes' }); const r = lfcCols(b, meta, null); lfcCols(await R.columns(0, { keys: ['b', 'c'], text: 'bytes' }), [meta[1], meta[2]], [r.pl[1], { kind: 'text', fmt: 0 }]); }
 }
 const LZT = { rd: 0, cv: 0, n: 0 };
@@ -156,6 +156,9 @@ async function ensure(ids, cs) {
     for (const c of cs) if (sh.lz && sh.lz.p[c]) ps.push(sh.lz.p[c]); }
   if (ps.length) await Promise.all(ps);
 }
+let lzEg = null;   /* #lzearly: right after a lazy open, every column is read in the background, one block and one column at a time, stepping aside whenever a step is waiting */
+function lzEager() { if (lzEg) return; lzEg = (async () => { const ids = [...shards.keys()]; for (let c = 0; c < plan.length; c++) for (const id of ids) { const sh = shards.get(id); if (!sh || !sh.lz) continue;
+  while (busy || opQ.length) await new Promise((r) => setTimeout(r, 1)); await ensure([id], [c]); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzEg = null; }); }
 let lzBg = null;   /* at a quiet moment the rest of a lazily opened file is read, one shard at a time, stopping as soon as a step is asked for */
 function lzBackground() { if (lzBg || /nolzbg/.test(location.hash) || !anyLazy()) return; lzBg = (async () => { for (const sh of [...shards.values()]) { if (!idle) return; if (!sh.lz) continue; await ensure([sh.id], allCols()); if (MEMB < Infinity) await maybeCold(); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzBg = null; }); }
 async function lzRows(S, Rw) {   /* a page of a lazily read shard: only its rows are read from the file (a sorted page touches up to 60 blocks; reading them whole cost more than the sort) */
@@ -362,7 +365,7 @@ self.onmessage = async (ev) => {
       }
       tp += performance.now() - p1;
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; });
+    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
@@ -883,6 +886,11 @@ async function runOp(m) {
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k }; }
     else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters, m.key2);
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
+    else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
+      for (let c = 0; c < headers.length; c++) { const per = []; for (const raw of sh0) { const k = raw.kind[c], x = raw.cols[c]; if (k === 'dict') { const codes = Int32Array.from(x.codes); tr.push(codes.buffer); per.push({ codes, labels: dictStr(x) }); continue; }
+          const sh = qview(raw); if (sh.kind[c] === 'num') { const v = Float64Array.from(sh.cols[c]); tr.push(v.buffer); per.push({ v }); continue; } if (k === 'whole') { const v = new Float64Array(raw.n), w = x.v, nb = x.nullBits; for (let r = 0; r < raw.n; r++) v[r] = nb && isNull(nb, r) ? NaN : w[r]; tr.push(v.buffer); per.push({ v }); continue; } per.length = 0; break; }
+        cols.push(per.length === sh0.length ? per : null); }
+      part = { n: sh0.reduce((a, r) => a + r.n, 0), cols: sh0.length ? cols : null }; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'mem') part = memPart();   /* memory held by this owner, by kind, in bytes (each buffer counted once) */
     else if (m.op === 'sort') { part = sortPart(m.col, m.dir); self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; }
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
