@@ -14,7 +14,7 @@ async function doImport(m) {
   const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
   const S = RbParse.sample(head, file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
   const mod = await modP;
-  const body = Math.max(1, file.size - dataStart), N0 = Math.max(2, Math.min(nThreads() - 1, 12)), RANGE = Math.max(1 << 20, Math.min(4 << 20, Math.ceil(body / (N0 * 3)))), N = Math.max(1, Math.min(N0, Math.ceil(body / RANGE)));   // every owner gets about 3 ranges of 1-4 MB; never an owner with nothing owners.forEach((w) => w.terminate()); owners = [];
+  const body = Math.max(1, file.size - dataStart), N0 = Math.max(2, Math.min(nThreads() - 1, 12)), RANGE = Math.max(1 << 20, Math.min(4 << 20, Math.ceil(body / (N0 * 3)))), N = Math.max(1, Math.min(N0, Math.ceil(body / RANGE)));   owners.forEach((w) => w.terminate()); owners = [];   // every owner gets about 3 ranges of 1-4 MB; never an owner with nothing
   for (let i = 0; i < N; i++) owners.push(new Worker('owner.js' + location.hash));
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
@@ -104,7 +104,7 @@ async function doQuery(m) {
 const totalRows = () => shardRows.reduce((a, b) => a + b, 0);
 const groupCache = new Map();   // the same summary asked again (same key, totals, filters, columns) answers from here
 async function doGroup(m) {
-  const t0 = performance.now(); const usesDerived = [m.key, ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = groupCache.get(ck); if (hit) return send('grouped', m.id, Object.assign({}, hit, { ms: Math.round(performance.now() - t0), cached: true })); const aggs = m.aggs || [{ fn: 'count' }];
+  const t0 = performance.now(); const usesDerived = [m.key, ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = /nogcache/.test(location.hash) ? null : groupCache.get(ck); if (hit) return send('grouped', m.id, Object.assign({}, hit, { ms: Math.round(performance.now() - t0), cached: true })); const aggs = m.aggs || [{ fn: 'count' }];
   const { out } = await filtersOf(m.filters || {});
   const ps = await askAll({ op: 'group', key: m.key, aggs, filters: out }); const map = new Map();
   for (const p of ps) p.keys.forEach((k, i) => { const v = p.vals[i], g = map.get(k); if (!g) { map.set(k, Float64Array.from(v)); return; } g[0] += v[0]; aggs.forEach((a, q) => { const s = 1 + q * 2; if (a.fn === 'min') g[s] = Math.min(g[s], v[s]); else if (a.fn === 'max') g[s] = Math.max(g[s], v[s]); else { g[s] += v[s]; g[s + 1] += v[s + 1]; } }); });

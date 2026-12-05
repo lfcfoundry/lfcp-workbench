@@ -1,0 +1,31 @@
+<!doctype html><script type="module">
+const post=(o)=>fetch('/post',{method:'POST',body:JSON.stringify(o)});
+const w=new Worker('worker.js#nostore');let seq=0;const wt=new Map();
+w.onmessage=(e)=>{const m=e.data||{};const g=wt.get(m.id);if(g&&!['progress','preview','previewGrow','notice'].includes(m.type)){wt.delete(m.id);g(m)}};
+w.onerror=(e)=>post({werr:e.message});
+const call=(m)=>new Promise(r=>{post({step:m.type,key:m.key});const id='t'+(++seq);wt.set(id,r);w.postMessage(Object.assign({id},m))});
+const res=[];const ok=(name,got,want)=>res.push({name,pass:JSON.stringify(got)===JSON.stringify(want),got});
+const csv=(rows)=>new File(['k,v,d\n'+rows.join('\n')+'\n'],'t.csv');
+const A=[];for(let i=0;i<300;i++)A.push((i%3?'a':'b')+','+i+',2010-01-0'+(1+i%5)+' 0'+(i%4)+':15:00');
+const B=[];for(let i=0;i<120;i++)B.push((i%2?'a':'c')+','+i+',2011-02-01 05:00:00');
+const G0=async(key,filters)=>{const r=await call({type:'groupby',key,aggs:[{fn:'count'}],filters:filters||{}});return r.rows||r.message};
+const G=(k,f)=>G0(k,f).then(x=>{post({g:k,x});return x});
+try{
+await call({type:'import',file:csv(A),delimiter:'auto',live:true});
+ok('first summary',await G('k'),[['a',200],['b',100]]);
+ok('repeat summary',await G('k'),[['a',200],['b',100]]);
+ok('summary with filter',await G('k',{v:'>=150'}),[['a',100],['b',50]]);
+await call({type:'query',filters:{k:'=a'},sort:{col:'v',dir:'desc'}});
+ok('after view filter+sort (summary uses its own filters)',await G('k'),[['a',200],['b',100]]);
+ok('filter on view does not leak',await G('k',{}),[['a',200],['b',100]]);
+await call({type:'derive',source:'d',fn:'hour',name:'h'});
+ok('summary on added column',await G('h'),[['0',75],['1',75],['2',75],['3',75]]);
+ok('existing summary after added column',await G('k'),[['a',200],['b',100]]);
+await call({type:'import',file:csv(B),delimiter:'auto',live:true});
+ok('new file, same name and key',await G('k'),[['a',60],['c',60]]);
+ok('new file, filter',await G('k',{v:'>=60'}),[['a',30],['c',30]]);
+await call({type:'derive',source:'d',fn:'hour',name:'h'});
+ok('added column on new file',await G('h'),[['5',120]]);
+}catch(e){res.push({name:'error',pass:false,got:String(e)})}
+post({done:1,res});
+</script>

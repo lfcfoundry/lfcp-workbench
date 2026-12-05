@@ -36,6 +36,8 @@ function makeParser(mod) {
       else cols.push({ bytes: new Uint8Array(buf, d[1], d[2]), off: new Int32Array(buf, d[3], R + 1) });
       meta.push(k === 1 ? { nulls: -1, distinct: d[7] } : k === 0 ? { nulls: d[7] } : { nulls: d[7], min: S[c * 2], max: S[c * 2 + 1] });
     }
+    for (let c = 0; c < n; c++) if (plan[c].kind === 'dict' && plan[c].tryDict && meta[c].distinct > Math.max(256, R / 4)) {   // tried as labels but too varied here: plain text from now on
+      const t = dictToText(cols[c], R); cols[c] = t.col; meta[c] = { nulls: t.nulls }; plan[c] = { kind: 'text', fmt: 0 }; widened.push(c); }
     return { shard: { n: R, buf, cols, padded: X.padded(), truncated: X.truncated(), hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
   }
   return { parseRange };
@@ -103,7 +105,7 @@ function sample(bytes, wholeFile) {
     if (ne.every((v) => RE_FREE.test(v) && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: 0 }); continue; }
     const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
     const df = guessDate(ne); if (df) { plan.push({ kind: 'date', fmt: df }); continue; }
-    const dist = new Set(vals).size; plan.push({ kind: dist <= 4096 && dist * 4 <= vals.length ? 'dict' : 'text', fmt: 0 });
+    const dist = new Set(vals).size; plan.push(dist <= 4096 && dist * 4 <= vals.length ? { kind: 'dict', fmt: 0 } : dist * 5 <= vals.length * 4 ? { kind: 'dict', fmt: 0, tryDict: 1 } : { kind: 'text', fmt: 0 });   // some repetition in the sample: try labels per range (a 64 KB sample is too small to judge a few thousand distinct values); a range with too many distinct values turns the column back to text
   }
   let hdrEnd = 0; { let q = false; for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b === 34) q = !q; else if (b === 10 && !q) { hdrEnd = i + 1; break; } } }
   return { delim, enc, headers, hdrEnd, plan, sampleRows: body.length };
@@ -125,7 +127,14 @@ function packCols(sh, plan, headers) {
   return o;
 }
 // Widening after the fact: whole -> number needs no file bytes (exact), anything else needs the range parsed again.
+function dictToText(x, R) {   // label codes -> text { bytes, off(n+1) } (one new buffer for this column)
+  const o = x.dict.off, B = x.dict.bytes, cd = x.codes; let L = 0, nulls = 0; for (let r = 0; r < R; r++) { const k = cd[r]; L += o[k + 1] - o[k]; }
+  const bytes = new Uint8Array(L), off = new Int32Array(R + 1); let at = 0;
+  for (let r = 0; r < R; r++) { const k = cd[r], a = o[k], e = o[k + 1]; off[r] = at; if (e === a) nulls++; else if (e - a < 24) { for (let q = a; q < e; q++) bytes[at++] = B[q]; } else { bytes.set(B.subarray(a, e), at); at += e - a; } }
+  off[R] = at; return { col: { bytes, off, start: off.subarray(0, R), end: off.subarray(1) }, nulls };
+}
 function widenInPlace(sh, plan, c, to) {
+  if (plan[c].kind === 'dict' && to.kind === 'text') { sh.cols[c] = dictToText(sh.cols[c], sh.n).col; return true; }
   if (plan[c].kind === 'whole' && to.kind === 'number' && !to.fmt) { const x = sh.cols[c], v = new Float64Array(sh.n); for (let r = 0; r < sh.n; r++) v[r] = x.nullBits && (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; sh.cols[c] = v; return true; }
   return false;
 }
