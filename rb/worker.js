@@ -61,11 +61,14 @@ async function storeTable(gen) {
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: 'csv', sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
   await LfcPack.init(); const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta });
   try {
-    for (let id = 0; id < shardOwner.length; id++) {
-      if (gen !== importGen) throw new Error('stale');
-      const blocks = await new Promise((res) => { const o = shardOwner[id], w2 = owners[o], prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (x.t === 'packed' && x.ids[0] === id) { w2.onmessage = prev; res(x.blocks[0]); } else if (prev) prev(e); }; w2.postMessage({ t: 'pack', ids: [id], idleOnly: !storeUrgent }); });
-      for (const b of blocks) for (const p of packer.pushPacked(b)) { await w.write(p); bytes += p.byteLength; }
-    }
+    const got = new Map(), ws = new Map(), own = owners.slice(), nS = shardOwner.length;   /* every owner packs its own pieces at once (all owners in parallel); they are written in file order */
+    let dead = false; own.forEach((w2) => { const prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (!dead && x.t === 'packed' && x.ids.length === 1 && x.ids[0] < nS && !got.has(x.ids[0])) { got.set(x.ids[0], x.blocks[0]); const r = ws.get(x.ids[0]); if (r) { ws.delete(x.ids[0]); r(); } } else if (prev) prev(e); }; });   /* left in place, idle once done: later hooks wrap this one */
+    try { for (let id = 0; id < nS; id++) own[shardOwner[id]].postMessage({ t: 'pack', ids: [id], idleOnly: !storeUrgent });
+      for (let id = 0; id < nS; id++) {
+        if (gen !== importGen) throw new Error('stale');
+        if (!got.has(id)) await new Promise((r) => ws.set(id, r));
+        for (const b of got.get(id)) for (const p of packer.pushPacked(b)) { await w.write(p); bytes += p.byteLength; } got.delete(id);
+      } } finally { dead = true; }
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
   } catch (e) { try { await w.abort(); } catch {} try { await dir.removeEntry(name); } catch {} return null; }
@@ -150,7 +153,7 @@ async function doGroup(m) {
   const res = { headers: head, rows, groups: keys0.length, rowsUsed: cnt.reduce((a, x) => a + x, 0) }; if (groupCache.size > 50) groupCache.clear(); groupCache.set(ck, { res, lg: lastGroup });
   send('grouped', m.id, Object.assign({}, res, { ms: Math.round(performance.now() - t0) }));
 }
-async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push({ kind: 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); send('derived', m.id, { columns, ms: Math.round(performance.now() - t0) }); }
+async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push({ kind: ['upper', 'lower', 'trim', 'first'].includes(m.fn) ? 'text' : 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); send('derived', m.id, { columns, ms: Math.round(performance.now() - t0) }); }
 // Save of a filtered or sorted view (interim; the Save thread's direct-port version replaces it): owners gather their rows per 64K batch, this thread joins each batch, an owner packs it.
 async function fileOrder() { const n = viewCount, O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n); const ps = await askAll({ op: 'sort', col: headers[0], dir: 'none' }); const all = []; ps.forEach((p, o) => { for (let i = 0; i < p.S.length; i++) all.push([p.S[i], p.R[i], o]); }); all.sort((a, b) => a[0] - b[0] || a[1] - b[1]); all.forEach((x, k) => { S[k] = x[0]; R[k] = x[1]; O[k] = x[2]; }); return { O, S, R }; }
 async function saveView(packer, parts) {
