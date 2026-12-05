@@ -62,21 +62,21 @@ function qmake(sh, c) {   /* the query view's copy of column c (whole numbers as
 /* Cold shards (tables bigger than memory): over the budget, a parsed shard is packed (lfc-pack, ~80x smaller on taxi) and its parsed columns dropped. A step that reads a column of a cold shard
    unpacks just that column; recently read columns stay up to half the budget, least recently used dropped first. Under the budget nothing changes. #membudget=MB (per helper) forces a budget. */
 let opEp = 0, coldMs = 0, MEMB = Infinity, LRUMAX = Infinity, lruBytes = 0, coldBusy = null; const LRU = new Map();
-function setBudget(nOwners) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 2; }
+function setBudget(nOwners) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }
 const abytes = (v) => { if (!v) return 0; if (ArrayBuffer.isView(v)) return v.byteLength; let t = 0; if (typeof v === 'object') for (const k in v) { const x = v[k]; if (ArrayBuffer.isView(x)) t += x.byteLength; } return t; };
-function lazyCol(obj, c, key, compute) {
+function lazyCol(obj, c, key, compute, sid) {
   Object.defineProperty(obj, c, { configurable: true, enumerable: true,
-    get() { const v = compute(), b = abytes(v); Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); LRU.set(key, { b, ep: opEp, drop: () => lazyCol(obj, c, key, compute) }); lruBytes += b; trimLRU(key); return v; },
+    get() { const v = compute(), b = abytes(v); Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); LRU.set(key, { b, ep: opEp, sid, c, drop: () => lazyCol(obj, c, key, compute, sid) }); lruBytes += b; trimLRU(key, sid, c); return v; },
     set(v) { Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); } });
 }
-function trimLRU(keep) { for (const [k, e] of LRU) { if (lruBytes <= LRUMAX) break; if (k === keep || e.ep === opEp) continue; LRU.delete(k); lruBytes -= e.b; e.drop(); } }
+function trimLRU(keep, sid, c) { const tight = lruBytes > LRUMAX; for (const [k, e] of LRU) { if (lruBytes <= LRUMAX) break; if (k === keep) continue; if (e.ep === opEp && !(tight && e.sid !== sid && e.c !== c)) continue; LRU.delete(k); lruBytes -= e.b; e.drop(); } }   /* columns unpacked in this request stay, unless that passes the limit: then only the column and the shard being read now stay */
 function shBytes(sh) { if (sh.buf) return sh.buf.byteLength; let t = 0; for (let c = 0; c < sh.plan.length; c++) t += abytes(sh.cols[c]) + (sh.cols[c] && sh.cols[c].v ? 0 : 0); return t; }
 /* Compact form of a column (exact): numbers with up to 6 decimals and dates become small whole numbers from a base (1, 2 or 4 bytes a cell); whole numbers and label codes take the
    narrowest width; text keeps its bytes with narrow lengths. Anything else stays as it is. Decoding gives back the very same values. */
 const narrow = (lo, hi) => (hi - lo < 256 ? Uint8Array : hi - lo < 65536 ? Uint16Array : hi - lo < 4294967296 ? Uint32Array : null);
 function packF64(x) {
   const n = x.length; let nb = null, lo = Infinity, hi = -Infinity;
-  for (let r = 0; r < n; r++) { const v = x[r]; if (v !== v) { nb ||= new Uint8Array((n + 7) >> 3); nb[r >> 3] |= 1 << (r & 7); continue; } if (v === 0 && 1 / v < 0) return { raw: x }; if (v < lo) lo = v; if (v > hi) hi = v; }
+  for (let r = 0; r < n; r++) { const v = x[r]; if (v !== v) { nb ||= new Uint8Array((n + 7) >> 3); nb[r >> 3] |= 1 << (r & 7); continue; } if (v === 0 && 1 / v < 0) return { raw: x.slice() }; if (v < lo) lo = v; if (v > hi) hi = v; }
   if (lo === Infinity) return { nb, base: 0, S: 1, u: new Uint8Array(n) };
   let d0 = 0; for (let S = 1, r0 = 0; d0 < 6; d0++, S *= 10) { let ok = true; for (let r = 0, k = 0; r < n && k < 256; r++) { const v = x[r]; if (v !== v) continue; k++; if (Math.round(v * S) / S !== v) { ok = false; break; } } if (ok) break; }   /* decimals the first 256 values need: a full check starts there */
   for (let d = d0, S = 10 ** d0; d <= 6; d++, S *= 10) {
@@ -84,11 +84,12 @@ function packF64(x) {
     let ok = true; for (let r = 0; r < n; r++) { const v = x[r]; if (v !== v) continue; if (Math.round(v * S) / S !== v) { ok = false; break; } } if (!ok) continue;
     const base = Math.round(lo * S), u = new T(n); for (let r = 0; r < n; r++) { const v = x[r]; if (v === v) u[r] = Math.round(v * S) - base; } return { nb, base, S, u };
   }
-  return { raw: x };
+  return { raw: x.slice() };
 }
 function unpackF64(z, n) { if (z.raw) return z.raw; const x = new Float64Array(n), u = z.u, b = z.base, S = z.S, nb = z.nb; if (S === 1) { for (let r = 0; r < n; r++) x[r] = b + u[r]; } else for (let r = 0; r < n; r++) x[r] = (b + u[r]) / S; if (nb) for (let r = 0; r < n; r++) if ((nb[r >> 3] >> (r & 7)) & 1) x[r] = NaN; return x; }
-function packInt(v) { let lo = Infinity, hi = -Infinity; for (let r = 0; r < v.length; r++) { const a = v[r]; if (a < lo) lo = a; if (a > hi) hi = a; } if (lo === Infinity) lo = hi = 0; const T = narrow(lo, hi); if (!T || T.BYTES_PER_ELEMENT >= v.BYTES_PER_ELEMENT) return { raw: v }; const u = new T(v.length); for (let r = 0; r < v.length; r++) u[r] = v[r] - lo; return { base: lo, u, C: v.constructor }; }
+function packInt(v) { let lo = Infinity, hi = -Infinity; for (let r = 0; r < v.length; r++) { const a = v[r]; if (a < lo) lo = a; if (a > hi) hi = a; } if (lo === Infinity) lo = hi = 0; const T = narrow(lo, hi); if (!T || T.BYTES_PER_ELEMENT >= v.BYTES_PER_ELEMENT) return { raw: v.slice() }; const u = new T(v.length); for (let r = 0; r < v.length; r++) u[r] = v[r] - lo; return { base: lo, u, C: v.constructor }; }
 function unpackInt(z) { if (z.raw) return z.raw; const v = new z.C(z.u.length), u = z.u, b = z.base; for (let r = 0; r < v.length; r++) v[r] = b + u[r]; return v; }
+const own = (o) => { for (const k in o) { const v = o[k]; if (ArrayBuffer.isView(v)) o[k] = v.slice(); else if (v && typeof v === 'object' && !Array.isArray(v)) o[k] = own(Object.assign({}, v)); } return o; };   /* kept pieces get their own memory: a view into the shard's parse buffer would keep all of it */
 async function coldShard(sh) {
   const t0 = performance.now(), z = [], keep = [], n = sh.n; let bytes = 0;
   for (let c = 0; c < sh.plan.length; c++) { const x = sh.cols[c], p = sh.plan[c];
@@ -99,9 +100,10 @@ async function coldShard(sh) {
       const T = mx < 256 ? Uint8Array : mx < 65536 ? Uint16Array : Uint32Array, len = new T(n), b = new Uint8Array(L); L = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; len[r] = l; b.set(x.bytes.subarray(st[r], en[r]), L); L += l; }
       z[c] = { tb: b, len }; keep[c] = Object.assign({}, x); for (const f of ['bytes', 'off', 'start', 'end']) delete keep[c][f]; }
     bytes += abytes(z[c].u || z[c].raw) + abytes(z[c].nb) + abytes(z[c].tb) + abytes(z[c].len); }
+  for (let c = 0; c < keep.length; c++) if (keep[c]) keep[c] = own(keep[c]);
   coldMs += performance.now() - t0; if (shards.get(sh.id) !== sh) return;   /* parsed again meanwhile */
   sh.cold = { z, keep, bytes }; sh.buf = null; sh.pc = null; sh.q = null;
-  for (let c = 0; c < sh.plan.length; c++) lazyCol(sh.cols, c, sh.id + ':' + c, () => coldCol(sh, c));
+  for (let c = 0; c < sh.plan.length; c++) lazyCol(sh.cols, c, sh.id + ':' + c, () => coldCol(sh, c), sh.id);
 }
 function coldCol(sh, c) {
   const p = sh.plan[c], n = sh.n, z = sh.cold.z[c], keep = sh.cold.keep[c];
@@ -114,15 +116,15 @@ function coldCol(sh, c) {
 function uncold(sh) { for (let c = 0; c < sh.plan.length; c++) { const v = sh.cols[c]; Object.defineProperty(sh.cols, c, { value: v, writable: true, configurable: true, enumerable: true }); const k = sh.id + ':' + c, e = LRU.get(k); if (e) { LRU.delete(k); lruBytes -= e.b; } } sh.cold = null; sh.q = null; }
 async function maybeCold() {
   while (coldBusy) await coldBusy; let done; coldBusy = new Promise((r) => { done = r; });
-  try { let hot = 0; const hs = []; for (const sh of shards.values()) if (!sh.cold) { hot += shBytes(sh); hs.push(sh); }
-    for (const sh of hs) { if (hot <= MEMB - LRUMAX) break; hot -= shBytes(sh); await coldShard(sh); } } finally { coldBusy = null; done(); }
+  try { let hot = 0, cold = 0; const hs = []; for (const sh of shards.values()) if (!sh.cold) { hot += shBytes(sh); hs.push(sh); } else cold += sh.cold.bytes;
+    for (const sh of hs) { if (hot + cold <= MEMB - LRUMAX) break; cold += sh.cold ? 0 : shBytes(sh) / 3.5; hot -= shBytes(sh); await coldShard(sh); } } finally { coldBusy = null; done(); }
 }
 function qview(sh) {   // lazy: a column that needs a copy (whole numbers with empties, dict as text, other dates) is built only when something reads it
   if (sh.q && sh.q.cols.length === sh.cols.length) return sh.q;
   const old = sh.q, kind = [], cols = [];
   for (let c = 0; c < sh.cols.length; c++) {
     if (old && c < old.cols.length) { kind.push(old.kind[c]); Object.defineProperty(cols, c, Object.getOwnPropertyDescriptor(old.cols, c)); continue; }
-    if (sh.cold && c < sh.plan.length) { const p = sh.plan[c]; kind.push(!p || p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text'); if (p.kind === 'number' || isoTs(p) || p.kind === 'text') Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else lazyCol(cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c)); continue; }   /* a cold shard: nothing is read until a step asks */
+    if (sh.cold && c < sh.plan.length) { const p = sh.plan[c]; kind.push(!p || p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text'); if (p.kind === 'number' || isoTs(p) || p.kind === 'text') Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else lazyCol(cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c), sh.id); continue; }   /* a cold shard: nothing is read until a step asks */
     const p = sh.plan[c], x = sh.cols[c], n = sh.n;
     if (!p || p.kind === 'number') { kind.push('num'); cols[c] = x; continue; }   // derived columns are numbers
     if (isoTs(p)) { kind.push('ts'); cols[c] = x; continue; }
