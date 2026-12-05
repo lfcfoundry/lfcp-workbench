@@ -246,13 +246,13 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     plan = m.plan; enc = m.enc || enc;
     for (const sh of shards.values()) {
-      if (sh.cold) uncold(sh);
-      if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); continue; }   // read with the wrong text encoding: parse again
+      if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       if (!diff.length) continue;
+      if (sh.cold) uncold(sh);   /* only a shard whose plan changes is unpacked (it is packed again below once over the budget) */
       if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
       else { await reparse(sh); }
-      sh.q = null; packed.delete(sh.id);
+      sh.q = null; packed.delete(sh.id); if (MEMB < Infinity) await maybeCold();
     }
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned' }); pump();
