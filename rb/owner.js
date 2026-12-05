@@ -4,7 +4,8 @@ importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/save
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
 const packed = new Map(); const packWait = new Map();
 const NaN_ = NaN;
-let P = null, enc = 'utf-8', FILE = null, DATA0 = 0;   // the read-in reader (rb/parse.js + rbparse.wasm, read-in thread), the file and its first data byte
+async function reparse(sh) { let b = RAW.get(sh.id); if (!b) { const rd = await readRange(FILE, sh.range[0], sh.range[1], sh.range[0] === DATA0); b = rd.buf.subarray(rd.s, rd.e); } parseShard(sh.id, b, plan, sh.range); }
+let P = null, enc = 'utf-8', FILE = null, DATA0 = 0, ST = null; const RAW = new Map();   // the read-in reader (rb/parse.js + rbparse.wasm, read-in thread), the file and its first data byte
 const QKIND = { number: 'num', whole: 'whole', date: 'ts', dict: 'dict', text: 'text' };
 // One range's bytes (whole lines) into a shard this owner keeps: all columns in ONE ArrayBuffer (no copies after this).
 // sh.kind[c]: 'num' Float64Array | 'whole' { v: Int32Array, nullBits } | 'ts' Float64Array epoch ms | 'dict' { codes, dict: { bytes, off } } | 'text' { bytes, off, start, end }
@@ -74,7 +75,16 @@ let POPTS = { level: 3, blockBytes: 2097152, share: false };
 function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
 self.onmessage = async (ev) => {
   const m = ev.data;
-  if (m.t === 'parse') {
+  if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
+    headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
+    ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
+  } else if (m.t === 'bytes') {
+    RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
+    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc });
+    if (!ST.noPrepack) packQ.push(m.id);
+  } else if (m.t === 'end') {
+    self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); loadQ().catch(() => { qLoad = null; });
+  } else if (m.t === 'parse') {
     headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
     let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart) : null;
@@ -89,13 +99,14 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     plan = m.plan; enc = m.enc || enc;
     for (const sh of shards.values()) {
-      if (sh.enc !== enc && sh.hasHigh) { const rd = await readRange(FILE, sh.range[0], sh.range[1], sh.range[0] === DATA0); parseShard(sh.id, rd.buf.subarray(rd.s, rd.e), plan, sh.range); packed.delete(sh.id); continue; }   // read with the wrong text encoding: parse again
+      if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       if (!diff.length) continue;
       if (diff.every((c) => RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
-      else { const rd = await readRange(FILE, sh.range[0], sh.range[1], sh.range[0] === DATA0); parseShard(sh.id, rd.buf.subarray(rd.s, rd.e), plan, sh.range); }
+      else { await reparse(sh); }
       sh.q = null; packed.delete(sh.id);
     }
+    RAW.clear();
     self.postMessage({ t: 'replanned' }); pump();
   } else if (m.t === 'idle') { idle = m.on; if (idle) pump();
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
