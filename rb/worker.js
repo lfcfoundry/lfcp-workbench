@@ -104,7 +104,7 @@ async function doQuery(m) {
 const totalRows = () => shardRows.reduce((a, b) => a + b, 0);
 const groupCache = new Map();   // the same summary asked again (same key, totals, filters, columns) answers from here
 async function doGroup(m) {
-  const t0 = performance.now(); const ck = importGen + '|' + derivedN + '|' + JSON.stringify([m.key, m.aggs, m.filters || {}]); const hit = groupCache.get(ck); if (hit) return send('grouped', m.id, Object.assign({}, hit, { ms: Math.round(performance.now() - t0), cached: true })); const aggs = m.aggs || [{ fn: 'count' }];
+  const t0 = performance.now(); const usesDerived = [m.key, ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = groupCache.get(ck); if (hit) return send('grouped', m.id, Object.assign({}, hit, { ms: Math.round(performance.now() - t0), cached: true })); const aggs = m.aggs || [{ fn: 'count' }];
   const { out } = await filtersOf(m.filters || {});
   const ps = await askAll({ op: 'group', key: m.key, aggs, filters: out }); const map = new Map();
   for (const p of ps) p.keys.forEach((k, i) => { const v = p.vals[i], g = map.get(k); if (!g) { map.set(k, Float64Array.from(v)); return; } g[0] += v[0]; aggs.forEach((a, q) => { const s = 1 + q * 2; if (a.fn === 'min') g[s] = Math.min(g[s], v[s]); else if (a.fn === 'max') g[s] = Math.max(g[s], v[s]); else { g[s] += v[s]; g[s + 1] += v[s + 1]; } }); });
