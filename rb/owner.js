@@ -138,6 +138,8 @@ async function warmRead() {   /* a spare owner runs the saved-file read a few ti
   for (let k = 0; k < 7; k++) { const n = k < 4 ? 3000 + k * 1000 : 16384; await new Promise((r) => setTimeout(r, 0));   /* the last rounds are block-sized, with empty numbers and mid-sized label sets as in real files (WebKitGTK: a cold first block read 23 ms, warm 6) */
     const cols = { a: Int32Array.from({ length: n }, (_, i) => (i * 7919) % 263), i: Float64Array.from({ length: n }, (_, i) => (i % 17 === 0 ? NaN : i * 3)), j: tx(n, (i) => 'item ' + ((i * 7) % 3900)), b: Float64Array.from({ length: n }, (_, i) => ((i * 31) % 9000) / 100), c: tx(n, (i) => 'k' + (i % 13)), d: tx(n, (i) => '2024-0' + (1 + (i % 9)) + '-1' + (i % 10) + ' 10:' + String(10 + (i % 50)) + ':' + String(10 + ((i * 7) % 50)) + '.000000'), e: tx(n, (i) => 'free text ' + i * k), f: Float64Array.from({ length: n }, (_, i) => (i % 17 ? i * 1.5 : NaN)), g: tx(n, (i) => '12/' + String(10 + (i % 18)) + '/2010 08:' + String(10 + (i % 50))), h: Int32Array.from({ length: n }, (_, i) => 536365 + (i >> 4)) };
     const R = await LfcPack.open(await LfcPack.packBlock(cols, POPTS)); const b = await R.columns(0, { text: 'bytes' }); const r = lfcCols(b, meta, null); lfcCols(await R.columns(0, { keys: ['b', 'c'], text: 'bytes' }), [meta[1], meta[2]], [r.pl[1], { kind: 'text', fmt: 0 }]); }
+  if (!/nosortwarm/.test(location.hash)) for (let k = 0; k < 4; k++) { await new Promise((r) => setTimeout(r, 0)); const n = 65536, key = Float64Array.from({ length: n }, (_, i) => (i % 13 === 0 ? NaN : ((i * 7919) % 100003) / 100)); radixIdx(key, k & 1 ? -1 : 1); }   /* the first sort after an open ran its radix loops cold in WebKitGTK */
+  if (!/nogrow/.test(location.hash)) preGrow0(16 << 20);
 }
 const LZT = { rd: 0, cv: 0, n: 0 };
 async function lzLoad(sh, need) {
@@ -366,6 +368,7 @@ self.onmessage = async (ev) => {
       tp += performance.now() - p1;
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
+    if (!/nogrow/.test(location.hash)) setTimeout(preGrow, 0);   /* a lazy open: room for the first summary is made now, while the first page shows (WebKitGTK spends 10-17 ms on each WebAssembly memory grow) */
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
@@ -682,6 +685,8 @@ let pairsWarm = false; async function warmPairs() { const X = pairsWasm(); if (p
   const gap = () => new Promise((r) => setTimeout(r, 0)), clear = () => { const b = X.memory.buffer; new Uint8Array(b, hb, pAcc + 64 - hb).fill(0); new Uint8Array(b, pM, m).fill(1); };
   for (const w of [2, 4]) for (const mk of [0, pM]) { await gap(); if (!idle) { pairsWarm = false; return; } clear(); for (let k = 0; k < 12; k++) { new Int32Array(X.memory.buffer, pSlot, 1)[0] = -1; X.pairs(pC, w, pC, w, pR, pR, 1, m, mk, pSlot, pGk, pCnt, 0, k & 1 ? pG : 0); } }
   for (const op of [0, 1, 2]) for (const mk of [0, pM]) { await gap(); if (!idle) { pairsWarm = false; return; } clear(); for (let k = 0; k < 12; k++) { X.agg(pG, m, mk, pV, 0, 0, op, pAcc, 1, 0); X.agg(pG, m, mk, 0, pC, k & 1 ? pN : 0, op, pAcc, 1, 0); } } }
+function preGrow0(bytes) { try { const X = pairsWasm(), need = X.base() + bytes; if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536)); } catch (e) {} }
+function preGrow() { try { const X = pairsWasm(); let rows = 0; for (const sh of shards.values()) rows = Math.max(rows, sh.n); rows = [...shards.values()].reduce((a, sh) => a + sh.n, 0); const need = X.base() + rows * 64 + (4 << 20); if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536)); } catch (e) {} }
 function warmLabels() { if (labWarm || !plan || /nowarm/.test(location.hash)) return; labWarm = (async () => { await warmPairs();   /* compiled now, not on the first summary (WebKitGTK compiles slowly) */ for (let c = 0; c < plan.length; c++) { if (!idle) return; if (plan[c].kind === 'dict') { labelsFor(c); await new Promise((r) => setTimeout(r, 0)); } } })().finally(() => { labWarm = null; }); }
 function keyCodes(raw, c) {   // a key column as codes + label texts: labels as they are; whole numbers by value (empty cells = ''), only values present in this shard
   const x = raw.cols[c]; if (raw.kind[c] === 'dict') return { codes: x.codes, get labels() { return dictStr(x); } };
