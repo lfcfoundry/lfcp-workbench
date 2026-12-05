@@ -32,8 +32,8 @@ const RbSave = (() => {
   function gI32(A, sh, row, a, z) { const v = new Int32Array(z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
   function sI32(v, q, P) { for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; }
   // dictionary piece: codes into a label table of only the labels this piece uses (each shard has its own dictionary)
-  function gDict(C, sh, row, a, z) { const n = z - a, ids = new Uint32Array(n), map = new Map(), lb = []; let cap = 0, k = 0;
-    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CD[s][row[i]], key = s * 4294967296 + v; let t = map.get(key); if (t === undefined) { t = k++; map.set(key, t); const o = C.DO[s]; lb.push(s, o[v], o[v + 1]); cap += o[v + 1] - o[v]; } ids[j] = t; }
+  function gDict(C, sh, row, a, z) { const n = z - a, ids = new Uint32Array(n), seen = [], lb = []; let cap = 0, k = 0;   // per shard, a dense code -> piece-label table (no Map per row)
+    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(C.DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = C.DO[s]; lb.push(s, o[v], o[v + 1]); cap += o[v + 1] - o[v]; } ids[j] = t; }
     const bytes = new Uint8Array(cap), off = new Int32Array(k + 1); let o = 0; for (let t = 0; t < k; t++) { const B = C.DB[lb[3 * t]], st = lb[3 * t + 1], en = lb[3 * t + 2]; bytes.set(B.subarray(st, en), o); o += en - st; off[t + 1] = o; }
     return { dict: 1, ids, bytes, off }; }
   // formatted text of the kept rows only, same bytes as the query view's text (TextEncoder of RbParse.cellText)
@@ -61,12 +61,15 @@ const RbSave = (() => {
   function factsI32(v) { let mn = 2147483647, mx = -2147483648; for (let i = 0; i < v.length; i++) { const x = v[i]; if (x < mn) mn = x; if (x > mx) mx = x; } return { min: mn, max: mx, nulls: 0, ints: true }; }
   function packOpts(opts, o) { if (!opts.tier || /t18/.test(self.location.hash)) return opts; const facts = {}; for (const k in o) { const v = o[k]; if (v instanceof Int32Array) facts[k] = factsI32(v); else if (v instanceof Float64Array) facts[k] = factsOf(v); else if (v && v.values) { const f = factsOf(v.values); facts[k] = f; } } globalThis.__TIER = 'save'; globalThis.__FACTS = facts; return Object.assign({}, opts, { facts }); }
   // a label of up to 6 bytes as one exact number (bytes plus length, under 2^53, negative): no text decode for short labels such as invoice numbers; longer labels keep text keys, so the two never collide
+  // longer labels: a positive 52-bit hash (two FNV-1a lanes); a hash hit is checked byte by byte, and a real collision falls back to a text key
+  function longKey(b) { let h1 = 0x811c9dc5, h2 = 0x01000193 ^ b.length; for (let i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619); h2 = Math.imul(h2 ^ b[i], 2246822519); } return 1 + (h1 >>> 0) * 1048576 + ((h2 >>> 12) & 1048575); }
+  function sameBytes(x, y) { if (x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }
   function shortKey(b) { let k = b.length; for (let i = 0; i < b.length; i++) k = k * 256 + b[i]; return -1 - k; }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {}, ZP = /zprof/.test(self.location.hash), at = [];
     for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c];
       if (q0 instanceof Int32Array) { const v = new Int32Array(n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
       if (q0 && q0.dict) { const ids = new Uint32Array(n), lab = new Map(), parts = []; let cap = 0, k2 = 0;   // one label table for the batch: the pieces' labels joined by their text
-        for (const p of L) { const q = p.cols[c], nl = q.off.length - 1, re = new Uint32Array(nl); for (let t = 0; t < nl; t++) { const sub = q.bytes.subarray(q.off[t], q.off[t + 1]), key = q.vals ? q.vals[t] : sub.length <= 6 ? shortKey(sub) : TD.decode(sub); let g = lab.get(key); if (g === undefined) { g = k2++; lab.set(key, g); parts.push(sub); cap += sub.length; } re[t] = g; } const P = p.P; for (let j = 0; j < P.length; j++) ids[P[j]] = re[q.ids[j]]; }
+        for (const p of L) { const q = p.cols[c], nl = q.off.length - 1, re = new Uint32Array(nl); for (let t = 0; t < nl; t++) { const sub = q.bytes.subarray(q.off[t], q.off[t + 1]), key = q.vals ? q.vals[t] : sub.length <= 6 ? shortKey(sub) : longKey(sub); let g = lab.get(key); if (g !== undefined && typeof key === 'number' && key > 0 && !sameBytes(parts[g], sub)) { const tk = TD.decode(sub); g = lab.get(tk); if (g === undefined) { g = k2++; lab.set(tk, g); parts.push(sub); cap += sub.length; } } else if (g === undefined) { g = k2++; lab.set(key, g); parts.push(sub); cap += sub.length; } re[t] = g; } const P = p.P; for (let j = 0; j < P.length; j++) ids[P[j]] = re[q.ids[j]]; }
         const bytes = new Uint8Array(cap), start = new Int32Array(k2), end = new Int32Array(k2); let at = 0; parts.forEach((b, t) => { bytes.set(b, at); start[t] = at; at += b.length; end[t] = at; });
         o[names[c]] = { kind: 'dict', labels: { bytes, start, end }, ids: k2 <= 256 ? Uint8Array.from(ids) : k2 <= 65536 ? Uint16Array.from(ids) : ids }; continue; }
       if (k === 't' || k === 'c') { const len = new Int32Array(n); let cap = 0; for (const p of L) { const q = p.cols[c]; for (let j = 0; j < p.P.length; j++) len[p.P[j]] = q.len[j]; cap += q.bytes.length; }
