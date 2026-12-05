@@ -55,7 +55,7 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
 let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
 async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0; r0 < sh.n; r0 += SUB) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, Math.min(sh.n, r0 + SUB)), Object.assign({}, POPTS, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); const w = packWait.get(id); if (w) { packWait.delete(id); w(out); } }
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
-function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); if (!warmed) { warmed = true; try { await RbSave.warm(qshards, headers, POPTS, 1); } catch (e) {} } while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
+function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); if (!warmed) { warmed = true; try { await RbSave.warm(qshards, headers, POPTS, 1, (id) => shards.get(id)); } catch (e) {} } while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'parse') {
@@ -84,7 +84,7 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init();
-    try { await RbSave.ownerSave(m, qshards, (x, tr) => self.postMessage(x, tr)); } catch (err) { self.postMessage({ t: 'svError', message: String(err && err.message || err) }); }
+    try { await RbSave.ownerSave(m, qshards, (x, tr) => self.postMessage(x, tr), (id) => shards.get(id)); } catch (err) { self.postMessage({ t: 'svError', message: String(err && err.message || err) }); }
     finally { if (--busy === 0 && svRel) { svRel(); svHold = svRel = null; } }
   } else if (m.t === 'pack') {
     const out = []; const t0 = performance.now();

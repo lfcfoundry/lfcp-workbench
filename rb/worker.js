@@ -16,7 +16,7 @@ async function doImport(m) {
   const S = RbParse.sample(head, file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, enc = S.enc, dataStart = S.hdrEnd; tmark('plan');
   const mod = await modP;
   const N = Math.max(2, Math.min(nThreads() - 1, 12)); owners.forEach((w) => w.terminate()); owners = [];
-  for (let i = 0; i < N; i++) owners.push(new Worker('owner.js'));
+  for (let i = 0; i < N; i++) owners.push(new Worker('owner.js' + location.hash));
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
   for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push([b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
