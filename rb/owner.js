@@ -699,8 +699,28 @@ function radixIdx(key, sign) {
   for (let pass = loSame && !/noloskip/.test(location.hash) ? 2 : 0; pass < 4; pass++) {   /* low words all equal (whole numbers, short decimals): only the two high passes */ const src = pass < 2 ? lo : hi, sh = (pass & 1) * 16; cnt.fill(0); for (let i = 0; i < n; i++) cnt[(src[idx[i]] >>> sh) & 0xffff]++; let sum = 0; for (let b = 0; b < 65536; b++) { const t = cnt[b]; cnt[b] = sum; sum += t; } for (let i = 0; i < n; i++) { const j = idx[i]; tmp[cnt[(src[j] >>> sh) & 0xffff]++] = j; } const t = idx; idx = tmp; tmp = t; }
   return [idx, hi, lo];
 }
+/* Big tables (over 4M kept rows in this helper, number or time column): 24 bytes a row instead of ~40. No separate key array: the sortable bit pattern is
+   written straight into one 8-byte-a-row buffer, compact shards are read in place (no unpacked column per shard), rows are reordered in place, and the
+   bit pattern is turned back into the key value in the same buffer. #nobigsort uses the general path. */
+function sortBigNum(c, ids, n, sign) {
+  const HL = new Float64Array(n), U = new Uint32Array(HL.buffer), sid = new Int32Array(n), row = new Int32Array(n), f = new Float64Array(1), fu = new Uint32Array(f.buffer); let i = 0, loSame = true, loV = -1;
+  const put = (v) => { const a = i << 1; if (v !== v) { U[a] = 0xffffffff; U[a + 1] = 0xffffffff; return; } f[0] = sign * v + 0; let h = fu[1], l = fu[0]; if (h & 0x80000000) { h = ~h >>> 0; l = ~l >>> 0; } else h = (h | 0x80000000) >>> 0; U[a] = l; U[a + 1] = h; if (loV < 0) loV = l; else if (l !== loV) loSame = false; };
+  for (const id of ids) { const raw = shards.get(id), rows = rowsOf(raw), m = rows ? rows.length : raw.n, z = coldRef(id, c);
+    if (z) { const u = z.u, b = z.b, S = z.S, nb = z.nb; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; put(nb && isNull(nb, r) ? NaN : S === 0 ? u[r] : S === 1 ? b + u[r] : (b + u[r]) / S); } }
+    else if (raw.kind[c] === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; put(nb && isNull(nb, r) ? NaN : v[r]); } }
+    else { const x = qview(raw).cols[c]; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; put(x[r]); } }
+    shardEp(); }
+  let idx = new Int32Array(n), tmp = new Int32Array(n); for (let k = 0; k < n; k++) idx[k] = k; const cnt = new Int32Array(65536);
+  for (let pass = loSame ? 2 : 0; pass < 4; pass++) { const o = pass < 2 ? 0 : 1, sh = (pass & 1) * 16; cnt.fill(0); for (let k = 0; k < n; k++) cnt[(U[(idx[k] << 1) + o] >>> sh) & 0xffff]++; let sum = 0; for (let b = 0; b < 65536; b++) { const t = cnt[b]; cnt[b] = sum; sum += t; } for (let k = 0; k < n; k++) { const j = idx[k]; tmp[cnt[(U[(j << 1) + o] >>> sh) & 0xffff]++] = j; } const t = idx; idx = tmp; tmp = t; }
+  tmp = null;
+  for (let q = 0; q < n; q++) { let j = idx[q]; if (j < 0 || j === q) continue; const l0 = U[q << 1], h0 = U[(q << 1) + 1], s0 = sid[q], r0 = row[q]; let d = q; while (j !== q) { U[d << 1] = U[j << 1]; U[(d << 1) + 1] = U[(j << 1) + 1]; sid[d] = sid[j]; row[d] = row[j]; idx[d] = ~j; d = j; j = idx[d]; } U[d << 1] = l0; U[(d << 1) + 1] = h0; sid[d] = s0; row[d] = r0; idx[d] = ~q; }
+  idx = null;
+  for (let q = 0; q < n; q++) { const a = q << 1; let l = U[a], h = U[a + 1]; if (h === 0xffffffff && l === 0xffffffff) { HL[q] = NaN; continue; } if (h & 0x80000000) h = (h & 0x7fffffff) >>> 0; else { h = ~h >>> 0; l = ~l >>> 0; } fu[0] = l; fu[1] = h; HL[q] = sign * f[0]; }
+  return { K: HL, S: sid, R: row, text: null };
+}
 function sortPart(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row). Whole numbers and dict codes read directly.
   const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = shards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
+  if (dir !== 'none' && !/nobigsort/.test(location.hash)) { const bm = /sortinplace=(\d+)/.exec(location.hash); if (n > (bm ? +bm[1] : 4000000) && ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'whole' || (raw.kind[c] !== 'dict' && qview(raw).kind[c] !== 'text'); })) return sortBigNum(c, ids, n, dir === 'desc' ? -1 : 1); }
   const key = new Float64Array(n), sid = new Int32Array(n), row = new Int32Array(n); let textKeys = null, rank = null, i = 0;
   const allDict = ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'dict' || qview(raw).kind[c] !== 'text'; });
   let rankOf = null; if (allDict && dir !== 'none' && ids.some((id) => shards.get(id).kind[c] === 'dict')) {   // one sorted list of the distinct entries: rows sort by rank (same order as comparing the strings)
