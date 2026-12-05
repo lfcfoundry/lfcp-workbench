@@ -1,6 +1,6 @@
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 'use strict';
-importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : '1.8.1') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
+importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
 // The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
 const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
 let pinfP = null;   // rb/pinf.wasm: the zip unpacker for pieces in parallel, compiled on the first zip
