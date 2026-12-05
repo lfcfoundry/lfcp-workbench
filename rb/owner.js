@@ -317,10 +317,10 @@ async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state
   return { buf, s, e, qh: qp >> 1, qb: qp & 1 };
 }
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
-function colsFor(sh) { const o = {}; for (let c = 0; c < headers.length; c++) { const k = sh.kind[c], x = sh.cols[c]; o[headers[c]] = k === 'ts' ? { kind: 'ts', unit: tsUnit[c], values: x, fmt: FMT[tsLen[c]] } : x; } return o; }
+function colsFor(sh) { const o = Object.create(null); for (let c = 0; c < headers.length; c++) { const k = sh.kind[c], x = sh.cols[c]; o[headers[c]] = k === 'ts' ? { kind: 'ts', unit: tsUnit[c], values: x, fmt: FMT[tsLen[c]] } : x; } return o; }
 const SUB = 16384, FSUB = +((/fsub=(\d+)/.exec(location.hash) || [])[1] || 32768);   // FSUB: a Save is waiting, so pack bigger pieces (fewer fixed costs per call, smaller file); #fsub=N to sweep   // pre-pack in 16K-row pieces so a query waits at most one small piece
 function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a shard: views, no copies (whole numbers with empty cells and non-ISO dates are made by packCols)
-  const all = sh.pc ||= RbParse.packCols(sh, sh.plan, headers.slice(0, sh.plan.length)), o = {};
+  const all = sh.pc ||= RbParse.packCols(sh, sh.plan, headers.slice(0, sh.plan.length)), o = Object.create(null);   /* no prototype: a column named __proto__ is an ordinary column */
   for (const k in all) { const v = all[k]; o[k] = ArrayBuffer.isView(v) ? v.subarray(r0, r1) : v.kind === 'ts' ? Object.assign({}, v, { values: v.values.subarray(r0, r1) }) : v.kind === 'dict' ? Object.assign({}, v, { ids: v.ids.subarray(r0, r1) }) : { bytes: v.bytes, start: v.start.subarray(r0, r1), end: v.end.subarray(r0, r1) }; }
   for (let c = sh.plan.length; c < sh.cols.length; c++) { const x = sh.cols[c]; o[headers[c]] = x.bytes ? { bytes: x.bytes, start: x.start.subarray(r0, r1), end: x.end.subarray(r0, r1) } : x.subarray(r0, r1); }   // derived columns
   return o;

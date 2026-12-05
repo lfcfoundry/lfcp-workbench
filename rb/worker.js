@@ -80,7 +80,7 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   if (pq) srcSize = file.size;
   if (lazy) plan = final; else { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
   if (lfc && PH) PH.replan = performance.now() - PH.t0; lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null; if (/pqwarm/.test(location.hash)) setTimeout(() => askAll({ op: 'pqwarm' }).catch(() => {}), 0);
-  importGen++; storeUrgent = false; const gen = importGen; storeDone = null; if (lfc) { storeDone = { name: srcName, file: async () => file }; storeP = Promise.resolve(storeDone); } else storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; });
+  importGen++; storeUrgent = false; const gen = importGen; storeDone = null; if (lfc) { storeDone = { name: srcName, file: async () => file }; storeP = Promise.resolve(storeDone); } else storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; }); if (storeP) { const src0 = srcName, p0 = storeP, st = ALIAS.get(src0) || []; const it = { p: p0 }; st.push(it); ALIAS.set(src0, st); p0.then((r) => { if (r && r.name) it.name = r.name; else { const k = st.indexOf(it); if (k >= 0) st.splice(k, 1); if (!st.length && ALIAS.get(src0) === st) ALIAS.delete(src0); } }); }   /* the page knows this table by its file name until storing gives it the stored name */
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   if (lfc && /lzlog/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ ready: Math.round(performance.now() - tImp0), ph: PH && Object.fromEntries(Object.entries(PH).filter(([k]) => k !== 't0').map(([k, v]) => [k, Math.round(v)])), lag: stats.map((s) => s.at0 ? Math.round(s.at0 - performance.timeOrigin - tImp0) : null), fin: stats.map((s) => s.at1 ? Math.round(s.at1 - performance.timeOrigin - tImp0) : null) }) });
   if (lfc) { impId = null; if (m.quiet || earlySent) { earlySent = false; return; } return send('opened', m.id, { name: srcName, total: rows, columns: pq.entryColumns, rebuild: true, ms: Math.round(performance.now() - tImp0), timing: { lag: stats.map((s) => s.at0 ? Math.round(s.at0 - performance.timeOrigin - PH.t0) : null), fin: stats.map((s) => s.at1 ? Math.round(s.at1 - performance.timeOrigin - PH.t0) : null), ph: PH && Object.fromEntries(Object.entries(PH).filter(([k]) => k !== 't0').map(([k, v]) => [k, Math.round(v)])), owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } }); }   // a saved file opened: answer as the current engine does
@@ -303,7 +303,7 @@ async function saveView(packer, parts) {
     jobs.push((async () => {
       const per = owners.map(() => []); for (let k = b0; k < b1; k++) per[O[k]].push(k - b0);
       const gs = await Promise.all(owners.map((w, o) => { const pos = Int32Array.from(per[o]), s = new Int32Array(pos.length), r = new Int32Array(pos.length); for (let i = 0; i < pos.length; i++) { s[i] = S[b0 + pos[i]]; r[i] = R[b0 + pos[i]]; } return ask(o, { op: 'gather', pos, S: s, R: r, kinds }, [s.buffer, r.buffer]); }));
-      const cols = {}, tr = [];
+      const cols = Object.create(null), tr = [];
       for (let c = 0; c < headers.length; c++) {
         if (kinds[c] === 'text') { let tb = 0; for (const g of gs) tb += g.cols[c].bytes.length; const bytes = new Uint8Array(tb), start = new Int32Array(m), end = new Int32Array(m); let at = 0;
           for (const g of gs) { const x = g.cols[c]; bytes.set(x.bytes, at); for (let i = 0; i < g.pos.length; i++) { start[g.pos[i]] = x.off[i] + at; end[g.pos[i]] = x.off[i + 1] + at; } at += x.bytes.length; }
@@ -459,3 +459,23 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'mem' ? async (m) => { const r = await Promise.all(owners.map((w, o) => ask(o, { op: 'mem' }))); send('mem', m.id, { owners: r }); } : m.type === 'export' ? doExport : m.type === 'exportParquet' ? doExportParquet : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
   if (!f) return toLegacy(m);
   f(m).finally(() => { if (m.type === 'import') legacyHold = null; }).catch((err) => (lzOpen && String(err && err.message) === 'pqfallback' ? lzRedo(m, f) : Promise.reject(err))).catch((err) => send('error', m.id, { message: String(err && err.message || err), stack: err && err.stack })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); };
+
+/* Back-to-back imports and stored names (app self-test crash, lead 3, 12.5):
+   - a new import waits for the table before it to finish storing (owners pack at once), so a table the page was told would be stored is never lost when another file is imported right after it;
+   - verify / delete / open of a table by the file name the page was given ('done' comes before storing) go to its stored name. */
+const ALIAS = new Map();   /* file name -> list of { p: storing promise, name: stored name once known }, oldest first */
+const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = [], rbCancelled = new Set();
+const rbFlush = () => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
+const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
+self.onmessage = (e) => { const m = e.data || {};
+  if (m.type === 'cancel' && m.id != null && rbQ.some((x) => x.data && x.data.id === m.id)) { rbCancelled.add(m.id); send('cancelled', m.id, {}); return; }   /* an import still waiting behind the store */
+  if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
+  if (m.type === 'import' && rbCancelled.delete(m.id)) return;
+  if (m.type === 'import' && !/noflush/.test(location.hash)) { const f = rbFlush(); if (f) return rbHold(f, e); }
+  if ((m.type === 'verify' || m.type === 'delete' || m.type === 'open') && m.name && ALIAS.has(m.name) && !(m.type === 'open' && m.name === srcName && headers)) {
+    const st = ALIAS.get(m.name), it = st[st.length - 1];   /* the newest import with this file name (a delete takes it off, so an older one with the same name is found again) */
+    if (!it.name) return rbHold(rbFlush() || it.p, e);
+    if (m.type === 'delete') { st.pop(); if (!st.length) ALIAS.delete(m.name); }
+    return rbMain(Object.assign({}, e, { data: Object.assign({}, m, { name: it.name }) }));
+  }
+  return rbMain(e); };
