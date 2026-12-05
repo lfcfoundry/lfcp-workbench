@@ -2,7 +2,7 @@
 /* build 2026.12.04.2107 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
-importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
+importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2/lfc-pack-format1.js'); //@@IMPORT_LFC@@
 let msgEpoch = 0;
 function idleRun(f) { if (self.__noIdleWarm || !isChromium) return setTimeout(f, 0); let e = msgEpoch; const tick = () => { if (msgEpoch === e && !opBusy) f(); else { e = msgEpoch; setTimeout(tick, 15); } }; setTimeout(tick, 15); }   // a warm-up runs only after 15 ms with no new message (it was landing right in front of the first summarize); Chromium only: Firefox totals read about 7% slower with it, WebKitGTK's e-commerce import 70-85 ms slower   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
 const NOTRIAL = { numberTrial: false };   // lfc-pack 1.4.1: the internal import copy and Save are packed without the number-format trial (about 14% of pack time; files are bigger there); a repack when idle can use the default. Ignored by the older library.

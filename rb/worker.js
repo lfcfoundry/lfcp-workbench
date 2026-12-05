@@ -1,6 +1,6 @@
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 'use strict';
-importScripts('../vendor/lfcp/1.4.1/lfc-pack-format1.js', 'save.js', 'parse.js');
+importScripts('../vendor/lfcp/1.7.2/lfc-pack-format1.js', 'save.js', 'parse.js');
 // The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
 const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
 const RANGE = 4 << 20;
@@ -41,7 +41,7 @@ async function storeTable(gen) {
   const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   const h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable(); let bytes = 0;
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: 'csv', sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
-  const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta }); await LfcPack.init();
+  await LfcPack.init(); const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta });
   try {
     for (let id = 0; id < shardOwner.length; id++) {
       if (gen !== importGen) throw new Error('stale');
@@ -84,7 +84,8 @@ const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && 
 const qk = (c) => { const p = plan[c]; return p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text'; };   // the kind the owners' query view gives
 const tsDesc = (c) => { const p = plan[c], fw = (p.fmt >> 8) & 15; return { kind: 'ts', unit: 'ms', fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; };
 const colType = (c) => (qk(c) === 'num' ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');
-async function filtersOf(f) { parseFilter ||= (await import('../src/query/query.mjs')).parseFilter; const out = [], errors = {}; for (const [name, text] of Object.entries(f || {})) { const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, colType(c)); if (r.error) errors[name] = r.error; else if (r.filter) out.push([c, r.filter]); } return { out, errors }; }
+const pfP = import('../src/query/query.mjs').then((q) => { parseFilter = q.parseFilter; }, () => {});
+async function filtersOf(f) { if (!parseFilter) await pfP; const out = [], errors = {}; for (const [name, text] of Object.entries(f || {})) { const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, colType(c)); if (r.error) errors[name] = r.error; else if (r.filter) out.push([c, r.filter]); } return { out, errors }; }
 async function doQuery(m) {
   const t0 = performance.now(); const { out, errors } = await filtersOf(m.filters);
   const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out }); viewCount = parts.reduce((a, p) => a + p.count, 0); lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();

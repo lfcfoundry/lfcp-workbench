@@ -1,6 +1,6 @@
 // LFCP Workbench rebuild: shard owner. Parses its byte ranges into shards it keeps, packs them at idle, answers queries on its own rows.
 'use strict';
-importScripts('../vendor/lfcp/1.4.1/lfc-pack-format1.js', 'save.js', 'parse.js');
+importScripts('../vendor/lfcp/1.7.2/lfc-pack-format1.js', 'save.js', 'parse.js');
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
 const packed = new Map(); const packWait = new Map();
 const NaN_ = NaN;
@@ -16,21 +16,22 @@ function parseShard(id, bytes, curPlan, range) {
 }
 // Query view of a shard: numbers as Float64Array (whole numbers widened lazily), ISO dates as epoch ms, everything else as text {bytes, start, end}. Built once per column on first use.
 const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
-function qview(sh) {
-  if (sh.q && sh.q.cols.length === sh.cols.length) return sh.q;
-  const old = sh.q, kind = [], cols = [];
-  for (let c = 0; c < sh.cols.length; c++) {
-    if (old && c < old.cols.length) { kind.push(old.kind[c]); cols.push(old.cols[c]); continue; }
-    const p = sh.plan[c], x = sh.cols[c], n = sh.n;
-    if (!p) { kind.push('num'); cols.push(x); continue; }   // derived column
-    if (p.kind === 'number') { kind.push('num'); cols.push(x); }
-    else if (p.kind === 'whole') { let v; if (!x.nullBits) v = Float64Array.from(x.v); else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } kind.push('num'); cols.push(v); }
-    else if (isoTs(p)) { kind.push('ts'); cols.push(x); }
-    else if (p.kind === 'text') { kind.push('text'); cols.push(x); }
-    else if (p.kind === 'dict') { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } kind.push('text'); cols.push({ bytes: x.dict.bytes, start: st, end: en }); }
-    else { const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } kind.push('text'); cols.push({ bytes: new TextEncoder().encode(t.join('')), start: st, end: en }); }
-  }
-  sh.q = { id: sh.id, n: sh.n, kind, cols }; return sh.q;
+function qcol(sh, c) {   // one column of the query view, built on first use
+  const p = sh.plan[c], x = sh.cols[c], n = sh.n;
+  if (!p) return ['num', x];   // derived column
+  if (p.kind === 'number') return ['num', x];
+  if (p.kind === 'whole') { let v; if (!x.nullBits) v = Float64Array.from(x.v); else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } return ['num', v]; }
+  if (isoTs(p)) return ['ts', x];
+  if (p.kind === 'text') return ['text', x];
+  if (p.kind === 'dict') { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } return ['text', { bytes: x.dict.bytes, start: st, end: en }]; }
+  const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } return ['text', { bytes: new TextEncoder().encode(t.join('')), start: st, end: en }];
+}
+const qkindOf = (p) => (!p || p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text');
+function qview(sh) {   // kinds now, columns lazily (whole numbers and dictionary text are only widened when a query reads them that way)
+  if (sh.q && sh.q.n === sh.n && sh.q.kind.length === sh.cols.length) return sh.q;
+  const kind = [], cols = [], cache = [];
+  for (let c = 0; c < sh.cols.length; c++) { kind.push(qkindOf(sh.plan[c])); Object.defineProperty(cols, c, { enumerable: true, get: () => (cache[c] ||= qcol(sh, c)[1]) }); }
+  sh.q = { id: sh.id, n: sh.n, kind, cols, raw: sh }; return sh.q;
 }
 const qshards = { get: (id) => qview(shards.get(id)), keys: () => shards.keys(), values: function* () { for (const sh of shards.values()) yield qview(sh); } };
 let tsLen = [], tsUnit = [];   // kept for derived columns only; parsed dates are epoch ms
@@ -128,6 +129,12 @@ function groupPart(key, aggs, filters) {   // partial groups: key -> [count, the
   for (const sh of qshards.values()) {
     const tests = (filters || []).map(([c, f]) => testFor(sh, c, f)), m = sh.n, k = sh.kind[kc], kx = sh.cols[kc];
     let mask = null; if (tests.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    const raw = sh.raw, rk = raw && raw.plan[kc] ? raw.plan[kc].kind : null;
+    if (aggs.every((a) => a.fn === 'count') && (rk === 'whole' || rk === 'dict')) {
+      const x = raw.cols[kc];
+      if (rk === 'dict') { const nl = x.dict.off.length - 1, cnt = new Float64Array(nl); const codes = x.codes; if (mask) { for (let r = 0; r < m; r++) if (mask[r]) cnt[codes[r]]++; } else for (let r = 0; r < m; r++) cnt[codes[r]]++; for (let q = 0; q < nl; q++) if (cnt[q]) { const kv = utf.decode(x.dict.bytes.subarray(x.dict.off[q], x.dict.off[q + 1])); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 2); map.set(kv, g); } g[0] += cnt[q]; } continue; }
+      const v = x.v, nb = x.nullBits, nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const key = nb && (nb[r >> 3] >> (r & 7)) & 1 ? NaN : v[r]; nm.set(key, (nm.get(key) || 0) + 1); } continue;
+    }
     if (k === 'num' && aggs.every((a) => a.fn === 'count')) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
       let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 2); for (let q = 0; q < aggs.length; q++) { if (aggs[q].fn === 'min') g[1 + q * 2] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 2] = -Infinity; } map.set(kv, g); }
@@ -176,9 +183,10 @@ function gatherPart(pos, S, R, kinds) {   // the given rows of this owner, in th
   return { pos, cols: out };
 }
 const opQ = []; let opRun = null;
+const modsP = Promise.all([import('../src/query/query.mjs'), import('../src/query/derive.mjs')]).then(([q, d]) => { self.__matches = q.matches; self.__deriveNum = (fn) => (s) => d.derive([s], 1, fn)[0]; });   // loaded while the file is read
 async function runOp(m) {
   busy++; try {
-    if (!self.__matches) { const q = await import('../src/query/query.mjs'), d = await import('../src/query/derive.mjs'); self.__matches = q.matches; self.__deriveNum = (fn) => (s) => d.derive([s], 1, fn)[0]; }
+    if (!self.__matches) await modsP;
     let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k }; }
     else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters);
