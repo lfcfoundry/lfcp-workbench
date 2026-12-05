@@ -483,8 +483,20 @@ function testFor(sh, c, f) {   // returns (r) => bool for one shard and column
   const M = self.__matches; return (r) => { const v = k === 'text' ? cellText(x, r) : (x[r] === x[r] ? (k === 'ts' ? tsText(x[r], c) : String(x[r])) : null); return M(f, v, 0); };
 }
 function tsText(v, c) { const P0 = plan[c]; if (P0 && P0.kind === 'date') return RbParse.dateText(v, P0.fmt); const ms = v * unitMs(tsUnit[c]); const d = new Date(Math.floor(ms)); const p = (n, w = 2) => String(n).padStart(w, '0'); let s = d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds()); const L = tsLen[c]; if (L === 23) s += '.' + p(Math.round(ms % 1000), 3); else if (L === 26) s += '.' + p(Math.round((v % 1e6 + 1e6) % 1e6), 6); return s; }
+const CMASK = !/nocoldmask/.test((self.location && self.location.hash) || '');
+function coldMask(z, n, op, v, mask) {   // value = S === 0 ? u[r] : S === 1 ? b + u[r] : (b + u[r]) / S, empty (NaN) where nb has the bit: the same numbers coldCol gives
+  const u = z.u, b = z.b, S = z.S, nb = z.nb, val = S === 0 ? (r) => u[r] : S === 1 ? (r) => b + u[r] : (r) => (b + u[r]) / S;
+  if (nb && op === 'ne') { for (let r = 0; r < n; r++) mask[r] &= (nb[r >> 3] >> (r & 7)) & 1 ? 1 : val(r) !== v; return; }
+  if (op === 'gt') for (let r = 0; r < n; r++) mask[r] &= val(r) > v; else if (op === 'gte') for (let r = 0; r < n; r++) mask[r] &= val(r) >= v; else if (op === 'lt') for (let r = 0; r < n; r++) mask[r] &= val(r) < v;
+  else if (op === 'lte') for (let r = 0; r < n; r++) mask[r] &= val(r) <= v; else if (op === 'eq') for (let r = 0; r < n; r++) mask[r] &= val(r) === v; else for (let r = 0; r < n; r++) mask[r] &= val(r) !== v;
+  if (nb) for (let r = 0; r < n; r++) if ((nb[r >> 3] >> (r & 7)) & 1) mask[r] = 0;   /* empty cells: NaN fails every test but "not equal" (above) */
+}
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
   const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
+  if (CMASK) { const z = coldRef(sh.id, c); if (z) { const k = rk === 'whole' ? 'num' : sh.kind[c]; let op = null, val = 0;   /* compact shard: compare its stored numbers in place, no unpacked 8-byte-a-row column per shard (WebKitGTK 100x memory climbed through filter) */
+    if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1); }
+    else if (k === 'num' && (f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); }
+    if (op) { coldMask(z, n, op, val, mask); return; } } }
   if (rk === 'whole' && wholeMask(raw.cols[c], n, f, mask)) return;
   if (rk === 'dict') { const ds = dictStr(raw.cols[c]), pass = new Uint8Array(ds.length), cd = raw.cols[c].codes, M = self.__matches; for (let k = 0; k < ds.length; k++) pass[k] = M(f, ds[k], 0) ? 1 : 0; for (let r = 0; r < n; r++) mask[r] &= pass[cd[r]]; return; }
   const k = sh.kind[c], x = sh.cols[c];
@@ -493,9 +505,10 @@ function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell pass
   if (k === 'num' && (f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { const v = Number(f.value); if (f.op === 'eq') for (let r = 0; r < n; r++) mask[r] &= x[r] === v; else for (let r = 0; r < n; r++) mask[r] &= x[r] !== v; return; }
   const t = testFor(sh, c, f); for (let r = 0; r < n; r++) if (mask[r] && !t(r)) mask[r] = 0;
 }
+let MSK = null; const maskScratch = (n) => { if (!MSK || MSK.length < n) MSK = new Uint8Array(n); const m = MSK.subarray(0, n); m.fill(1); return m; };   /* one mask per helper, not one per shard */
 function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
-  for (const sh of qshards.values()) { shardEp(); const mask = new Uint8Array(sh.n).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
+  for (const sh of qshards.values()) { shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
