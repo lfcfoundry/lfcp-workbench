@@ -1,10 +1,15 @@
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 'use strict';
 importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
+// lfc-pack's WebAssembly compiled once here at page load and shared with every owner (LfcPack.modules; #noshmod turns it off). LfcPack.warmShared then warms it
+// once here (about 50 ms of this thread), except in Firefox, where the warm-up made the whole job slower (789 vs 650 ms e-commerce); #swarm / #noswarm force it on or off
+// e-commerce Save, warm before the file is picked: Chromium 160 vs 192 ms plain (DuckDB 168-197), WebKitGTK 250 vs 346 (DuckDB 378), Firefox 136 vs 128
+const SWARM = /noswarm/.test(location.hash) ? false : /swarm/.test(location.hash) || !/Firefox\//.test((self.navigator && self.navigator.userAgent) || '');
+const LMODS = /noshmod/.test(location.hash) ? null : LfcPack.modules().then(async (mods) => { if (SWARM && LfcPack.warmShared) { try { await LfcPack.warmShared(16384); } catch (e) {} } return mods; });
 // The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
 const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
 let pinfP = null;   // rb/pinf.wasm: the zip unpacker for pieces in parallel, compiled on the first zip
-let tsLen = [], owners = [], shardOwner = [], shardRows = [], headers = null, plan = null, srcName = '', srcSize = 0, srcFmt = 'csv';
+let PACKERS = null; let tsLen = [], owners = [], shardOwner = [], shardRows = [], headers = null, plan = null, srcName = '', srcSize = 0, srcFmt = 'csv';
 const send = (type, id, d) => self.postMessage(Object.assign({ type, id }, d));
 const tmark = (k) => self.postMessage({ type: 'tmark', k, t: Math.round(performance.now()) });
 const nThreads = () => { const h = location.hash.match(/threads=(\d+)/); return h ? +h[1] : (self.navigator.hardwareConcurrency || 4); };
@@ -29,8 +34,9 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   if (lazy && !m.quiet) { let tot = 0; for (const g of pq.groups) tot += g.rows; lzEarly = { R: pq.R, cols: pq.cols, total: tot, base: pq.groups.map((g, i, a) => a.slice(0, i).reduce((x, y) => x + y.rows, 0)) }; { const k = Math.min(128, pq.R.blocks[0].rows); const q0 = performance.now(); lzEarly.pre0 = pq.R.columns(0, { text: 'bytes' }); if (/lzlog/.test(location.hash)) lzEarly.pre0.then(() => fetch('/post', { method: 'POST', body: JSON.stringify({ pre0: Math.round(performance.now() - q0), at: Math.round(performance.now() - tImp0) }) })); lzEarly.pre = lzEarly.pre0.then((b) => b, () => null); lzEarly.preN = k; } earlySent = true; send('opened', m.id, { name: srcName, total: tot, columns: pq.entryColumns, rebuild: true, early: true, ms: Math.round(performance.now() - tImp0) }); }   /* a saved file shows at once: the first page comes from block 0 here while the owners start */
   const mod = await modP; if (cut()) return;
   const body = Math.max(1, (src ? (src.size != null ? src.size : file.size * 6) : file.size) - dataStart), N0 = ownerCap(), RANGE = Math.max(1 << 20, Math.min(4 << 20, Math.ceil(body / (N0 * 3)))), N = pq ? Math.max(1, Math.min(N0, pq.groups.length)) : Math.max(1, Math.min(N0, Math.ceil(body / RANGE)));   owners.forEach((w) => w.terminate()); owners = [];   // every owner gets about 3 ranges of 1-4 MB; never an owner with nothing
-  for (let i = 0; i < N; i++) owners.push(SPARE.length ? SPARE.pop() : new Worker('owner.js' + location.hash));
-  RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
+  for (let i = 0; i < N; i++) owners.push(SPARE.length ? SPARE.pop() : new Worker('owner.js' + location.hash)); if (LMODS) LMODS.then((mods) => owners.forEach((w) => w.postMessage({ t: 'lfcmods', mods })));
+  if (/dpack/.test(location.hash)) { if (PACKERS) PACKERS.forEach((w) => w.terminate()); PACKERS = owners.map(() => new Worker('packer.js' + location.hash)); if (LMODS) LMODS.then((mods) => PACKERS.forEach((w) => w.postMessage({ t: 'lfcmods', mods }))); }
+  RbSave.wirePorts(owners, PACKERS);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
   if (pq) for (; id < pq.groups.length; id++) { const o = lazy ? Math.floor(id * N / pq.groups.length) : id % N; per[o].push({ id, g: pq.groups[id] }); shardOwner[id] = o; }
   else if (!src) for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push(qs ? [b, Math.min(file.size, b + RANGE), id, qs[id], qs[id + 1] | 0] : [b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
@@ -184,7 +190,7 @@ async function doSave(m) {
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
   const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, numberTrial: false, meta });
   if (order && order.need) order.need(viewCount); if ((filtered || order) && !/oldview/.test(location.hash)) { const ord = order || await fileOrder(); const names = headers.slice(), kinds = headers.map((h, c) => (qk(c) === 'num' ? 'n' : qk(c) === 'ts' ? 'd' : 't')), ts = headers.map((h, c) => (qk(c) === 'ts' ? tsDesc(c) : null));
-    if (/zprof/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, coord: 1, ss: performance.timeOrigin + performance.now() }) }); let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } });
+    if (/zprof/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, coord: 1, ss: performance.timeOrigin + performance.now() }) }); let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : /quick/.test(location.hash) ? { tier: 'quick' } : {}), (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } }, PACKERS);
     for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return saved(m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   fileOrd = null;
   if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return saved(m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }

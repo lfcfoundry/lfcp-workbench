@@ -332,7 +332,7 @@ let POPTS = { level: 3, blockBytes: 2097152, share: false };
 // so a helper's first real Save pack is not a cold one (Chromium 156, e-commerce: first pack 125 ms vs 37-41 ms warm).
 // On the 4-core cloud box it is a whole-job loss (643 -> 726 ms, 12 rounds): it only pays where spare threads exist. Off unless set; the owner's tester run decides.
 function spareWarm() { const pw = /pwarm=(\d+)x(\d+)/.exec(location.hash); if (!pw || warmed) return; warmed = true; self.__WN = +pw[2]; const w0 = performance.now();
-  LfcPack.init().then(() => RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }), +pw[1], (id) => shards.get(id))).catch(() => {}).finally(() => { self.__WN = 0; self.__pwarmMs = Math.round(performance.now() - w0); }); }
+  LfcPack.init().then(() => RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /quick/.test(location.hash) ? { tier: 'quick' } : {}), +pw[1], (id) => shards.get(id))).catch(() => {}).finally(() => { self.__WN = 0; self.__pwarmMs = Math.round(performance.now() - w0); }); }
 // No browser storage for this page (storing returned nothing, e.g. WebKitGTK here): idle pre-packing would keep every shard's packed copy in memory with nothing
 // to take it (WebKitGTK 30x taxi, forced budget: 2.9 -> 7.4 GB in 30 s idle). Then only pieces someone waits for (a Save) are packed.
 let noStore = false;
@@ -899,4 +899,7 @@ async function runOp(m) {
 }
 let lastOpMs = 0, opT0 = 0;
 const prevOn = self.onmessage;
-self.onmessage = (ev) => { const m = ev.data; if (m.t === 'q') { if (m.op === 'pqe') opQ.unshift(m); else opQ.push(m); if (!opRun) opRun = (async () => { while (opQ.length) await runOp(opQ.shift()); opRun = null; })(); } else prevOn(ev); };
+// lfc-pack's WebAssembly compiled once by the coordinator and shared (LfcPack.modules, lfc-pack 1.8.2): owners init lfc-pack with those modules,
+// so browsers that share compiled code between copies (Chromium, WebKitGTK) also share the coordinator's one warm-up (#noshmod: each owner compiles its own)
+if (!/noshmod/.test(location.hash)) { const _i = LfcPack.init; let res; const got = new Promise((r) => { res = r; }); LfcPack.init = (o) => got.then((mods) => _i(Object.assign({}, o || {}, { modules: mods }))); self.__lfcmods = res; }
+self.onmessage = (ev) => { const m = ev.data; if (m.t === 'lfcmods') { self.__lfcmods && self.__lfcmods(m.mods); return; } if (m.t === 'q') { if (m.op === 'pqe') opQ.unshift(m); else opQ.push(m); if (!opRun) opRun = (async () => { while (opQ.length) await runOp(opQ.shift()); opRun = null; })(); } else prevOn(ev); };
