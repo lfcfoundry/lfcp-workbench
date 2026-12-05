@@ -76,12 +76,23 @@ async function doImport(m, src, qs) {   /* qs: quote state at each range start, 
   send('live', null, { name: srcName, rows });
   if (cut()) return; impId = null;
   const sample = await viewSlice(0, 20).then((v) => v.rows.map((r) => Object.fromEntries(headers.map((h, c) => [h, r[c]])))).catch(() => []);
-  const oldType = (c) => (plan[c].kind === 'whole' ? 'integer' : plan[c].kind === 'number' ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use
   send('done', m.id, { dataset: { name: srcName, source: srcName, rows, bytes: 0, storage: 'this tab (written to browser storage when the page is idle)', delimiter: S.delim === '\t' ? 'TAB' : S.delim, columns: headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: true, kind: plan[c].kind }, plan[c].kind === 'number' && plan[c].fmt ? { decimals: plan[c].fmt } : {})), sample, validation: { ok: true, level: 'the rebuilt reader (cells kept in memory)' }, ms: Math.round(performance.now() - tImp0), plan: plan.map((p) => p.kind === 'whole' || p.kind === 'number'), parallel: N > 1, segmented: id > 1, redos: 0, rebuild: true, timing: { owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } } });   // the answer the page waits for ('done', as the current engine sends); the table is usable now
 }
 // Storing: at idle the owners' pre-packed pieces are written, in file order, to browser storage as an ordinary stored dataset (the same folder and catalog as the current engine),
 // so the saved-datasets list and reopening work as before. A later Save of the whole table (no derived columns) hands over the stored file: nothing is packed twice.
 const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json'; let storeP = null, stored = null;
+// One catalog writer at a time: the stored copy, a Save and a saved summary can finish together, and each reads the list, adds itself and writes it back
+let catQ = Promise.resolve();
+const catAdd = (dir, entry) => (catQ = catQ.then(async () => { let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push(entry);
+  const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); }).catch(() => {}));
+// Save answers like the current engine ('exportedLfcp' with the file's name and row count; the page names the download from it), then keeps the file in browser storage after answering, so Save is not slowed
+function saved(id, r) {
+  r.name = r.stored || String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
+  if (r.rows == null) r.rows = filtered || order ? viewCount : totalRows(); send('exportedLfcp', id, r); if (r.stored) return;
+  (async () => { try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }), w = await (await dir.getFileHandle(r.name, { create: true })).createWritable(); await w.write(r.blob); await w.close();
+    await catAdd(dir, { name: r.name, source: srcName, rows: r.rows, bytes: r.bytes, columns: headers.map((h, c) => ({ name: h, type: oldType(c), nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch {} })();   // no browser storage: the download still works
+}
+const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
 async function storeTable(gen) {
   let dir; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { return null; }   // no browser storage here: the table stays in memory only
   const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
@@ -100,29 +111,28 @@ async function storeTable(gen) {
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
   } catch (e) { try { await w.abort(); } catch {} try { await dir.removeEntry(name); } catch {} return null; }
-  try { let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push({ name, source: srcName, rows: totalRows(), bytes, columns: columns.slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
-    const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); } catch {}
+  await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: columns.slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
   tmark('stored'); send('stored', null, { name, bytes }); return { name, file: () => h.getFile(), bytes };
 }
 let importGen = 0, storeUrgent = false, storeDone = null;   // a whole-table Save waits on storing: owners then pack without waiting for idle
 async function doSave(m) {
   if (!filtered && !order && !derivedN && storeDone && !/nostoredsave/.test(location.hash))   /* stored already: hand over that file. Not stored yet: the owners pack the table now (faster than finishing the store first, e-commerce 0.52-0.58 vs 0.62-0.72 s) */
- { const t0 = performance.now(); storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); const st = await storeP; if (st) { const blob = await st.file(); return send('exported', m.id, { blob, bytes: blob.size, rows: totalRows(), stored: st.name, ms: Math.round(performance.now() - t0) }); } }
+ { const t0 = performance.now(); storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); const st = await storeP; if (st) { const blob = await st.file(); return saved(m.id, { blob, bytes: blob.size, rows: totalRows(), stored: st.name, ms: Math.round(performance.now() - t0) }); } }
   await LfcPack.init(); const t0 = performance.now(); const N = owners.length; const per = owners.map(() => []); shardOwner.forEach((o, id) => per[o].push(id));
   const got = new Map(); let wake = null, next = 0; const parts = [];
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
   const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, numberTrial: false, meta });
   if ((filtered || order) && !/oldview/.test(location.hash)) { const ord = order || await fileOrder(); const names = headers.slice(), kinds = headers.map((h, c) => (qk(c) === 'num' ? 'n' : qk(c) === 'ts' ? 'd' : 't')), ts = headers.map((h, c) => (qk(c) === 'ts' ? tsDesc(c) : null));
     if (/zprof/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, coord: 1, ss: performance.timeOrigin + performance.now() }) }); let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } });
-    for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
+    for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return saved(m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   fileOrd = null;
-  if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
+  if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return saved(m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const x = e.data; if (x.t !== 'packed' || x.rid === 'st') return prev && prev(e); if (x.t === 'packed') { x.ids.forEach((id, k) => got.set(id, x.blocks[k])); if (wake) { const r = wake; wake = null; r(); } } };
     for (const id of per[o]) w.postMessage({ t: 'pack', ids: [id] }); });
   while (next < shardOwner.length) { while (!got.has(next)) await new Promise((r) => { wake = r; }); for (const blk of got.get(next)) for (const p of packer.pushPacked(blk)) parts.push(p); got.delete(next); next++; }
   for (const p of packer.finish()) parts.push(p);
   const blob = new Blob(parts, { type: 'application/octet-stream' });
-  send('exported', m.id, { blob, bytes: blob.size, ms: Math.round(performance.now() - t0) });
+  saved(m.id, { blob, bytes: blob.size, ms: Math.round(performance.now() - t0) });
 }
 // ---- queries: every owner answers for its own shards; the coordinator merges small partials
 let lastFk = null, derivedN = 0; let qseq = 0; const qwait = new Map(); let parseFilter = null, order = null, viewCount = 0, filtered = false;
@@ -193,7 +203,7 @@ async function doGroup(m) {
   const res = { headers: head, rows, groups: keys0.length, rowsUsed: cnt.reduce((a, x) => a + x, 0) }; if (groupCache.size > 50) groupCache.clear(); groupCache.set(ck, { res, lg: lastGroup });
   send('grouped', m.id, Object.assign({}, res, { ms: Math.round(performance.now() - t0) }));
 }
-async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push({ kind: ['upper', 'lower', 'trim', 'first'].includes(m.fn) ? 'text' : 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); send('derived', m.id, { columns, ms: Math.round(performance.now() - t0) }); }
+async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push({ kind: ['upper', 'lower', 'trim', 'first'].includes(m.fn) ? 'text' : 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); send('derived', m.id, { columns: headers.map((h, c) => ({ name: h, type: oldType(c), nullable: true, kind: plan[c].kind })), ms: Math.round(performance.now() - t0) }); }
 // Save of a filtered or sorted view (interim; the Save thread's direct-port version replaces it): owners gather their rows per 64K batch, this thread joins each batch, an owner packs it.
 async function fileOrder() { const n = viewCount, O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n); const ps = await askAll({ op: 'sort', col: headers[0], dir: 'none' }); const all = []; ps.forEach((p, o) => { for (let i = 0; i < p.S.length; i++) all.push([p.S[i], p.R[i], o]); }); all.sort((a, b) => a[0] - b[0] || a[1] - b[1]); all.forEach((x, k) => { S[k] = x[0]; R[k] = x[1]; O[k] = x[2]; }); return { O, S, R }; }
 async function saveView(packer, parts) {
@@ -262,8 +272,7 @@ async function doExportSummary(m) {
   for (let s0 = 0; s0 < n || (n === 0 && s0 === 0); s0 += 65536) { const o = {}; for (const nm of names) o[nm] = cols[nm].slice(s0, s0 + 65536); out.push(...packer.pushPacked(await LfcPack.packBlock(o, popts))); if (!n) break; }
   out.push(...packer.finish()); const blob = new Blob(out, { type: 'application/octet-stream' });
   try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
-    let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push({ name, source: 'summary of ' + srcName, rows: n, bytes: blob.size, columns: colMeta.map((c) => ({ name: c.name, type: c.type, nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
-    const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); } catch {}   // no browser storage: the download still works
+    await catAdd(dir, { name, source: 'summary of ' + srcName, rows: n, bytes: blob.size, columns: colMeta.map((c) => ({ name: c.name, type: c.type, nullable: true })), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch {}   // no browser storage: the download still works
   send('exportedLfcp', m.id, { name, rows: n, bytes: blob.size, blob, ms: Math.round(performance.now() - t0) });
 }
 // Everything the rebuild does not answer yet (saved datasets list, delete, opening a stored file, exports, ...) goes to the current engine, which stays as it is.
