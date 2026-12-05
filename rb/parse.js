@@ -1,0 +1,134 @@
+// rb/parse.js: the rebuild's read-in step (read-in thread). Copyright (c) 2026 LFC Foundry. MIT License.
+// Classic script (importScripts) or module side effect: sets self.RbParse.
+(function () {
+'use strict';
+// makeParser(wasmModule) -> { parseRange(bytes, plan, delim, enc) }   runs inside an owner; the shard stays there.
+// sample(bytes, isWholeFile) -> { delim, enc, headers, hdrEnd, plan }   runs in the coordinator on the first 64 KB.
+// cellText(shard, plan, c, r) -> the cell as text (exactly the file's text for every kind; used by checks, display and CSV export).
+// Plan entries: { kind: 'text' | 'dict' | 'whole' | 'number' | 'date', fmt }   (fmt: number 0 = String(v), d = toFixed(d); date: see rbparse.c)
+const KIND = { text: 0, dict: 1, whole: 2, number: 3, date: 4 };
+const KNAME = ['text', 'dict', 'whole', 'number', 'date'];
+
+function makeParser(mod) {
+  const X = new WebAssembly.Instance(mod).exports;
+  // bytes: Uint8Array of whole lines (the range); returns { shard, plan (possibly widened), widened: [col...] }
+  function parseRange(bytes, plan, delim, enc) {
+    plan = plan.map((p) => Object.assign({}, p)); const n = plan.length, widened = [];
+    X.setup(n, delim.charCodeAt(0), enc === 'windows-1252' ? 1 : 0);
+    for (let guard = 0; guard < 4 * n + 4; guard++) {
+      for (let c = 0; c < n; c++) X.set_col(c, KIND[plan[c].kind], plan[c].fmt | 0);
+      const at = X.input(bytes.length); if (!at) throw new Error('rbparse: out of memory');
+      new Uint8Array(X.memory.buffer, at, bytes.length).set(bytes);
+      if (X.parse(bytes.length)) break;
+      const c = X.widen_col(), k = X.widen_kind(); if (k >= 254) throw new Error('rbparse: out of memory');
+      plan[c] = { kind: KNAME[k], fmt: 0 }; widened.push(c);
+    }
+    const base = X.finish(), len = X.image_len(); if (!base && len) throw new Error('rbparse: out of memory');
+    const buf = X.memory.buffer.slice(base, base + len);   // the ONE copy out of the reader: one ArrayBuffer per shard
+    const R = X.rows(), D = new Uint32Array(X.memory.buffer, X.desc(), n * 8), S = new Float64Array(X.memory.buffer, X.stat(), n * 2);
+    const cols = [], meta = [];
+    for (let c = 0; c < n; c++) {
+      const d = D.subarray(c * 8, c * 8 + 8), k = d[0];
+      if (k === 3 || k === 4) cols.push(new Float64Array(buf, d[1], R));
+      else if (k === 2) cols.push({ v: new Int32Array(buf, d[1], R), nullBits: d[4] ? new Uint8Array(buf, d[3], d[4]) : null });
+      else if (k === 1) cols.push({ codes: d[2] === R * 2 ? new Uint16Array(buf, d[1], R) : new Uint32Array(buf, d[1], R), dict: { bytes: new Uint8Array(buf, d[3], d[4]), off: new Int32Array(buf, d[5], d[7] + 1) } });
+      else cols.push({ bytes: new Uint8Array(buf, d[1], d[2]), off: new Int32Array(buf, d[3], R + 1) });
+      meta.push(k === 1 ? { nulls: -1, distinct: d[7] } : k === 0 ? { nulls: d[7] } : { nulls: d[7], min: S[c * 2], max: S[c * 2 + 1] });
+    }
+    return { shard: { n: R, buf, cols, padded: X.padded(), truncated: X.truncated() }, meta, plan, widened };
+  }
+  return { parseRange };
+}
+
+// ---- cell text (the file's text) ----
+const dec8 = new TextDecoder();
+const p2 = (x) => (x < 10 ? '0' : '') + x;
+function dateText(ms, f) {
+  const t = f & 15, d = new Date(ms), Y = d.getUTCFullYear(), M = d.getUTCMonth() + 1, D = d.getUTCDate(), h = d.getUTCHours(), mi = d.getUTCMinutes(), s = d.getUTCSeconds(), ml = d.getUTCMilliseconds();
+  if (t === 1) return Y + '-' + p2(M) + '-' + p2(D);
+  if (t === 2) { let o = Y + '-' + p2(M) + '-' + p2(D) + ((f >> 4) & 1 ? 'T' : ' ') + p2(h) + ':' + p2(mi); if ((f >> 5) & 1) o += ':' + p2(s); const fw = (f >> 8) & 15; if (fw) o += '.' + (String(ml).padStart(3, '0') + '000000').slice(0, fw); if ((f >> 12) & 1) o += 'Z'; return o; }
+  let o = ((f >> 4) & 1 ? p2(M) : M) + '/' + ((f >> 5) & 1 ? p2(D) : D) + '/' + Y;
+  if ((f >> 6) & 1) { o += ' ' + ((f >> 7) & 1 ? p2(h) : h) + ':' + p2(mi); if ((f >> 8) & 1) o += ':' + p2(s); }
+  return o;
+}
+function cellText(sh, plan, c, r) {
+  const x = sh.cols[c], p = plan[c];
+  if (p.kind === 'number') { const v = x[r]; return v !== v ? '' : p.fmt ? v.toFixed(p.fmt) : String(v); }
+  if (p.kind === 'date') { const v = x[r]; return v !== v ? '' : dateText(v, p.fmt); }
+  if (p.kind === 'whole') return x.nullBits && (x.nullBits[r >> 3] >> (r & 7)) & 1 ? '' : String(x.v[r]);
+  if (p.kind === 'dict') { const k = x.codes[r]; return dec8.decode(x.dict.bytes.subarray(x.dict.off[k], x.dict.off[k + 1])); }
+  return dec8.decode(x.bytes.subarray(x.off[r], x.off[r + 1]));
+}
+
+// ---- sampling: first 64 KB, plain JavaScript (target under 50 ms) ----
+function splitLines(text, delim) {   // RFC 4180 rows (quotes, "" escapes, line breaks inside quotes)
+  const rows = []; let row = [], cell = '', q = false, i = 0, quoted = false; const n = text.length;
+  while (i < n) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i += 2; continue; } q = false; i++; continue; } cell += ch; i++; continue; }
+    if (ch === '"' && cell === '' && !quoted) { q = true; quoted = true; i++; continue; }
+    if (ch === delim) { row.push(cell); cell = ''; quoted = false; i++; continue; }
+    if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; quoted = false; i++; continue; }
+    cell += ch; i++;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+const RE_WHOLE = /^-?(0|[1-9]\d{0,9})$/, RE_FREE = /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/;
+function guessDate(vals) {
+  const v = vals[0]; let m;
+  if (/^\d{4}-\d\d-\d\d$/.test(v)) return 1;
+  if ((m = /^\d{4}-\d\d-\d\d([ T])\d\d:\d\d(:\d\d)?(?:\.(\d{1,9}))?(Z)?$/.exec(v))) return 2 | (m[1] === 'T' ? 16 : 0) | (m[2] ? 32 : 0) | ((m[3] ? m[3].length : 0) << 8) | (m[4] ? 4096 : 0);
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/\d{4}(?: (\d{1,2}):\d\d(:\d\d)?)?$/.test(v))) {
+    const pad = (k) => vals.some((x) => { const y = /^(\d{1,2})\/(\d{1,2})\/\d{4}(?: (\d{1,2}):)?/.exec(x); return y && y[k] && y[k].length === 2 && y[k][0] === '0'; });
+    const t = / \d{1,2}:\d\d/.test(v);
+    return 3 | (pad(1) ? 16 : 0) | (pad(2) ? 32 : 0) | (t ? 64 : 0) | (t && pad(3) ? 128 : 0) | (/:\d\d:\d\d$/.test(v) ? 256 : 0);
+  }
+  return 0;
+}
+function sample(bytes, wholeFile) {
+  let enc = 'utf-8', cut = bytes.length;
+  if (!wholeFile) { const k = bytes.lastIndexOf(10); if (k > 0) cut = k + 1; }
+  let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, cut)); } catch { enc = 'windows-1252'; text = new TextDecoder('windows-1252').decode(bytes.subarray(0, cut)); }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const lines = text.split('\n', 30); let delim = ',', best = -1;
+  for (const d of [',', '\t', ';', '|']) { const cnt = lines.slice(0, -1).map((l) => l.split(d).length - 1); if (cnt.length && cnt[0] > 0 && cnt.every((x) => x === cnt[0]) && cnt[0] > best) { best = cnt[0]; delim = d; } }
+  const rows = splitLines(text, delim); if (!wholeFile && rows.length > 1) rows.pop();
+  const headers = rows[0] || [], body = rows.slice(1), n = headers.length, plan = [];
+  for (let c = 0; c < n; c++) {
+    const vals = body.map((r) => (r[c] == null ? '' : r[c])), ne = vals.filter((v) => v !== '');
+    if (!ne.length) { plan.push({ kind: 'text', fmt: 0 }); continue; }
+    if (ne.every((v) => RE_WHOLE.test(v) && Math.abs(+v) <= 2147483647)) { plan.push({ kind: 'whole', fmt: 0 }); continue; }
+    if (ne.every((v) => RE_FREE.test(v) && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: 0 }); continue; }
+    const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
+    const df = guessDate(ne); if (df) { plan.push({ kind: 'date', fmt: df }); continue; }
+    const dist = new Set(vals).size; plan.push({ kind: dist <= 4096 && dist * 4 <= vals.length ? 'dict' : 'text', fmt: 0 });
+  }
+  let hdrEnd = 0; { let q = false; for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b === 34) q = !q; else if (b === 10 && !q) { hdrEnd = i + 1; break; } } }
+  return { delim, enc, headers, hdrEnd, plan, sampleRows: body.length };
+}
+
+// Columns for LfcPack.packBlock (no copies for text, dict, numbers; date columns in ISO form go as typed timestamps, other date forms as text).
+function packCols(sh, plan, headers) {
+  const o = {}, n = sh.n, enc = new TextEncoder();
+  for (let c = 0; c < plan.length; c++) {
+    const x = sh.cols[c], p = plan[c]; let v;
+    if (p.kind === 'number') v = x;
+    else if (p.kind === 'whole') { if (!x.nullBits) v = x.v; else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } }
+    else if (p.kind === 'dict') { const k = x.dict.off.length - 1; v = { kind: 'dict', labels: { bytes: x.dict.bytes, start: x.dict.off.subarray(0, k), end: x.dict.off.subarray(1) }, ids: x.codes }; }
+    else if (p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15)) { const fw = (p.fmt >> 8) & 15; v = { kind: 'ts', unit: 'ms', values: x, fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; }
+    else if (p.kind === 'date') { const parts = [], start = new Int32Array(n), end = new Int32Array(n); let len = 0; for (let r = 0; r < n; r++) { const t = cellText(sh, plan, c, r); parts.push(t); start[r] = len; len += t.length; end[r] = len; } v = { bytes: enc.encode(parts.join('')), start, end }; }
+    else v = { bytes: x.bytes, start: x.off.subarray(0, n), end: x.off.subarray(1) };
+    o[headers[c]] = v;
+  }
+  return o;
+}
+// Widening after the fact: whole -> number needs no file bytes (exact), anything else needs the range parsed again.
+function widenInPlace(sh, plan, c, to) {
+  if (plan[c].kind === 'whole' && to.kind === 'number' && !to.fmt) { const x = sh.cols[c], v = new Float64Array(sh.n); for (let r = 0; r < sh.n; r++) v[r] = x.nullBits && (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; sh.cols[c] = v; return true; }
+  return false;
+}
+const WIDTH = { whole: 1, number: 2, date: 2, dict: 3, text: 4 };
+function widest(a, b) { if (a.kind === b.kind && (a.fmt | 0) === (b.fmt | 0)) return a; if ((a.kind === 'whole' && b.kind === 'number' && !b.fmt) || (b.kind === 'whole' && a.kind === 'number' && !a.fmt)) return { kind: 'number', fmt: 0 }; return { kind: 'text', fmt: 0 }; }
+self.RbParse = { KIND, makeParser, sample, cellText, dateText, splitLines, packCols, widenInPlace, widest };
+})();

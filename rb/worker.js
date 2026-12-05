@@ -1,6 +1,8 @@
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 'use strict';
-importScripts('../vendor/lfcp/1.4.1/lfc-pack-format1.js', 'save.js');
+importScripts('../vendor/lfcp/1.4.1/lfc-pack-format1.js', 'save.js', 'parse.js');
+// The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
+const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
 const RANGE = 4 << 20;
 let tsLen = [], owners = [], shardOwner = [], shardRows = [], headers = null, plan = null, srcName = '', srcSize = 0;
 const send = (type, id, d) => self.postMessage(Object.assign({ type, id }, d));
@@ -10,34 +12,32 @@ const NUM = /^-?(\d+\.?\d*|\.\d+)$/;
 function detect(text) { const nl = text.indexOf('\n'); const line = text.slice(0, nl); const c = [',', '\t', ';', '|'].map((d) => line.split(d).length); const i = c.indexOf(Math.max(...c)); return [',', '\t', ';', '|'][i]; }
 async function doImport(m) {
   const file = m.file; srcName = file.name; srcSize = file.size; tmark('boot');
-  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer()); const text = new TextDecoder().decode(head);
-  const d = detect(text); const lines = text.split('\n'); lines.pop(); const uq = (v) => (v.length > 1 && v[0] === '"' && v[v.length - 1] === '"' ? v.slice(1, -1).replace(/""/g, '"') : v);
-  const rowsS = lines.slice(1).map((l) => l.replace(/\r$/, '').split(d).map(uq)); headers = lines[0].replace(/\r$/, '').split(d).map(uq);
-  const TS = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{3}|\.\d{6})?$/; tsLen = [];
-  plan = headers.map((h, c) => { let num = true, ts = true, any = false, L = 0; for (const r of rowsS) { const v = r[c]; if (v === undefined || v === '') continue; any = true; if (num && !NUM.test(v)) num = false; if (ts && (!TS.test(v) || (L && v.length !== L))) ts = false; else L = v.length; if (!num && !ts) break; } tsLen[c] = L; return !any ? 'text' : num ? 'num' : ts ? 'ts' : 'text'; });
-  const dataStart = text.indexOf('\n') + 1; tmark('plan');
+  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  const S = RbParse.sample(head, file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, enc = S.enc, dataStart = S.hdrEnd; tmark('plan');
+  const mod = await modP;
   const N = Math.max(2, Math.min(nThreads() - 1, 12)); owners.forEach((w) => w.terminate()); owners = [];
   for (let i = 0; i < N; i++) owners.push(new Worker('owner.js'));
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
   for (let b = dataStart; b < file.size; b += RANGE, id++) { const o = id % N; per[o].push([b, Math.min(file.size, b + RANGE), id]); shardOwner[id] = o; }
-  shardRows = new Array(id).fill(0); let left = N, qnl = false; const stats = [];
+  shardRows = new Array(id).fill(0); let left = N, qnl = false; const stats = [], shardPlans = [];
   await new Promise((res) => {
-    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.qnl) qnl = true; } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
-      w.postMessage({ t: 'parse', file, ranges: per[o], noPrepack: /noprepack/.test(location.hash), headers, plan, tsLen, delim: d.charCodeAt(0), dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
+    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { shardRows[x.id] = x.n; if (x.plan) shardPlans.push(x.plan); } else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } };
+      w.postMessage({ t: 'parse', file, ranges: per[o], noPrepack: /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
-  if (qnl) throw new Error('rebuild skeleton: a quoted cell holds a line break (serial re-read not built yet)');
+  let final = plan; for (const sp of shardPlans) final = final.map((p, c) => RbParse.widest(p, sp[c]));
+  { plan = final; let wait = N; await new Promise((res) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'replanned') { w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan }); })); }
   lastFk = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c) })); viewCount = 0; filtered = false; order = null;
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
   send('live', null, { name: srcName, rows });
-  send('imported', m.id, { dataset: { name: srcName, rows, columns: headers.map((h, c) => ({ name: h, type: plan[c] === 'num' ? 'number' : plan[c] === 'ts' ? 'date' : 'text' })), timing: { owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } } });
+  send('imported', m.id, { dataset: { name: srcName, rows, columns: headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })), timing: { owners: N, shards: id, parse: stats.map((s) => Math.round(s.parseMs)), read: stats.map((s) => Math.round(s.readMs)) } } });
 }
 async function doSave(m) {
   await LfcPack.init(); const t0 = performance.now(); const N = owners.length; const per = owners.map(() => []); shardOwner.forEach((o, id) => per[o].push(id));
   const got = new Map(); let wake = null, next = 0; const parts = [];
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: 'csv', sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
   const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta });
-  if ((filtered || order) && !/oldview/.test(location.hash)) { const ord = order || await fileOrder(); const names = headers.slice(), kinds = plan.map((k) => (k === 'num' || k === 'whole' ? 'n' : k === 'ts' ? 'd' : k === 'dict' ? 'c' : 't')), ts = plan.map((k, c) => (k === 'ts' ? { kind: 'ts', unit: tsLen[c] === 19 ? 's' : tsLen[c] === 23 ? 'ms' : 'us', fmt: FMT[tsLen[c]] } : null));
+  if ((filtered || order) && !/oldview/.test(location.hash)) { const ord = order || await fileOrder(); const names = headers.slice(), kinds = headers.map((h, c) => (qk(c) === 'num' ? 'n' : qk(c) === 'ts' ? 'd' : 't')), ts = headers.map((h, c) => (qk(c) === 'ts' ? tsDesc(c) : null));
     let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, { level: 3, blockBytes: 2097152, share: false }, (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } });
     for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return send('exported', m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
@@ -54,7 +54,10 @@ function hookOwners() { owners.forEach((w) => { const prev = w.onmessage; w.onme
 const ask = (o, msg, tr) => new Promise((res, rej) => { const qid = ++qseq; qwait.set(qid, (x) => { qwait.delete(qid); x.error ? rej(new Error(x.error)) : res(x.part); }); owners[o].postMessage(Object.assign({ t: 'q', qid }, msg), tr || []); });
 const askAll = (msg) => Promise.all(owners.map((w, o) => ask(o, msg)));
 let columns = [];
-const colType = (c) => (plan[c] === 'num' ? 'number' : plan[c] === 'ts' ? 'date' : 'text');
+const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
+const qk = (c) => { const p = plan[c]; return p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text'; };   // the kind the owners' query view gives
+const tsDesc = (c) => { const p = plan[c], fw = (p.fmt >> 8) & 15; return { kind: 'ts', unit: 'ms', fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; };
+const colType = (c) => (qk(c) === 'num' ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');
 async function filtersOf(f) { parseFilter ||= (await import('../src/query/query.mjs')).parseFilter; const out = [], errors = {}; for (const [name, text] of Object.entries(f || {})) { const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, colType(c)); if (r.error) errors[name] = r.error; else if (r.filter) out.push([c, r.filter]); } return { out, errors }; }
 async function doQuery(m) {
   const t0 = performance.now(); const { out, errors } = await filtersOf(m.filters);
@@ -83,11 +86,11 @@ async function doGroup(m) {
   const rows = keys.slice(0, 1000).map((k) => { const g = map.get(k); return [k].concat(aggs.map((a, q) => { const s = 1 + q * 2; if (a.fn === 'count') return g[0]; if (a.fn === 'rate') return g[s] / g[0]; if (a.fn === 'avg') return g[s + 1] ? g[s] / g[s + 1] : ''; if (a.fn === 'sum') return g[s + 1] ? g[s] : ''; return isFinite(g[s]) ? g[s] : ''; })); });
   send('grouped', m.id, { headers: head, rows, groups: keys.length, rowsUsed: ps.reduce((a, p) => a, 0), ms: Math.round(performance.now() - t0) });
 }
-async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push('num'); tsLen.push(0); columns = headers.map((h, c) => ({ name: h, type: colType(c) })); send('derived', m.id, { columns, ms: Math.round(performance.now() - t0) }); }
+async function doDerive(m) { const t0 = performance.now(); derivedN++; await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name }); headers.push(m.name); plan.push({ kind: 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c) })); send('derived', m.id, { columns, ms: Math.round(performance.now() - t0) }); }
 // Save of a filtered or sorted view (interim; the Save thread's direct-port version replaces it): owners gather their rows per 64K batch, this thread joins each batch, an owner packs it.
 async function fileOrder() { const n = viewCount, O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n); const ps = await askAll({ op: 'sort', col: headers[0], dir: 'none' }); const all = []; ps.forEach((p, o) => { for (let i = 0; i < p.S.length; i++) all.push([p.S[i], p.R[i], o]); }); all.sort((a, b) => a[0] - b[0] || a[1] - b[1]); all.forEach((x, k) => { S[k] = x[0]; R[k] = x[1]; O[k] = x[2]; }); return { O, S, R }; }
 async function saveView(packer, parts) {
-  const N = owners.length, n = viewCount, B = 65536, kinds = plan.map((k, c) => k);
+  const N = owners.length, n = viewCount, B = 65536, kinds = headers.map((h, c) => qk(c));
   let O, S, R; if (order) ({ O, S, R } = order); else { O = new Uint8Array(n); S = new Int32Array(n); R = new Int32Array(n); /* filtered, file order: owners list their kept rows */ const ps = await askAll({ op: 'sort', col: headers[0], dir: 'none' }); const all = []; ps.forEach((p, o) => { for (let i = 0; i < p.S.length; i++) all.push([p.S[i], p.R[i], o]); }); all.sort((a, b) => a[0] - b[0] || a[1] - b[1]); all.forEach((x, k) => { S[k] = x[0]; R[k] = x[1]; O[k] = x[2]; }); }
   const popts = { level: 3, blockBytes: 2097152, share: false }; const done = new Map(); let next = 0;
   const jobs = [];
@@ -101,7 +104,7 @@ async function saveView(packer, parts) {
         if (kinds[c] === 'text') { let tb = 0; for (const g of gs) tb += g.cols[c].bytes.length; const bytes = new Uint8Array(tb), start = new Int32Array(m), end = new Int32Array(m); let at = 0;
           for (const g of gs) { const x = g.cols[c]; bytes.set(x.bytes, at); for (let i = 0; i < g.pos.length; i++) { start[g.pos[i]] = x.off[i] + at; end[g.pos[i]] = x.off[i + 1] + at; } at += x.bytes.length; }
           cols[headers[c]] = { bytes, start, end }; tr.push(bytes.buffer, start.buffer, end.buffer);
-        } else { const a = new Float64Array(m); for (const g of gs) { const x = g.cols[c]; for (let i = 0; i < g.pos.length; i++) a[g.pos[i]] = x[i]; } cols[headers[c]] = plan[c] === 'ts' ? { kind: 'ts', unit: tsLen[c] === 19 ? 's' : tsLen[c] === 23 ? 'ms' : 'us', values: a, fmt: FMT[tsLen[c]] } : a; tr.push(a.buffer); }
+        } else { const a = new Float64Array(m); for (const g of gs) { const x = g.cols[c]; for (let i = 0; i < g.pos.length; i++) a[g.pos[i]] = x[i]; } cols[headers[c]] = qk(c) === 'ts' ? Object.assign(tsDesc(c), { values: a }) : a; tr.push(a.buffer); }
       }
       done.set(bi, await ask(bi % N, { op: 'packCols', cols, o: popts }, tr));
     })());
