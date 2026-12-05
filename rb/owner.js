@@ -653,7 +653,7 @@ function radixIdx(key, sign) {
   let loSame = true, loV = -1; for (let i = 0; i < n; i++) { let v = key[i]; if (v !== v) { hi[i] = 0xffffffff; lo[i] = 0xffffffff; continue; } f[0] = sign * v + 0; let h = u[1], l = u[0]; if (h & 0x80000000) { h = ~h >>> 0; l = ~l >>> 0; } else h = (h | 0x80000000) >>> 0; hi[i] = h; lo[i] = l; if (loV < 0) loV = l; else if (l !== loV) loSame = false; }
   let idx = new Int32Array(n), tmp = new Int32Array(n); for (let i = 0; i < n; i++) idx[i] = i; const cnt = new Int32Array(65536);
   for (let pass = loSame && !/noloskip/.test(location.hash) ? 2 : 0; pass < 4; pass++) {   /* low words all equal (whole numbers, short decimals): only the two high passes */ const src = pass < 2 ? lo : hi, sh = (pass & 1) * 16; cnt.fill(0); for (let i = 0; i < n; i++) cnt[(src[idx[i]] >>> sh) & 0xffff]++; let sum = 0; for (let b = 0; b < 65536; b++) { const t = cnt[b]; cnt[b] = sum; sum += t; } for (let i = 0; i < n; i++) { const j = idx[i]; tmp[cnt[(src[j] >>> sh) & 0xffff]++] = j; } const t = idx; idx = tmp; tmp = t; }
-  return idx;
+  return [idx, hi, lo];
 }
 function sortPart(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row). Whole numbers and dict codes read directly.
   const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = shards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
@@ -667,15 +667,16 @@ function sortPart(col, dir) {   // this owner's kept rows, sorted: keys + (shard
     if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
     if (rk === 'dict') { const ds = dictStr(raw.cols[c]), cd = raw.cols[c].codes, tk = textKeys ||= new Array(n), rr = rankOf ? Float64Array.from(ds, (t) => rankOf.get(t)) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; const k = cd[r]; tk[i] = ds[k]; if (rr) rank[i] = rr[k]; } continue; }
     const x = sh.cols[c], tk = sh.kind[c] === 'text'; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = cellText(x, r); else key[i] = x[r]; } }
-  const sign = dir === 'desc' ? -1 : 1; let idx;
+  const sign = dir === 'desc' ? -1 : 1; let idx, spare = null;   /* spare: the radix sort's two key-word arrays, reused for the shard and row lists */
   if (dir === 'none') idx = null;
-  else if (!textKeys) idx = radixIdx(key, sign);
-  else if (rank) idx = radixIdx(rank, sign);
+  else if (!textKeys) { let hl; [idx, ...hl] = radixIdx(key, sign); spare = hl; }
+  else if (rank) { let hl; [idx, ...hl] = radixIdx(rank, sign); spare = hl; }
   else { idx = new Int32Array(n); for (let q = 0; q < n; q++) idx[q] = q; const A = Array.from(idx); A.sort((a, b) => { const x = textKeys[a] ?? '', y = textKeys[b] ?? ''; if (!x !== !y) return x ? -1 : 1; return (x < y ? -sign : x > y ? sign : 0) || a - b; }); idx = Int32Array.from(A); }
   if (!idx) return { K: key, S: sid, R: row, text: null };
   const text = textKeys ? Array.from(idx, (j) => textKeys[j] ?? '') : null; textKeys = null;
-  if (/nosortinplace/.test(location.hash)) { const K = new Float64Array(n), S = new Int32Array(n), R = new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; } return { K, S, R, text }; }
-  /* in place by following cycles of idx (done slots marked ~j): no second set of key/shard/row arrays (at 100x rows that was ~800 MB per helper) */
+  const ipm = /sortinplace=(\d+)/.exec(location.hash), inPlace = n > (ipm ? +ipm[1] : 4000000);   /* big tables (100x): reorder in place (slower by ~40%, 1/3 less memory); otherwise gather, writing shard and row lists into the radix key-word arrays */
+  if (!inPlace) { const K = new Float64Array(n), S = spare ? new Int32Array(spare[0].buffer) : new Int32Array(n), R = spare ? new Int32Array(spare[1].buffer) : new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; } return { K, S, R, text }; }
+  spare = null;   /* in place by following cycles of idx (done slots marked ~j): no second set of key/shard/row arrays (at 100x rows that was ~800 MB per helper) */
   for (let q = 0; q < n; q++) { let j = idx[q]; if (j < 0 || j === q) continue; const k0 = key[q], s0 = sid[q], r0 = row[q]; let d = q; while (j !== q) { key[d] = key[j]; sid[d] = sid[j]; row[d] = row[j]; idx[d] = ~j; d = j; j = idx[d]; } key[d] = k0; sid[d] = s0; row[d] = r0; idx[d] = ~q; }
   return { K: key, S: sid, R: row, text };
 }

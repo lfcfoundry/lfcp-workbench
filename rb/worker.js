@@ -214,7 +214,7 @@ async function doQuery(m) {
       if (txt) { const x = pa.text[i], y = pb.text[j]; if (!x !== !y) return !!x; if (x !== y) return sign > 0 ? x < y : x > y; }
       else { const x = pa.K[i], y = pb.K[j], ex = x !== x, ey = y !== y; if (ex !== ey) return ey; if (!ex && x !== y) return sign > 0 ? x < y : x > y; }
       return pa.S[i] < pb.S[j] || (pa.S[i] === pb.S[j] && pa.R[i] < pb.R[j]); };
-    let done = 0; const need = (upto) => { upto = Math.min(n, upto); for (let k = done; k < upto; k++) { let best = -1; for (let o = 0; o < ps.length; o++) if (at[o] < ps[o].S.length && (best < 0 || better(o, best))) best = o; const i = at[best]++; O[k] = best; S[k] = ps[best].S[i]; R[k] = ps[best].R[i]; } if (upto > done) done = upto; };   /* merged as far as a step needs: the first page now, the rest when a later page, Save or export asks (or at the next quiet moment) */
+    let done = 0; const need = (upto) => { upto = Math.min(n, upto); for (let k = done; k < upto; k++) { let best = -1; for (let o = 0; o < ps.length; o++) if (at[o] < ps[o].S.length && (best < 0 || better(o, best))) best = o; const i = at[best]++; O[k] = best; S[k] = ps[best].S[i]; R[k] = ps[best].R[i]; } if (upto > done) done = upto; if (done >= n && !/keepsortparts/.test(location.hash)) ps.length = 0; };   /* fully merged: the helpers' lists (16 bytes a row) are no longer needed */   /* merged as far as a step needs: the first page now, the rest when a later page, Save or export asks (or at the next quiet moment) */
     if (/fullmerge/.test(location.hash)) need(n); else need(256);
     order = { O, S, R, need }; tmark('sortMerge' + Math.round(performance.now() - tf));
   }
