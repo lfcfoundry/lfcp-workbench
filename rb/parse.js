@@ -142,5 +142,21 @@ function widenInPlace(sh, plan, c, to) {
 }
 const WIDTH = { whole: 1, number: 2, date: 2, dict: 3, text: 4 };
 function widest(a, b) { if (a.kind === b.kind && (a.fmt | 0) === (b.fmt | 0)) return a; if ((a.kind === 'whole' && b.kind === 'number' && !b.fmt) || (b.kind === 'whole' && a.kind === 'number' && !a.fmt)) return { kind: 'number', fmt: 0 }; return { kind: 'text', fmt: 0 }; }
-self.RbParse = { KIND, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, widenInPlace, widest };
+function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, without making its columns: number kinds from the catalog type and the footer's ranges over all blocks (whole only when every block fits 32 bits);
+   text kept as labels or as cells as block 0 keeps it; the date form from block 0's values (month/day/year padding judged on all of them). A later block that does not fit throws PQFB and the file is read again whole. */
+  const dec = new TextDecoder();
+  return cols.map((col, c) => {
+    const show = col.decimals || col.fmt || 0;
+    if (col.type === 'integer' || col.type === 'number') { if (col.type === 'integer' && !show) { for (let i = 0; i < R.blocks.length; i++) { const z = R.zone(i, col.name); if (z && z.count === 0) continue; if (!z || !(z.min >= -2147483648 && z.max <= 2147483647 && Number.isInteger(z.min) && Number.isInteger(z.max))) return { kind: 'number', fmt: show }; } return { kind: 'whole', fmt: 0 }; } return { kind: 'number', fmt: show }; }
+    let v = b.cols[col.name]; if (v == null) return col.type === 'date' ? { kind: 'date', fmt: 1 } : { kind: 'text', fmt: 0 };
+    if (ArrayBuffer.isView(v) || (Array.isArray(v) && !v.some((x) => typeof x === 'string'))) { if (col.type === 'date') throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return v.every ? (v.every((x) => x == null) ? { kind: 'text', fmt: 0 } : { kind: 'number', fmt: show }) : { kind: 'number', fmt: show }; }
+    if (Array.isArray(v)) v = { strs: v };
+    const labels = v.ids && v.labels ? v.labels : null;
+    if (col.type !== 'date') return labels ? { kind: 'dict', fmt: 0 } : { kind: 'text', fmt: 0 };
+    const cnt = labels ? labels.start.length : b.n, str = (k) => (labels ? dec.decode(labels.bytes.subarray(labels.start[k], labels.end[k])) : v.strs ? (v.strs[k] == null ? '' : String(v.strs[k])) : dec.decode(v.bytes.subarray(v.start[k], v.end[k])));
+    let first = ''; for (let k = 0; k < cnt && !first; k++) first = str(k); let fmt = first ? guessDate([first]) : 1; if ((fmt & 15) === 3) { const all = []; for (let k = 0; k < cnt; k++) { const t = str(k); if (t) all.push(t); } fmt = guessDate(all); }
+    if (!fmt) throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return { kind: 'date', fmt };
+  });
+}
+self.RbParse = { KIND, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, widenInPlace, widest };
 })();
