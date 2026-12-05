@@ -78,12 +78,12 @@ const RbSave = (() => {
     return o;
   }
   // {t:'saveView', sid, nb, plan:{pb,pos,sh,row}, names, kinds, ts, opts} on an owner: gather, send pieces, pack own batches
-  function ownerSave(m, shards, post, raw) { const GS = (performance.timeOrigin + performance.now()); job = { GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb }; parts = new Map();
+  function ownerSave(m, shards, post, raw) { const GS = (performance.timeOrigin + performance.now()); job = { np: m.np || N, GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb }; parts = new Map();
     const { pb, pos, sh, row } = m.plan, nc = m.names.length, CA = colArrays(shards, nc, raw); if (/zprof/.test(self.location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 2, me, colArraysMs: Math.round(performance.timeOrigin + performance.now() - GS), kinds: CA.map((C) => C.k).join('') }) });
-    for (let b = 0; b < m.nb; b++) { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, CA); const dst = b % N; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); }
+    for (let b = 0; b < m.nb; b++) { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, CA); const dst = b % job.np; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); }
     job.GE = (performance.timeOrigin + performance.now());
     for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
-    let mine = 0; for (let b = me; b < m.nb; b += N) mine++; job.mine = mine; job.sent = 0;
+    let mine = 0; for (let b = me; b < m.nb; b += job.np) mine++; job.mine = mine; job.sent = 0;
     return new Promise((res) => { job.done = res; if (!mine) res(); });   // resolves once this owner's own batches are packed and sent
   }
   const early = [];
@@ -100,17 +100,21 @@ const RbSave = (() => {
   // order: { O: owner per output row, S: shard id, R: row in shard } (the view's rows in output order); n rows
   // returns the packed batches in order through onBlock(b, r); resolves when all are in
   // batches: about 16,384 rows, their count a multiple of the owners so each owner packs the same number (taxi Save -5 to -9% in all 3 browsers)
-  function plans(order, n, N) { const nb = N * Math.ceil(n / (N * BATCH)), B = Math.ceil(n / nb), cnt = Array.from({ length: N }, () => new Int32Array(nb));
+  // packers: at most one per MIN_PACK rows of the view (at least 2, at most the owners). More owners than that only gather and send their pieces:
+  // with many owners on few cores, every extra packer split the work into more, smaller, colder packBlock calls (WebKitGTK taxi Save 530 ms at 4 threads, 1742 at 16)
+  const MIN_PACK = /packrows(\d+)/.test(self.location.hash) ? +/packrows(\d+)/.exec(self.location.hash)[1] : 65536;
+  function packersFor(n, N) { return Math.max(1, Math.min(N, Math.max(2, Math.ceil(n / MIN_PACK)))); }
+  function plans(order, n, N) { const NP = packersFor(n, N), nb = NP * Math.ceil(n / (NP * BATCH)), B = Math.ceil(n / nb), cnt = Array.from({ length: N }, () => new Int32Array(nb));
     for (let j = 0; j < n; j++) cnt[order.O[j]][(j / B) | 0]++;
     const P = cnt.map((c) => { const pb = new Int32Array(nb + 1); for (let b = 0; b < nb; b++) pb[b + 1] = pb[b] + c[b]; const m = pb[nb]; return { pb, at: pb.slice(0, nb), pos: new Int32Array(m), sh: new Int32Array(m), row: new Int32Array(m) }; });
     for (let j = 0; j < n; j++) { const p = P[order.O[j]], b = (j / B) | 0, i = p.at[b]++; p.pos[i] = j - b * B; p.sh[i] = order.S[j]; p.row[i] = order.R[j]; }
     return { nb, P };
   }
   // owners: Worker[]; ports must already be wired (wirePorts); colInfo: { names, kinds, ts } from the shard plan
-  function saveView(owners, order, n, colInfo, opts, onBlock) { const sid = Math.random(), { nb, P } = plans(order, n, owners.length); let left = nb;
+  function saveView(owners, order, n, colInfo, opts, onBlock) { const sid = Math.random(), { nb, P } = plans(order, n, owners.length), np = packersFor(n, owners.length); let left = nb;
     return new Promise((res, rej) => { if (!nb) return res(0);
       owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); else if (prev) prev(e); }; w.__prevOn = prev;
-        const p = P[o]; w.postMessage({ t: 'saveView', sid, nb, plan: { pb: p.pb, pos: p.pos, sh: p.sh, row: p.row }, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }, [p.pb.buffer, p.pos.buffer, p.sh.buffer, p.row.buffer]); }); });
+        const p = P[o]; w.postMessage({ t: 'saveView', sid, nb, np, plan: { pb: p.pb, pos: p.pos, sh: p.sh, row: p.row }, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }, [p.pb.buffer, p.pos.buffer, p.sh.buffer, p.row.buffer]); }); });
   }
   // direct owner-to-owner ports, once after the owners start
   function wirePorts(owners) { const N = owners.length, pt = Array.from({ length: N }, () => new Array(N).fill(null));
