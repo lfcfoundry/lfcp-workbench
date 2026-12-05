@@ -219,7 +219,7 @@ async function doExportSummary(m) {
   const base = String((stored && stored.name) || srcName || 'dataset').replace(/-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dataset';
   const name = base + '-summary-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'summary of ' + String(srcName).slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: n, columns: colMeta }] };
-  const popts = { level: 3, blockBytes: 2097152, share: false }, packer = LfcPack.packStream(Object.assign({}, popts, { meta })), out = [];
+  const popts = { level: 3, blockBytes: 2097152, share: false, numberTrial: false }, packer = LfcPack.packStream(Object.assign({}, popts, { meta })), out = [];   /* Save fast, shrink when idle */
   for (let s0 = 0; s0 < n || (n === 0 && s0 === 0); s0 += 65536) { const o = {}; for (const nm of names) o[nm] = cols[nm].slice(s0, s0 + 65536); out.push(...packer.pushPacked(await LfcPack.packBlock(o, popts))); if (!n) break; }
   out.push(...packer.finish()); const blob = new Blob(out, { type: 'application/octet-stream' });
   try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
