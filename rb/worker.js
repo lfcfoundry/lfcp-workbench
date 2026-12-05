@@ -3,7 +3,6 @@
 importScripts('../vendor/lfcp/1.7.2/lfc-pack-format1.js', 'save.js', 'parse.js');
 // The read-in WebAssembly reader is compiled once here and handed to every owner (rb/parse.js, rbparse.wasm; read-in thread).
 const modP = fetch(new URL('rbparse.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
-const RANGE = 4 << 20;
 let tsLen = [], owners = [], shardOwner = [], shardRows = [], headers = null, plan = null, srcName = '', srcSize = 0;
 const send = (type, id, d) => self.postMessage(Object.assign({ type, id }, d));
 const tmark = (k) => self.postMessage({ type: 'tmark', k, t: Math.round(performance.now()) });
@@ -15,7 +14,7 @@ async function doImport(m) {
   const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
   const S = RbParse.sample(head, file.size <= 65536); headers = S.headers; plan = S.plan; const d = S.delim, dataStart = S.hdrEnd; let enc = S.enc; tmark('plan'); if (!parseFilter) import('../src/query/query.mjs').then((q) => { parseFilter ||= q.parseFilter; }, () => {});   // load the filter reader while the owners parse, so the first step does not wait for it
   const mod = await modP;
-  const N = Math.max(2, Math.min(nThreads() - 1, 12)); owners.forEach((w) => w.terminate()); owners = [];
+  const body = Math.max(1, file.size - dataStart), N0 = Math.max(2, Math.min(nThreads() - 1, 12)), RANGE = Math.max(1 << 20, Math.min(4 << 20, Math.ceil(body / (N0 * 3)))), N = Math.max(1, Math.min(N0, Math.ceil(body / RANGE)));   // every owner gets about 3 ranges of 1-4 MB; never an owner with nothing owners.forEach((w) => w.terminate()); owners = [];
   for (let i = 0; i < N; i++) owners.push(new Worker('owner.js' + location.hash));
   RbSave.wirePorts(owners);   // direct owner-to-owner ports for Save of a sorted view
   const per = owners.map(() => []); shardOwner = []; let id = 0;
