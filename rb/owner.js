@@ -71,7 +71,7 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
 let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
 async function packOne(id) { const sh = shards.get(id), out = []; for (let r0 = 0; r0 < sh.n; r0 += SUB) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, Math.min(sh.n, r0 + SUB)), Object.assign({}, POPTS, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); const w = packWait.get(id); if (w) { packWait.delete(id); w(out); } }
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
-function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, POPTS, 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
+function pump() { if (packing || !packQ.length) return; packing = (async () => { await LfcPack.init(); while (packQ.length) { while (busy) await new Promise((r) => setTimeout(r, 2)); if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; }); }
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'parse') {
@@ -164,6 +164,15 @@ function groupPart(key, aggs, filters) {   // partial groups: key -> [count, the
         for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const y = nb && isNull(nb, r) ? NaN : v[r]; numMap.set(y, (numMap.get(y) || 0) + 1); } continue; }
       for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const kv = nb && isNull(nb, r) ? '' : String(v[r]); let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); } continue; }
     const k = sh.kind[kc], kx = sh.cols[kc];
+    if (rk === 'text' && countOnly) {   // text key, counts only: hash the cell bytes into shard-local groups, decode each distinct value once
+      const B = rx.bytes, st = rx.start, en = rx.end; let cap = 1024; while (cap < m * 2 && cap < (1 << 22)) cap <<= 1; if (cap > m * 4) cap = Math.max(1024, cap >> 1);
+      let tab = new Int32Array(cap).fill(-1), mask2 = cap - 1; const firstRow = [], cnt = [];
+      for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const a = st[r], b = en[r]; let h = 2166136261; for (let i = a; i < b; i++) h = Math.imul(h ^ B[i], 16777619); let slot = h & mask2;
+        for (;;) { const g = tab[slot]; if (g < 0) { tab[slot] = cnt.length; firstRow.push(r); cnt.push(1); if (cnt.length * 2 > cap) { cap <<= 1; mask2 = cap - 1; const t2 = new Int32Array(cap).fill(-1); for (let q = 0; q < cnt.length; q++) { const rr = firstRow[q]; let hh = 2166136261; for (let i = st[rr]; i < en[rr]; i++) hh = Math.imul(hh ^ B[i], 16777619); let sl = hh & mask2; while (t2[sl] >= 0) sl = (sl + 1) & mask2; t2[sl] = q; } tab = t2; } break; }
+          const fr = firstRow[g], la = en[fr] - st[fr]; let same = la === b - a; if (same) for (let i = 0; i < la; i++) if (B[st[fr] + i] !== B[a + i]) { same = false; break; } if (same) { cnt[g]++; break; } slot = (slot + 1) & mask2; } }
+      for (let g = 0; g < cnt.length; g++) { const kv = cellText(rx, firstRow[g]); let G = map.get(kv); if (!G) map.set(kv, (G = newG())); G[0] += cnt[g]; }
+      continue;
+    }
     if (k === 'num' && countOnly) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
       let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); }
