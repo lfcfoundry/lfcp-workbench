@@ -6,7 +6,7 @@
 // e-commerce 129,330 rows 118-138 / 91-99 / 100-151. Owners must be warm: run RbSave.warm at idle after parsing (cold: 320-370 ms).
 'use strict';
 const RbSave = (() => {
-  const BATCH = 131072, TD = new TextDecoder('latin1'); const NORAW = /noraw/.test((self.location && self.location.hash) || ''); const NOCREF = /nocref/.test((self.location && self.location.hash) || ''); const NOROUND = /noround/.test((self.location && self.location.hash) || ''); const NOWIN = /nowin/.test((self.location && self.location.hash) || '');
+  const BATCH = 131072, TD = new TextDecoder('latin1'); const NORAW = /noraw/.test((self.location && self.location.hash) || ''), NOSEEN = /noseen/.test((self.location && self.location.hash) || ''); const NOCREF = /nocref/.test((self.location && self.location.hash) || ''); const NOROUND = /noround/.test((self.location && self.location.hash) || ''); const NOWIN = /nowin/.test((self.location && self.location.hash) || '');
   // ---- column access (shard column -> value kind) ----
   const kindOf = (col) => ArrayBuffer.isView(col) ? 'n' : col && col.values ? 'd' : col && col.codes ? 'c' : 't';
   // ---- owner side ----
@@ -38,17 +38,26 @@ const RbSave = (() => {
     ids.forEach((id, i) => { const z = Z[i]; if (z) { U[id] = z.u; B[id] = z.b; S[id] = z.S; NB[id] = z.nb; } else { const x = hotCol(i); if (pk[i] === 'whole') { U[id] = x.v; B[id] = 0; S[id] = 1; NB[id] = x.nullBits || null; } else { U[id] = ArrayBuffer.isView(x) ? x : x.values; B[id] = 0; S[id] = 0; NB[id] = null; } }
       if (NB[id]) { const nb = NB[id]; for (let t = 0; t < nb.length; t++) if (nb[t]) { ints = false; break; } } });
     return ints ? { k: 'ib', U, B } : { k: 'nz', U, B, S, NB }; }
-  function gI32b(C, sh, row, a, z) { const v = new Int32Array(z - a), U = C.U, B = C.B; for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i]; v[j] = B[s] + U[s][row[i]]; } return v; }
-  function gF64z(C, sh, row, a, z) { const v = new Float64Array(z - a), U = C.U, B = C.B, S = C.S, NB = C.NB;
+  // Buffer reuse during a Save: the packer hands each piece's buffers back to the owner that gathered it, and keeps its own batch arrays for the next batch.
+  // WebKitGTK did not collect Save's per-batch arrays while Save ran (30x taxi: +3.2 GB in 5 s); reused buffers keep Save's memory flat. #nopool turns it off.
+  const NOPOOL = /nopool/.test((self.location && self.location.hash) || ''), POOL = [];
+  function NA(T, n) { if (NOPOOL) return new T(n); const need = n * T.BYTES_PER_ELEMENT; for (let i = POOL.length - 1; i >= 0; i--) { const b = POOL[i]; if (b.byteLength >= need && b.byteLength <= need * 2 + 65536) { POOL[i] = POOL[POOL.length - 1]; POOL.pop(); new Uint8Array(b, 0, need).fill(0); return new T(b, 0, n); } } return new T(n); }
+  function recycle(b) { if (NOPOOL || !b || !b.byteLength || b.byteLength < 4096) return; if (POOL.length >= 96) POOL.shift(); POOL.push(b); }
+  function bufsOf(x, out) { if (!x) return out; if (ArrayBuffer.isView(x)) { out.push(x.buffer); return out; } if (typeof x === 'object') for (const k in x) { const v = x[k]; if (ArrayBuffer.isView(v)) out.push(v.buffer); else if (v && typeof v === 'object' && !Array.isArray(v)) bufsOf(v, out); } return out; }
+  function gI32b(C, sh, row, a, z) { const v = NA(Int32Array, z - a), U = C.U, B = C.B; for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i]; v[j] = B[s] + U[s][row[i]]; } return v; }
+  function gF64z(C, sh, row, a, z) { const v = NA(Float64Array, z - a), U = C.U, B = C.B, S = C.S, NB = C.NB;
     for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], r = row[i], q = S[s], nb = NB[s]; v[j] = nb !== null && (nb[r >> 3] >> (r & 7)) & 1 ? NaN : q === 0 ? U[s][r] : q === 1 ? B[s] + U[s][r] : (B[s] + U[s][r]) / q; } return v; }
   // number columns go through their own small functions that only ever see Float64Arrays, so the engines keep them on the fast path
-  function gF64(A, sh, row, a, z) { const v = new Float64Array(z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
-  function gI32(A, sh, row, a, z) { const v = new Int32Array(z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
+  function gF64(A, sh, row, a, z) { const v = NA(Float64Array, z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
+  function gI32(A, sh, row, a, z) { const v = NA(Int32Array, z - a); for (let i = a, j = 0; i < z; i++, j++) v[j] = A[sh[i]][row[i]]; return v; }
   function sI32(v, q, P) { for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; }
   // dictionary piece: codes into a label table of only the labels this piece uses (each shard has its own dictionary)
-  function gDict(C, sh, row, a, z) { const n = z - a, ids = new Uint32Array(n), seen = [], lb = []; let cap = 0, k = 0;   // per shard, a dense code -> piece-label table (no Map per row)
-    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CB ? C.CB[s] + C.CD[s][row[i]] : C.CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(C.DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = C.DO[s]; lb.push(s, o[v], o[v + 1]); cap += o[v + 1] - o[v]; } ids[j] = t; }
-    const bytes = new Uint8Array(cap), off = new Int32Array(k + 1); let o = 0; for (let t = 0; t < k; t++) { const B = C.DB[lb[3 * t]], st = lb[3 * t + 1], en = lb[3 * t + 2]; bytes.set(B.subarray(st, en), o); o += en - st; off[t + 1] = o; }
+  // The code -> piece-label tables are kept on the column for the whole Save and only the entries a piece used are reset after it:
+  // a sorted view touches every shard in every piece, and a fresh table per shard per piece was garbage that WebKitGTK did not collect during Save (30x taxi: +3.2 GB)
+  function gDict(C, sh, row, a, z) { const n = z - a, ids = NA(Uint32Array, n), seen = NOSEEN ? [] : (C.seen ||= []), lb = []; let cap = 0, k = 0;   // per shard, a dense code -> piece-label table (no Map per row)
+    for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CB ? C.CB[s] + C.CD[s][row[i]] : C.CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(C.DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = C.DO[s]; lb.push(s, o[v], o[v + 1], v); cap += o[v + 1] - o[v]; } ids[j] = t; }
+    if (!NOSEEN) for (let t = 0; t < k; t++) seen[lb[4 * t]][lb[4 * t + 3]] = -1;
+    const bytes = NA(Uint8Array, cap), off = NA(Int32Array, k + 1); let o = 0; for (let t = 0; t < k; t++) { const B = C.DB[lb[4 * t]], st = lb[4 * t + 1], en = lb[4 * t + 2]; bytes.set(B.subarray(st, en), o); o += en - st; off[t + 1] = o; }
     return { dict: 1, ids, bytes, off }; }
   // formatted text of the kept rows only, same bytes as the query view's text (TextEncoder of RbParse.cellText)
   const TE8 = new TextEncoder();
@@ -60,10 +69,11 @@ const RbSave = (() => {
     const vals = new Float64Array(k); for (const [v, t] of map) vals[t] = v; return { dict: 1, ids, bytes, off, vals }; }
   function sF64(v, q, P) { for (let j = 0; j < P.length; j++) v[P[j]] = q[j]; }
   function gText(C, sh, row, a, z) { const n = z - a, { TB, TS, TE } = C; let cap = 0; for (let i = a; i < z; i++) { const s = sh[i], r = row[i]; cap += TE[s][r] - TS[s][r]; }
-    const bytes = new Uint8Array(cap), len = new Int32Array(n); let o = 0;
+    const bytes = NA(Uint8Array, cap), len = NA(Int32Array, n); let o = 0;
     for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], r = row[i], B = TB[s], st = TS[s][r], l = TE[s][r] - st; if (l < 32) { for (let y = 0; y < l; y++) bytes[o + y] = B[st + y]; } else bytes.set(B.subarray(st, st + l), o); o += l; len[j] = l; }
     return { bytes, len }; }
   // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
+  function copyP(pos, a, z) { const v = NA(Int32Array, z - a); v.set(pos.subarray(a, z)); return v; }
   function gatherPart(b, a, z, P, sh, row, CA) { const cols = [], tr = [P.buffer], ZP = /zprof/.test(self.location.hash), tc = [];
     for (const C of CA) { if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'ib') { const v = gI32b(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'nz') { const v = gF64z(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer, d.vals.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
     if (ZP && job) { tc.push('end:' + Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 1, me, b, n: z - a, tc: tc.join(' ') }) }); }
@@ -79,25 +89,26 @@ const RbSave = (() => {
   function longKey(b) { let h1 = 0x811c9dc5, h2 = 0x01000193 ^ b.length; for (let i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619); h2 = Math.imul(h2 ^ b[i], 2246822519); } return 1 + (h1 >>> 0) * 1048576 + ((h2 >>> 12) & 1048575); }
   function sameBytes(x, y) { if (x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }
   function shortKey(b) { let k = b.length; for (let i = 0; i < b.length; i++) k = k * 256 + b[i]; return -1 - k; }
+  function narrow(T, ids) { const v = NA(T, ids.length); for (let i = 0; i < ids.length; i++) v[i] = ids[i]; recycle(ids.buffer); return v; }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {}, ZP = /zprof/.test(self.location.hash), at = [];
     for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c];
-      if (q0 instanceof Int32Array) { const v = new Int32Array(n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
-      if (q0 && q0.dict) { const ids = new Uint32Array(n), lab = new Map(), parts = []; let cap = 0, k2 = 0;   // one label table for the batch: the pieces' labels joined by their text
+      if (q0 instanceof Int32Array) { const v = NA(Int32Array, n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
+      if (q0 && q0.dict) { const ids = NA(Uint32Array, n), lab = new Map(), parts = []; let cap = 0, k2 = 0;   // one label table for the batch: the pieces' labels joined by their text
         for (const p of L) { const q = p.cols[c], nl = q.off.length - 1, re = new Uint32Array(nl); for (let t = 0; t < nl; t++) { const sub = q.bytes.subarray(q.off[t], q.off[t + 1]), key = q.vals ? q.vals[t] : sub.length <= 6 ? shortKey(sub) : longKey(sub); let g = lab.get(key); if (g !== undefined && typeof key === 'number' && key > 0 && !sameBytes(parts[g], sub)) { const tk = TD.decode(sub); g = lab.get(tk); if (g === undefined) { g = k2++; lab.set(tk, g); parts.push(sub); cap += sub.length; } } else if (g === undefined) { g = k2++; lab.set(key, g); parts.push(sub); cap += sub.length; } re[t] = g; } const P = p.P; for (let j = 0; j < P.length; j++) ids[P[j]] = re[q.ids[j]]; }
-        const bytes = new Uint8Array(cap), start = new Int32Array(k2), end = new Int32Array(k2); let at = 0; parts.forEach((b, t) => { bytes.set(b, at); start[t] = at; at += b.length; end[t] = at; });
-        o[names[c]] = { kind: 'dict', labels: { bytes, start, end }, ids: k2 <= 256 ? Uint8Array.from(ids) : k2 <= 65536 ? Uint16Array.from(ids) : ids }; continue; }
-      if (k === 't' || k === 'c') { const len = new Int32Array(n); let cap = 0; for (const p of L) { const q = p.cols[c]; for (let j = 0; j < p.P.length; j++) len[p.P[j]] = q.len[j]; cap += q.bytes.length; }
-        const start = new Int32Array(n), end = new Int32Array(n); let s = 0; for (let i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; }
-        const bytes = new Uint8Array(cap); for (const p of L) { const q = p.cols[c], QB = q.bytes; let x = 0; for (let j = 0; j < p.P.length; j++) { const l = q.len[j], d = start[p.P[j]]; if (l < 32) { for (let y = 0; y < l; y++) bytes[d + y] = QB[x + y]; } else bytes.set(QB.subarray(x, x + l), d); x += l; } }
+        const bytes = NA(Uint8Array, cap), start = NA(Int32Array, k2), end = NA(Int32Array, k2); let at = 0; parts.forEach((b, t) => { bytes.set(b, at); start[t] = at; at += b.length; end[t] = at; });
+        o[names[c]] = { kind: 'dict', labels: { bytes, start, end }, ids: k2 <= 256 ? narrow(Uint8Array, ids) : k2 <= 65536 ? narrow(Uint16Array, ids) : ids }; continue; }
+      if (k === 't' || k === 'c') { const len = NA(Int32Array, n); let cap = 0; for (const p of L) { const q = p.cols[c]; for (let j = 0; j < p.P.length; j++) len[p.P[j]] = q.len[j]; cap += q.bytes.length; }
+        const start = NA(Int32Array, n), end = NA(Int32Array, n); let s = 0; for (let i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; }
+        const bytes = NA(Uint8Array, cap); for (const p of L) { const q = p.cols[c], QB = q.bytes; let x = 0; for (let j = 0; j < p.P.length; j++) { const l = q.len[j], d = start[p.P[j]]; if (l < 32) { for (let y = 0; y < l; y++) bytes[d + y] = QB[x + y]; } else bytes.set(QB.subarray(x, x + l), d); x += l; } }
         o[names[c]] = { bytes, start, end }; }
-      else { const v = new Float64Array(n); for (const p of L) sF64(v, p.cols[c], p.P); o[names[c]] = k === 'd' ? Object.assign({}, ts[c], { values: v }) : v; } }
+      else { const v = NA(Float64Array, n); for (const p of L) sF64(v, p.cols[c], p.P); o[names[c]] = k === 'd' ? Object.assign({}, ts[c], { values: v }) : v; } }
     if (ZP) { at.push(Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ aprof: 1, me, ms: at.slice(1).map((t, i) => t - at[i]).join(' ') }) }); }
     return o;
   }
   // {t:'saveView', sid, nb, plan:{pb,pos,sh,row}, names, kinds, ts, opts} on an owner: gather, send pieces, pack own batches
   function ownerSave(m, shards, post, raw) { const GS = (performance.timeOrigin + performance.now()); job = { np: m.np || N, GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb }; parts = new Map();
     const { pb, pos, sh, row } = m.plan, nc = m.names.length, CA = colArrays(shards, nc, raw); if (/zprof/.test(self.location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 2, me, colArraysMs: Math.round(performance.timeOrigin + performance.now() - GS), kinds: CA.map((C) => C.k).join('') }) });
-    const one = (b) => { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, pos.subarray(a, z).slice(), sh, row, CA); const dst = b % job.np; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); };
+    const one = (b) => { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, copyP(pos, a, z), sh, row, CA); const dst = b % job.np; if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); };
     if (NOROUND) { for (let b = 0; b < m.nb; b++) one(b); job.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
       let mine = 0; for (let b = me; b < m.nb; b += job.np) mine++; job.mine = mine; job.sent = 0; return new Promise((res) => { job.done = res; if (!mine) res(); }); }
     // collect one round of batches (one per packing helper), then let this owner pack what is complete before collecting more: Save holds about a round of pieces, not the whole view
@@ -109,8 +120,8 @@ const RbSave = (() => {
   }
   const early = [];
   function onAck(sid) { if (!job || job.sid !== sid) return; job.acks = (job.acks || 0) + 1; const w = job.wake; if (w) { job.wake = null; w(); } }
-  function onPiece(p) { if (p.ack) { onAck(p.sid); return; } if (!job || p.sid !== job.sid) { early.push(p); return; } let L = parts.get(p.b); if (!L) parts.set(p.b, L = []); L.push(p);
-    if (L.length === N) { parts.delete(p.b); const j = job; packing = packing.then(async () => { const t0 = performance.now(), z0 = globalThis.__ZT || 0; L.sort((x, y) => (x.from ?? 0) - (y.from ?? 0)); const o = assemble(L, j.names, j.kinds, j.ts);   /* pieces in owner order, not arrival order: a batch's label table (and so the file) is the same on every run */ const t1 = performance.now(); let r; try { r = await LfcPack.packBlock(o, packOpts(j.opts, o)); if (/zprof/.test(self.location.hash)) { const t2 = performance.now(); fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, me, gs: j.GS, ge: j.GE, ps: performance.timeOrigin + t0, pe: performance.timeOrigin + t2, b: p.b, asm: Math.round(t1 - t0), pack: Math.round(t2 - t1), zstd: Math.round((globalThis.__ZT || 0) - z0) }) }); } } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } j.post({ t: 'svPacked', sid: j.sid, b: p.b, r }, [r.buffer]); for (const q of ports) if (q) q.postMessage({ ack: 1, sid: j.sid, b: p.b }); onAck(j.sid); if (++j.sent === j.mine && j.done) j.done(); }); } }
+  function onPiece(p) { if (p.ack) { onAck(p.sid); return; } if (p.ret) { for (const b of p.ret) recycle(b); return; } if (!job || p.sid !== job.sid) { early.push(p); return; } let L = parts.get(p.b); if (!L) parts.set(p.b, L = []); L.push(p);
+    if (L.length === N) { parts.delete(p.b); const j = job; packing = packing.then(async () => { const t0 = performance.now(), z0 = globalThis.__ZT || 0; L.sort((x, y) => (x.from ?? 0) - (y.from ?? 0)); const o = assemble(L, j.names, j.kinds, j.ts); if (!NOPOOL) for (const p of L) { const bs = bufsOf(p.cols, [p.P.buffer]); if (p.from === me || p.from == null) bs.forEach(recycle); else if (ports[p.from]) ports[p.from].postMessage({ ret: bs }, bs); }   /* pieces in owner order, not arrival order: a batch's label table (and so the file) is the same on every run */ const t1 = performance.now(); let r; try { r = await LfcPack.packBlock(o, packOpts(j.opts, o)); if (!NOPOOL) bufsOf(o, []).forEach(recycle); if (/zprof/.test(self.location.hash)) { const t2 = performance.now(); fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, me, gs: j.GS, ge: j.GE, ps: performance.timeOrigin + t0, pe: performance.timeOrigin + t2, b: p.b, asm: Math.round(t1 - t0), pack: Math.round(t2 - t1), zstd: Math.round((globalThis.__ZT || 0) - z0) }) }); } } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } j.post({ t: 'svPacked', sid: j.sid, b: p.b, r }, [r.buffer]); for (const q of ports) if (q) q.postMessage({ ack: 1, sid: j.sid, b: p.b }); onAck(j.sid); if (++j.sent === j.mine && j.done) j.done(); }); } }
   // idle warm-up after parsing: gather, assemble and pack real batches of this owner's own rows (makes Save's code hot; ~3 batches)
   async function warm(shards, names, opts, k = 3, raw) { const ids = [...shards.keys()]; if (!ids.length) return; const nc = names.length;
     for (let r = 0; r < k; r++) { const s = ids[r % ids.length], sh0 = shards.get(s), n = Math.min(sh0.n, self.__WN || BATCH), shv = new Int32Array(n).fill(s), row = new Int32Array(n), P = new Int32Array(n);
