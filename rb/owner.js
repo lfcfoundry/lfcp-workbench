@@ -1,6 +1,6 @@
 // LFCP Workbench rebuild: shard owner. Parses its byte ranges into shards it keeps, packs them at idle, answers queries on its own rows.
 'use strict';
-importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : '1.7.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js');
+importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : '1.7.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
 const packed = new Map(); const packWait = new Map();
 const NaN_ = NaN;
@@ -15,6 +15,40 @@ function parseShard(id, bytes, curPlan, range) {
   const s = r.shard, n = s.n;
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
   const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh };
+  shards.set(id, sh); return sh;
+}
+// Parquet row group -> shard (same kinds as a parsed CSV range). Unsupported column kinds throw 'pqfallback' and the coordinator hands the file to the current engine.
+const PQFB = () => Object.assign(new Error('pqfallback'), { pqFallback: true });
+function pqShard(id, g, r, pcols) {
+  const n = g.rows, cols = [], pl = [], meta = [], X = RbPq.PQ;
+  for (let c = 0; c < pcols.length; c++) {
+    const col = pcols[c], ch = g.chunks[c];
+    if (col.nested || col.kind === 'other' || col.kind === 'decimal' || col.tz) throw PQFB();
+    let v; try { v = X.decodeChunk(col, ch, r.u.subarray(ch.start - r.a, ch.start - r.a + ch.comp), RbPq.infl); } catch (e) { if (e && e.code === 'INT64_RANGE') throw PQFB(); throw e; }
+    if (v.length !== undefined && v.length !== n && !(v.codes || v.bytes)) throw PQFB();
+    if (v instanceof Float64Array) {
+      let nulls = 0, mn = Infinity, mx = -Infinity;
+      if (col.kind === 'timestamp' || col.kind === 'date') {   // epoch ms, shown as YYYY-MM-DD[ HH:MM:SS[.fff]] (UTC, as the current engine writes them)
+        const per = col.kind === 'date' ? 1 / 864e5 : col.unit === 'us' ? 1e3 : col.unit === 'ns' ? 1e6 : 1; let frac = false;
+        for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (per > 1 && x % per !== 0) throw PQFB(); const ms = col.kind === 'date' ? x * 864e5 : per === 1 ? x : x / per; v[i] = ms; if (ms % 1000 !== 0) frac = true; if (ms < mn) mn = ms; if (ms > mx) mx = ms; }
+        pl.push({ kind: 'date', fmt: col.kind === 'date' ? 1 : 2 | 32 | (frac ? 3 << 8 : 0) }); cols.push(v);
+      } else if (col.kind === 'int') {   // whole numbers in 32 bits keep the CSV reader's whole kind (half the memory); wider ones stay Float64
+        let fits = true; for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (x < mn) mn = x; if (x > mx) mx = x; } fits = mn >= -2147483648 && mx <= 2147483647;
+        if (fits) { const w = new Int32Array(n); let nb = null; for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { (nb ||= new Uint8Array((n + 7) >> 3))[i >> 3] |= 1 << (i & 7); } else w[i] = x; } pl.push({ kind: 'whole', fmt: 0 }); cols.push({ v: w, nullBits: nb }); }
+        else { pl.push({ kind: 'number', fmt: 0 }); cols.push(v); }
+      } else { for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (x < mn) mn = x; if (x > mx) mx = x; } pl.push({ kind: 'number', fmt: 0 }); cols.push(v); }
+      meta.push({ nulls, min: mn, max: mx });
+    } else if (v.codes) {   // dictionary chunk: labels packed end to end (off), codes as they come
+      const lb = v.lb, L = lb.n, off = new Int32Array(L + 1); let len = 0; for (let k = 0; k < L; k++) { len += lb.end[k] - lb.start[k]; off[k + 1] = len; }
+      const bytes = new Uint8Array(len); for (let k = 0; k < L; k++) bytes.set(lb.bytes.subarray(lb.start[k], lb.end[k]), off[k]);
+      pl.push({ kind: 'dict', fmt: 0 }); cols.push({ codes: new Uint32Array(v.codes.buffer, v.codes.byteOffset, n), dict: { bytes, off } }); meta.push({ nulls: -1, distinct: L });
+    } else if (v.bytes) {   // plain text: cells end to end (one copy), off[r]..off[r+1]
+      const off = new Int32Array(n + 1); let len = 0, nulls = 0; for (let i = 0; i < n; i++) { const L = v.end[i] - v.start[i]; if (!L) nulls++; len += L; off[i + 1] = len; }
+      const bytes = new Uint8Array(len); for (let i = 0; i < n; i++) bytes.set(v.bytes.subarray(v.start[i], v.end[i]), off[i]);
+      const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); cols.push(x); meta.push({ nulls });
+    } else throw PQFB();
+  }
+  const sh = { id, r0: 0, n, cols, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
   shards.set(id, sh); return sh;
 }
 // Query view of a shard: numbers as Float64Array (whole numbers widened lazily), ISO dates as epoch ms, everything else as text {bytes, start, end}. Built once per column on first use.
@@ -82,6 +116,19 @@ self.onmessage = async (ev) => {
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
     headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
+  } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
+    headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
+    const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
+    const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
+    try {
+      let next = m.groups.length ? rd(m.groups[0].g) : null;
+      for (let k = 0; k < m.groups.length; k++) {
+        const { id, g } = m.groups[k]; const a0 = performance.now(); const r = await next; tr += performance.now() - a0; if (k + 1 < m.groups.length) next = rd(m.groups[k + 1].g);
+        const p0 = performance.now(); const sh = pqShard(id, g, r, m.cols); tp += performance.now() - p0;
+        self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id);
+      }
+    } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }
+    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
     self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
@@ -134,7 +181,7 @@ self.onmessage = async (ev) => {
       if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       if (!diff.length) continue;
-      if (diff.every((c) => RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
+      if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
       else { await reparse(sh); }
       sh.q = null; packed.delete(sh.id);
     }
