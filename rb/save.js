@@ -1,3 +1,13 @@
+/* Label columns handed to packBlock carry only the labels their rows use. A helper's label table covers its whole shard, and lfc-pack writes every label it is given, so each
+   block of a filtered or batched Save repeated the whole list (lfc-pack also copies a call's whole list into every block it cuts the call into) (e-commerce Save: 1.07 MB vs live 0.96 MB, InvoiceNo and InvoiceDate 12,808 labels in a 2,034-row block). #allabels: old way. */
+(function () { if (typeof LfcPack === 'undefined' || !LfcPack.packBlock || /allabels/.test(self.location.hash)) return; const pb = LfcPack.packBlock;
+  const fit = (v) => { const L = v.labels, ids = v.ids, K = L.start.length, n = ids.length; if (K <= 256 || K <= n >> 4) return v; if (K > n >> 3 && !/fitdict/.test(self.location.hash)) { const st = new Int32Array(n), en = new Int32Array(n), S = L.start, E = L.end; for (let j = 0; j < n; j++) { const t = ids[j]; st[j] = S[t]; en[j] = E[t]; } return { bytes: L.bytes, start: st, end: en }; }   /* nearly one label per row group (invoice numbers, times): plain text, as live stores them; lfc-pack would copy the whole label list into each block it cuts */ const re = new Int32Array(K).fill(-1); let u = 0;
+    for (let j = 0; j < n; j++) { const t = ids[j]; if (re[t] < 0) re[t] = u++; } if (u === K) return v;
+    const st = new Int32Array(u), en = new Int32Array(u); for (let t = 0; t < K; t++) { const g = re[t]; if (g >= 0) { st[g] = L.start[t]; en[g] = L.end[t]; } }
+    const o = u <= 256 ? new Uint8Array(n) : u <= 65536 ? new Uint16Array(n) : new Uint32Array(n); for (let j = 0; j < n; j++) o[j] = re[ids[j]];
+    return Object.assign({}, v, { labels: { bytes: L.bytes, start: st, end: en }, ids: o }); };
+  LfcPack.packBlock = function (cols, opts) { let out = cols; for (const k in cols) { const v = cols[k]; if (v && v.kind === 'dict' && v.labels && v.labels.start && v.ids) { const f = fit(v); if (f !== v) { if (out === cols) { out = Object.create(null); for (const k2 in cols) out[k2] = cols[k2]; } out[k] = f; } } } return pb.call(this, out, opts); };
+})();
 // LFCP Workbench rebuild: Save of a filtered or sorted view (rb-pack). No shared memory, the same path in every browser.
 // Owners gather their own rows of every 16,384-row output batch into a small piece (values plus positions in the batch) and
 // hand it straight to that batch's packer owner (batch b -> owner b mod N) over direct owner-to-owner ports; the packer
