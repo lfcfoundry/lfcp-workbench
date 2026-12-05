@@ -165,6 +165,7 @@ const IDLE_MS = 300;   // storing waits until nothing was asked for this long: t
 self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type === 'attachPort') return; clearTimeout(idleT); setIdle(false);
   if (m.type === 'open' && m.name && m.name !== srcName) return toLegacy(m);   // a stored dataset: the current engine opens it
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
+  if (m.type === 'import' && m.file && !/\.(csv|tsv|tab|txt)$/i.test(m.file.name || '')) { toLegacy(m); legacyOpen = '(import)'; return; }   // other file kinds (zip, Parquet, JSON, spreadsheets, ...) still import through the current engine
   if (m.type === 'import' || m.type === 'open') legacyOpen = null;
   const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
   if (!f) return toLegacy(m);
