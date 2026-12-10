@@ -196,7 +196,7 @@ function qmake(sh, c) {   /* the query view's copy of column c (whole numbers as
 /* Cold shards (tables bigger than memory): over the budget, a parsed shard is packed (lfc-pack, ~80x smaller on taxi) and its parsed columns dropped. A step that reads a column of a cold shard
    unpacks just that column; recently read columns stay up to half the budget, least recently used dropped first. Under the budget nothing changes. #membudget=MB (per helper) forces a budget. */
 let coldOn = false, opEp = 0, coldMs = 0, MEMB = Infinity, LRUMAX = Infinity, lruBytes = 0, coldBusy = null; const LRU = new Map();
-function setBudget(nOwners) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }
+function setBudget(nOwners, giant) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : giant ? 300 * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }   /* giant: worker.js GIANT (WebKitGTK, file over about 2 GB) */
 const abytes = (v) => { if (!v) return 0; if (ArrayBuffer.isView(v)) return v.byteLength; let t = 0; if (typeof v === 'object') for (const k in v) { const x = v[k]; if (ArrayBuffer.isView(x)) t += x.byteLength; } return t; };
 function lazyCol(obj, c, key, compute, sid) {
   Object.defineProperty(obj, c, { configurable: true, enumerable: true,
@@ -227,6 +227,9 @@ const own = (o) => { for (const k in o) { const v = o[k]; if (ArrayBuffer.isView
 function textZ(x, n) { const st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1); let L = 0, mx = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; L += l; if (l > mx) mx = l; }
   const T = mx < 256 ? Uint8Array : mx < 65536 ? Uint16Array : Uint32Array, len = new T(n), b = new Uint8Array(L); L = 0; for (let r = 0; r < n; r++) { const l = en[r] - st[r]; len[r] = l; b.set(x.bytes.subarray(st[r], en[r]), L); L += l; } return { tb: b, len }; }
 const SHEP = !/noshardep/.test((self.location && self.location.hash) || ''); const shardEp = () => { if (SHEP && lruBytes > LRUMAX) opEp++; };   /* loops that finish one shard before the next (filter, add column): columns of shards already done may go, so one column is not unpacked for every shard at once (WebKitGTK 100x) */
+let SCR2 = null; function zF64(z, n) {   /* a giant table's compact column as numbers in a reused buffer (add column reads dates this way: no 8-bytes-a-row array per shard left for WebKitGTK to collect) */
+  if (!SCR2 || SCR2.length < n) SCR2 = new Float64Array(Math.max(n, 65536)); const x = SCR2.subarray(0, n), u = z.u, b = z.b, S = z.S, nb = z.nb;
+  if (S === 0) x.set(u); else if (S === 1) for (let r = 0; r < n; r++) x[r] = b + u[r]; else for (let r = 0; r < n; r++) x[r] = (b + u[r]) / S; if (nb) for (let r = 0; r < n; r++) if ((nb[r >> 3] >> (r & 7)) & 1) x[r] = NaN; return x; }
 let SCR = null; const scratchF64 = (n) => { if (!SCR || SCR.length < n) SCR = new Float64Array(n); return SCR.subarray(0, n); };   /* an added number column of a compact shard is packed right away (packF64 copies), so one scratch array serves every shard: no 8-bytes-a-row array left behind per shard (WebKitGTK 100x: memory climbed through add column) */
 function coldNew(raw, q, c) {   /* an added column of a compact shard is kept compact too (8 bytes a row otherwise) */
   if (!raw.cold) return; const x = raw.cols[c], z = x.bytes ? textZ(x, raw.n) : packF64(x); raw.cold.z[c] = z; raw.cold.keep[c] = x.bytes ? {} : undefined;
@@ -249,14 +252,50 @@ async function coldShard(sh) {
 /* Save reads a cold shard's compact column in place, so a Save never unpacks whole columns of the table (30x taxi Chromium: Save's memory rise 2.0 GB -> 0.8 GB).
    Gives { u, b, S, nb, keep }: value = S === 0 ? u[r] : S === 1 ? b + u[r] : (b + u[r]) / S, empty where nb has the bit (the same values coldCol gives).
    null when the shard is hot or that column is unpacked right now (then sh.cols[c] already holds it). */
-function coldRef(id, c) { const sh = shards.get(id); if (!sh || !sh.cold || c >= sh.plan.length) return null; const d = Object.getOwnPropertyDescriptor(sh.cols, c); if (d && 'value' in d) return null;
-  const p = sh.plan[c], z = sh.cold.z[c], keep = sh.cold.keep[c] || null;
-  if (p.kind === 'number' || p.kind === 'date') return z.raw ? { u: z.raw, b: 0, S: 0, nb: null, keep } : { u: z.u, b: z.base, S: z.S, nb: z.nb || null, keep };
-  if (p.kind === 'whole' || p.kind === 'dict') return { u: z.raw || z.u, b: z.raw ? 0 : z.base, S: 1, nb: (p.kind === 'whole' && keep && keep.nullBits) || null, keep };
-  return null; }
+function coldRef(id, c, kept) { const sh = shards.get(id); if (!sh || !sh.cold) return null; const z0 = sh.cold.z[c]; if (!z0 || z0.tb) return null;
+  const KS = kept && sh.cold.deep ? rowsOf(sh) : null; if (!KS) { const d = Object.getOwnPropertyDescriptor(sh.cols, c); if (d && 'value' in d) return null; }
+  const p = c < sh.plan.length ? sh.plan[c] : { kind: 'number' }, keep = sh.cold.keep[c] || null; let z = z0;   /* columns added to a compact shard are compact numbers */
+  if (!(p.kind === 'number' || p.kind === 'date' || p.kind === 'whole' || p.kind === 'dict')) return null;
+  if (KS && z0.dz && KEPTALL) { z = keptDeep(sh, c, KS); z.kept = 1; }   /* Save of a giant table: only the rows it saves (looked up by place among them, save.js keptRowsOf); all columns of the shard unpacked in one go */
+  else { if (z0.dz) z = Object.assign({}, z0, { u: deepU(sh, c, true) });   /* giant table: one column of this shard unpacked into a reused buffer */
+    if (KS) { z = keptZ(z, KS); z.kept = 1; } }   /* Save of a giant table: only the rows it saves (looked up by place among them, save.js keptRowsOf) */
+  let o;
+  if (p.kind === 'number' || p.kind === 'date') o = z.raw ? { u: z.raw, b: 0, S: 0, nb: null, keep } : { u: z.u, b: z.base, S: z.S, nb: z.nb || null, keep };
+  else o = { u: z.raw || z.u, b: z.raw ? 0 : z.base, S: 1, nb: (p.kind === 'whole' && keep && keep.nullBits) || null, keep };
+  if (KS) { o.kept = 1; if (p.kind === 'whole' && o.nb) o.nb = keptNB(o.nb, KS); }
+  return o; }
 self.__coldRef = coldRef;
+/* Giant tables (WebKitGTK closes a tab above 8 GB): once the compact columns of one helper pass DEEPF of its budget, each compact shard's whole-number arrays are packed again with
+   lfc-pack (100x taxi: 5.3 GB -> about 0.3 GB) and unpacked one column of one shard at a time when a step reads it. Never happens below that size (1x, 10x, 30x unchanged). #nodeep turns it off. */
+const NODEEP = /nodeep/.test((self.location && self.location.hash) || ''), DEEPF = +((/deepf=([\d.]+)/.exec((self.location && self.location.hash) || '') || [])[1] || 0.35); let deepMs = 0, DSCR = new Map(); const DEEPL = +((/deepl=(\d+)/.exec((self.location && self.location.hash) || '') || [])[1] || 1);
+async function deepShard(sh) {
+  const t0 = performance.now(), cols = Object.create(null), z = sh.cold.z, n = sh.n; let any = false;
+  for (let c = 0; c < sh.plan.length; c++) { const q = z[c]; if (q && q.u && !q.tb && !q.dz && n > 0) { cols['c' + c] = q.u; any = true; } }
+  if (!any) return; await LfcPack.init(); const piece = await LfcPack.packBlock(cols, { level: DEEPL, blockBytes: 4194304, share: false, numberTrial: false });
+  if (shards.get(sh.id) !== sh || !sh.cold || sh.cold.z !== z) return;
+  let freed = 0; for (const k in cols) { const c = +k.slice(1), q = z[c]; if (q.u !== cols[k]) continue; freed += q.u.byteLength; z[c] = Object.assign({}, q, { u: null, dz: 1, T: q.u.constructor }); }
+  sh.cold.deep = piece; sh.cold.bytes += piece.byteLength - freed; deepMs += performance.now() - t0;
+}
+function deepU(sh, c, scratch) {   /* column c of a deep shard as its compact whole numbers (the same values the compact form held) */
+  const z = sh.cold.z[c], n = sh.n, T = z.T; let u;
+  if (scratch) { const k = T.name, b = DSCR.get(k); u = b && b.length >= n ? b.subarray(0, n) : null; if (!u) { const nb = new T(Math.max(n, 65536)); DSCR.set(k, nb); u = nb.subarray(0, n); } } else u = new T(n);
+  const bl = LfcPack.unpackColumns(sh.cold.deep, { keys: ['c' + c] }); let o = 0; for (const b of bl) { u.set(b.cols['c' + c], o); o += b.n; }
+  return u;
+}
+function keptZ(z, rows) { const m = rows.length, o = Object.assign({}, z); if (z.raw) { const v = new Float64Array(m), x = z.raw; for (let i = 0; i < m; i++) v[i] = x[rows[i]]; o.raw = v; return o; }
+  const u = new z.u.constructor(m), x = z.u; for (let i = 0; i < m; i++) u[i] = x[rows[i]]; o.u = u; if (z.nb) o.nb = keptNB(z.nb, rows); return o; }
+const KD = new Map(), KEPTALL = /keptall/.test((self.location && self.location.hash) || '');   /* #keptall: 100x Save 24 s instead of 30 s but peak 8.18 GB instead of 7.6 (one run), so off */   /* Save: a deep shard's kept rows of every packed column, unpacked in one call; each column is handed out once */
+function keptDeep(sh, c, rows) { let e = KD.get(sh.id); if (!e || e.deep !== sh.cold.deep || e.rows !== rows) { e = { deep: sh.cold.deep, rows, cols: new Map() }; KD.set(sh.id, e); const z = sh.cold.z, keys = [];
+    for (let k = 0; k < z.length; k++) if (z[k] && z[k].dz) keys.push(k);
+    const m = rows.length, U = keys.map((k) => new z[k].T(m)); if (m) { const bl = LfcPack.unpackColumns(sh.cold.deep, { keys: keys.map((k) => 'c' + k) }); let off = 0, i = 0;
+      for (const b of bl) { const end = off + b.n, A = keys.map((k) => b.cols['c' + k]); const i0 = i; while (i < m && rows[i] < end) i++; for (let j = 0; j < keys.length; j++) { const a = A[j], u = U[j]; for (let q = i0; q < i; q++) u[q] = a[rows[q] - off]; } off = end; } }
+    keys.forEach((k, j) => e.cols.set(k, U[j])); }
+  const u = e.cols.get(c), q = sh.cold.z[c]; e.cols.delete(c); if (!e.cols.size) KD.delete(sh.id);
+  const o = Object.assign({}, q, { u: u || keptZ(Object.assign({}, q, { u: deepU(sh, c, true) }), rows).u }); if (q.nb) o.nb = keptNB(q.nb, rows); return o; }
+function keptNB(nb, rows) { const m = rows.length, o = new Uint8Array((m + 7) >> 3); for (let i = 0; i < m; i++) { const r = rows[i]; if ((nb[r >> 3] >> (r & 7)) & 1) o[i >> 3] |= 1 << (i & 7); } return o; }
+self.__keptRows = (id) => { const sh = shards.get(id); return sh && sh.cold && sh.cold.deep ? rowsOf(sh) : null; };
 function coldCol(sh, c) {
-  const p = sh.plan[c] || { kind: sh.kind[c] === 'text' ? 'text' : 'number' }, n = sh.n, z = sh.cold.z[c], keep = sh.cold.keep[c];
+  const p = sh.plan[c] || { kind: sh.kind[c] === 'text' ? 'text' : 'number' }, n = sh.n, keep = sh.cold.keep[c]; let z = sh.cold.z[c]; if (z.dz) z = Object.assign({}, z, { u: deepU(sh, c, true) });   /* the reused buffer is safe here: every kind below copies it */
   if (p.kind === 'number' || p.kind === 'date') return unpackF64(z, n);
   if (p.kind === 'whole') return Object.assign({}, keep, { v: unpackInt(z) });
   if (p.kind === 'dict') return Object.assign({}, keep, { codes: unpackInt(z) });
@@ -267,7 +306,8 @@ function uncold(sh) { for (let c = 0; c < sh.plan.length; c++) { const v = sh.co
 async function maybeCold() {
   while (coldBusy) await coldBusy; let done; coldBusy = new Promise((r) => { done = r; });
   try { let hot = 0, cold = 0; const hs = []; for (const sh of shards.values()) if (sh.lz) continue; else if (!sh.cold) { hot += shBytes(sh); hs.push(sh); } else cold += sh.cold.bytes;
-    for (const sh of hs) { if (hot + cold <= MEMB - LRUMAX) break; cold += sh.cold ? 0 : shBytes(sh) / 3.5; hot -= shBytes(sh); await coldShard(sh); } } finally { coldBusy = null; done(); }
+    for (const sh of hs) { if (hot + cold <= MEMB - LRUMAX) break; cold += sh.cold ? 0 : shBytes(sh) / 3.5; hot -= shBytes(sh); await coldShard(sh); }
+    if (!NODEEP && MEMB < Infinity) { let lc = 0; for (const sh of shards.values()) if (sh.cold && !sh.cold.deep) lc += sh.cold.bytes; if (lc > MEMB * DEEPF) for (const sh of [...shards.values()]) if (sh.cold && !sh.cold.deep) await deepShard(sh); } } finally { coldBusy = null; done(); }
 }
 function qview(sh) {   // lazy: a column that needs a copy (whole numbers with empties, dict as text, other dates) is built only when something reads it
   if (sh.q && sh.q.cols.length === sh.cols.length) return sh.q;
@@ -348,10 +388,10 @@ self.onmessage = async (ev) => {
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && spareW) { spareW = false; idle = false; }   // the spare's warm-up stops at its next gap
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
   } else if (m.t === 'parse' && m.lfc && m.lazy) {   // a saved LFCP file, lazily (#lazyopen): every shard holds only its row count and the plan until a step asks for a column (ensure)
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const F = m.file;
       let go; const gate = new Promise((r) => { go = r; });   /* reads wait for the plan: the coordinator's read of block 0 (plan and first page) goes first */
@@ -373,7 +413,7 @@ self.onmessage = async (ev) => {
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
     if (!/nogrow/.test(location.hash)) setTimeout(preGrow, 0);   /* a lazy open: room for the first summary is made now, while the first page shows (WebKitGTK spends 10-17 ms on each WebAssembly memory grow) */
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const R = await LfcPack.open(m.file); let next = m.groups.length ? R.columns(m.groups[0].g.blk, { text: 'bytes' }) : null;
       for (let k = 0; k < m.groups.length; k++) {
@@ -384,7 +424,7 @@ self.onmessage = async (ev) => {
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
     const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
     try {
@@ -431,7 +471,7 @@ self.onmessage = async (ev) => {
   } else if (m.t === 'end') {
     self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
     let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
@@ -805,7 +845,7 @@ function deriveCol(src, fn, name) {
   for (const sh of qshards.values()) { shardEp(); const n = sh.n, out = shards.get(sh.id).cold && !/noscratch/.test(location.hash) ? scratchF64(n) : new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
     const raw0 = shards.get(sh.id), rts = raw0.kind[c] === 'ts' && raw0.plan[c];   // any parsed date (ISO or not): derive from its value (UTC, as read), never from character positions
     if ((k === 'ts' || rts) && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) {
-      const xs = rts ? raw0.cols[c] : x, per = rts ? 1000 : 1000 / unitMs(tsUnit[c]), t = rts ? raw0.plan[c].fmt & 15 : 2, noTime = rts && (t === 1 || (t === 3 && !((raw0.plan[c].fmt >> 6) & 1)));
+      const zr = rts && raw0.cold && raw0.cold.deep ? coldRef(sh.id, c) : null, xs = zr ? zF64(zr, n) : rts ? raw0.cols[c] : x, per = rts ? 1000 : 1000 / unitMs(tsUnit[c]), t = rts ? raw0.plan[c].fmt & 15 : 2, noTime = rts && (t === 1 || (t === 3 && !((raw0.plan[c].fmt >> 6) & 1)));
       if (noTime && (fn === 'hour' || fn === 'minute')) out.fill(NaN);   // a date with no time of day has no hour
       else if (fn === 'hour') { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 3600) % 24) + 24) % 24; } }
       else if (fn === 'minute') { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 60) % 60) + 60) % 60; } }
@@ -887,7 +927,7 @@ function memPart() {
   const seen = new Set(), o = { cols: 0, view: 0, packed: 0, raw: 0, sel: 0, other: 0 };
   const add = (k, v, d) => { if (!v || d > 4) return; if (ArrayBuffer.isView(v)) { if (!seen.has(v.buffer)) { seen.add(v.buffer); o[k] += v.buffer.byteLength; } return; } if (v instanceof ArrayBuffer) { if (!seen.has(v)) { seen.add(v); o[k] += v.byteLength; } return; } if (typeof v === 'object') for (const key of Object.keys(v)) { const ds = Object.getOwnPropertyDescriptor(v, key); if (ds && 'value' in ds) add(k, ds.value, d + 1); } };
   for (const sh of shards.values()) { if (sh.cold) { o.cold = (o.cold || 0) + sh.cold.bytes; o.coldShards = (o.coldShards || 0) + 1; continue; } for (let c = 0; c < sh.cols.length; c++) { const k = 'c_' + (sh.plan[c] ? sh.plan[c].kind + (sh.plan[c].fmt ? sh.plan[c].fmt : '') : 'derived') + '_' + (headers[c] || c); if (o[k] == null) o[k] = 0; add('cols', sh.cols[c], 0); const vw = (v, d) => { if (!v || d > 3) return 0; if (ArrayBuffer.isView(v)) return v.byteLength; let t = 0; if (typeof v === 'object') for (const key of Object.keys(v)) if (key !== 'start' && key !== 'end') t += vw(v[key], d + 1); return t; }; o[k] += vw(sh.cols[c], 0); } if (sh.q) add('view', sh.q, 0); }
-  o.lru = lruBytes; o.coldMs = Math.round(coldMs) * 1048576; for (const v of packed.values()) add('packed', v, 0); for (const v of RAW.values()) add('raw', v, 0); for (const v of sel.values()) add('sel', v, 0);
+  o.lru = lruBytes; o.coldMs = Math.round(coldMs) * 1048576; o.deepMs = Math.round(deepMs) * 1048576; for (const sh of shards.values()) if (sh.cold && sh.cold.deep) { o.deep = (o.deep || 0) + sh.cold.deep.byteLength; } for (const v of packed.values()) add('packed', v, 0); for (const v of RAW.values()) add('raw', v, 0); for (const v of sel.values()) add('sel', v, 0);
   return o;
 }
 const opQ = []; let opRun = null;
