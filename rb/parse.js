@@ -106,7 +106,7 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
     if (!ne.length) { plan.push({ kind: 'text', fmt: 0 }); continue; }
     if (ne.every((v) => RE_WHOLE.test(v) && Math.abs(+v) <= 2147483647)) { plan.push({ kind: 'whole', fmt: 0 }); continue; }
     if (ne.every((v) => RE_FREE.test(v) && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: 0 }); continue; }
-    const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
+    const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/0+$/, '').replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
     const df = guessDate(ne); if (df) { plan.push({ kind: 'date', fmt: df }); continue; }
     const dist = new Set(vals).size; plan.push(dist <= 4096 && dist * 4 <= vals.length ? { kind: 'dict', fmt: 0 } : dist * 5 <= vals.length * 4 ? { kind: 'dict', fmt: 0, tryDict: 1 } : { kind: 'text', fmt: 0 });   // some repetition in the sample: try labels per range (a 64 KB sample is too small to judge a few thousand distinct values); a range with too many distinct values turns the column back to text
   }
