@@ -107,6 +107,10 @@ const RbSave = (() => {
   function sameBytes(x, y) { if (x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }
   function shortKey(b) { let k = b.length; for (let i = 0; i < b.length; i++) k = k * 256 + b[i]; return -1 - k; }
   function narrow(T, ids) { const v = NA(T, ids.length); for (let i = 0; i < ids.length; i++) v[i] = ids[i]; recycle(ids.buffer); return v; }
+  // a date-time column with a value before 1970 in the table: written as the dates' own text (each distinct value printed once), as the stored copy does
+  function tsTextCol(v, f) { const n = v.length, start = new Int32Array(n), end = new Int32Array(n), seen = new Map(), parts = []; let len = 0;
+    for (let r = 0; r < n; r++) { const x = v[r]; let at = seen.get(x); if (at === undefined) { const t = x !== x ? '' : self.RbParse.dateText(x, f); parts.push(t); at = [len, len + t.length]; len += t.length; seen.set(x, at); } start[r] = at[0]; end[r] = at[1]; }
+    return { bytes: new TextEncoder().encode(parts.join('')), start, end }; }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {}, ZP = /zprof/.test(self.location.hash), at = [];
     for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c];
       if (q0 instanceof Int32Array) { const v = NA(Int32Array, n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
@@ -118,7 +122,7 @@ const RbSave = (() => {
         const start = NA(Int32Array, n), end = NA(Int32Array, n); let s = 0; for (let i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; }
         const bytes = NA(Uint8Array, cap); for (const p of L) { const q = p.cols[c], QB = q.bytes; let x = 0; for (let j = 0; j < p.P.length; j++) { const l = q.len[j], d = start[p.P[j]]; if (l < 32) { for (let y = 0; y < l; y++) bytes[d + y] = QB[x + y]; } else bytes.set(QB.subarray(x, x + l), d); x += l; } }
         o[names[c]] = { bytes, start, end }; }
-      else { const v = NA(Float64Array, n); for (const p of L) sF64(v, p.cols[c], p.P); o[names[c]] = k === 'd' ? Object.assign({}, ts[c], { values: v }) : v; } }
+      else { const v = NA(Float64Array, n); for (const p of L) sF64(v, p.cols[c], p.P); o[names[c]] = k === 'd' ? (ts[c].text ? tsTextCol(v, ts[c].pfmt) : Object.assign({}, ts[c], { values: v })) : v; } }
     if (ZP) { at.push(Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ aprof: 1, me, ms: at.slice(1).map((t, i) => t - at[i]).join(' ') }) }); }
     return o;
   }
@@ -138,7 +142,7 @@ const RbSave = (() => {
   const early = [];
   function onAck(sid) { if (!job || job.sid !== sid) return; job.acks = (job.acks || 0) + 1; const w = job.wake; if (w) { job.wake = null; w(); } }
   function onPiece(p) { if (p.ack) { onAck(p.sid); return; } if (p.ret) { for (const b of p.ret) recycle(b); return; } if (!job || p.sid !== job.sid) { early.push(p); return; } let L = parts.get(p.b); if (!L) parts.set(p.b, L = []); L.push(p);
-    if (L.length === N) { parts.delete(p.b); const j = job; packing = packing.then(async () => { const t0 = performance.now(), z0 = globalThis.__ZT || 0; L.sort((x, y) => (x.from ?? 0) - (y.from ?? 0)); const o = assemble(L, j.names, j.kinds, j.ts); if (!NOPOOL) for (const p of L) { const bs = bufsOf(p.cols, [p.P.buffer]); if (p.from === me || p.from == null) bs.forEach(recycle); else if (ports[p.from]) ports[p.from].postMessage({ ret: bs }, bs); }   /* pieces in owner order, not arrival order: a batch's label table (and so the file) is the same on every run */ const t1 = performance.now(); let r; try { r = await LfcPack.packBlock(o, packOpts(j.opts, o)); if (!NOPOOL) bufsOf(o, []).forEach(recycle); if (/zprof/.test(self.location.hash)) { const t2 = performance.now(); fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, me, gs: j.GS, ge: j.GE, ps: performance.timeOrigin + t0, pe: performance.timeOrigin + t2, b: p.b, asm: Math.round(t1 - t0), pack: Math.round(t2 - t1), zstd: Math.round((globalThis.__ZT || 0) - z0) }) }); } } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } j.post({ t: 'svPacked', sid: j.sid, b: p.b, r }, [r.buffer]); for (const q of ports) if (q) q.postMessage({ ack: 1, sid: j.sid, b: p.b }); onAck(j.sid); if (++j.sent === j.mine && j.done) j.done(); }); } }
+    if (L.length === N) { parts.delete(p.b); const j = job; packing = packing.then(async () => { const t0 = performance.now(), z0 = globalThis.__ZT || 0; L.sort((x, y) => (x.from ?? 0) - (y.from ?? 0)); const o = assemble(L, j.names, j.kinds, j.ts); if (!NOPOOL) for (const p of L) { const bs = bufsOf(p.cols, [p.P.buffer]); if (p.from === me || p.from == null) bs.forEach(recycle); else if (ports[p.from]) ports[p.from].postMessage({ ret: bs }, bs); }   /* pieces in owner order, not arrival order: a batch's label table (and so the file) is the same on every run */ const t1 = performance.now(); let r; try { r = await LfcPack.packBlock(o, packOpts(j.opts, o)); if (!NOPOOL) bufsOf(o, []).forEach(recycle); if (/zprof/.test(self.location.hash)) { const t2 = performance.now(); fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, me, gs: j.GS, ge: j.GE, ps: performance.timeOrigin + t0, pe: performance.timeOrigin + t2, b: p.b, asm: Math.round(t1 - t0), pack: Math.round(t2 - t1), zstd: Math.round((globalThis.__ZT || 0) - z0) }) }); } } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } j.post({ t: 'svPacked', sid: j.sid, b: p.b, r }, [r.buffer]); for (const q of ports) if (q) q.postMessage({ ack: 1, sid: j.sid, b: p.b }); onAck(j.sid); if (++j.sent === j.mine && j.done) j.done(); }).catch((err) => { j.post({ t: 'svError', sid: j.sid, message: String(err && err.message || err) }); }); } }   /* a failed pack is a failed Save at once (it waited 30 s for a block that never came) */
   // idle warm-up after parsing: gather, assemble and pack real batches of this owner's own rows (makes Save's code hot; ~3 batches)
   async function warm(shards, names, opts, k = 3, raw) { const ids = [...shards.keys()]; if (!ids.length) return; const nc = names.length;
     for (let r = 0; r < k; r++) { const s = ids[r % ids.length], sh0 = shards.get(s), n = Math.min(sh0.n, self.__WN || BATCH), shv = new Int32Array(n).fill(s), row = new Int32Array(n), P = new Int32Array(n);
@@ -185,6 +189,6 @@ const RbSave = (() => {
     for (let a = 0; a < N; a++) for (let j = 0; j < P; j++) { const ch = new MessageChannel(); dp[a][j] = ch.port1; pk[j][a] = ch.port2; }
     owners.forEach((w, k) => w.postMessage({ t: 'svPorts', me: k, n: N, ports: pt[k], dports: P ? dp[k] : null }, pt[k].filter(Boolean).concat(dp[k])));
     for (let j = 0; j < P; j++) packers[j].postMessage({ t: 'svPorts', me: -1, n: N, ports: pk[j] }, pk[j]); }
-  return { BATCH, kindOf, ownerPorts, packerJob, ownerSave, warm, saveView, wirePorts, plans, gatherPart, assemble };
+  return { BATCH, tsTextCol, kindOf, ownerPorts, packerJob, ownerSave, warm, saveView, wirePorts, plans, gatherPart, assemble };
 })();
 if (typeof self !== 'undefined') self.RbSave = RbSave;
