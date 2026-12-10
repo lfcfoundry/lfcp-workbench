@@ -133,7 +133,7 @@ function lfcCols(b, cols, want) {
 /* Lazy open of a saved file (#lazyopen): a shard holds only its row count and the fixed plan; each column is read from the file (one block, only the keys asked) the first time a step needs it.
    The plan comes from block 0 (text kept as labels or as cells, date form) and the footer's number ranges over all blocks (whole numbers only when every block fits 32 bits), so every owner
    makes the same plan without asking the others. */
-let LZR = null, LZC = null, LZdrop = null, lzPlanRes = null, lzPlanEarly = null;
+let LZPRE = null; let LZR = null, LZC = null, LZdrop = null, lzPlanRes = null, lzPlanEarly = null;
 async function warmRead() {   /* a spare owner runs the saved-file read a few times on small made-up blocks, so the first real open does not pay for first-run code (Chromium taxi block 0: 27 ms cold, 5-10 ms warm) */
   await LfcPack.init(); const tx = (n, f) => { const parts = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let i = 0; i < n; i++) { const t = f(i); parts.push(t); st[i] = L; L += t.length; en[i] = L; } return { bytes: enc8.encode(parts.join('')), start: st, end: en }; };
   const meta = [{ name: 'a', type: 'integer' }, { name: 'b', type: 'number', decimals: 0, fmt: 2 }, { name: 'c', type: 'string' }, { name: 'd', type: 'date' }, { name: 'e', type: 'string' }, { name: 'f', type: 'number', decimals: 0, fmt: 0 }, { name: 'g', type: 'date' }, { name: 'h', type: 'integer' }, { name: 'i', type: 'number', decimals: 0, fmt: 0 }, { name: 'j', type: 'string' }];
@@ -165,18 +165,26 @@ function lzEager() { if (lzEg) return; lzEg = (async () => { const ids = [...sha
   while (busy || opQ.length) await new Promise((r) => setTimeout(r, 1)); await ensure([id], [c]); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzEg = null; }); }
 let lzBg = null;   /* at a quiet moment the rest of a lazily opened file is read, one shard at a time, stopping as soon as a step is asked for */
 function lzBackground() { if (lzBg || /nolzbg/.test(location.hash) || !anyLazy()) return; lzBg = (async () => { for (const sh of [...shards.values()]) { if (!idle) return; if (!sh.lz) continue; await ensure([sh.id], allCols()); if (MEMB < Infinity) await maybeCold(); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzBg = null; }); }
-async function lzRows(S, Rw) {   /* a page of a lazily read shard: only its rows are read from the file (a sorted page touches up to 60 blocks; reading them whole cost more than the sort) */
+async function lzRows(S, Rw, keys) {   /* a page of a lazily read shard: only its rows are read from the file (a sorted page touches up to 60 blocks; reading them whole cost more than the sort) */
   const by = new Map(); for (let i = 0; i < S.length; i++) { const sh = shards.get(S[i]); if (!sh || !sh.lz) continue; let l = by.get(S[i]); if (!l) by.set(S[i], (l = new Set())); l.add(Rw[i]); }
-  const few = new Map(); await Promise.all([...by].map(async ([id, set]) => { const sh = shards.get(id), pos = [...set].sort((a, b) => a - b), objs = await LZR.block(sh.lz.blk, { rows: pos }), cols = {};
-    for (const col of LZC) cols[col.name] = objs.map((o) => (o[col.name] === undefined ? null : o[col.name]));
+  const few = new Map(); await Promise.all([...by].map(async ([id, set]) => { const sh = shards.get(id), pos = [...set].sort((a, b) => a - b), objs = await LZR.block(sh.lz.blk, keys ? { rows: pos, keys } : { rows: pos }), cols = {};
+    for (const col of LZC) cols[col.name] = objs.map((o) => (o[col.name] === undefined ? null : o[col.name]));   /* keys: only those columns are decoded (the rest come back empty and are not shown) */
     const r = lfcCols({ n: pos.length, cols }, LZC, sh.plan); few.set(id, { sh: { n: pos.length, cols: r.out, plan: sh.plan }, at: new Map(pos.map((p, k) => [p, k])) }); }));
   return few;
 }
 const anyLazy = () => { for (const sh of shards.values()) if (sh.lz) return true; return false; };
 const allCols = () => headers.map((h, c) => c);
+/* Block ranges from the file's footer (zone maps, as the current app uses them): a number filter that every value of a not-yet-read block passes, or that none passes, is decided without reading the column (SEC file: the filter step read a whole column only to keep every row). 1 = all rows pass, 0 = none, -1 = read and test. #nozone = old way */
+function zoneVerdict(sh, filters) {
+  if (/nozone/.test(location.hash) || !sh || !sh.lz || !LZR || !filters.length) return -1; let all = true;
+  for (const [c, f] of filters) { if (sh.cols[c] !== undefined || !f || f.kind !== 'num') return -1; const p = sh.plan[c], op = f.op; if (!p || (p.kind !== 'whole' && p.kind !== 'number') || (op !== 'gt' && op !== 'gte' && op !== 'lt' && op !== 'lte') || typeof f.value !== 'number' || f.value !== f.value) return -1;
+    const z = LZR.zone(sh.lz.blk, headers[c]); if (!z || !(z.count > 0)) return -1; const s = LZC[c] && LZC[c].decimals ? 10 ** LZC[c].decimals : 1, lo = z.min / s, hi = z.max / s, v = f.value;
+    if (op === 'gt' ? hi <= v : op === 'gte' ? hi < v : op === 'lt' ? lo >= v : lo > v) return 0;
+    if (!(z.count === sh.n && (op === 'gt' ? lo > v : op === 'gte' ? lo >= v : op === 'lt' ? hi < v : hi <= v))) all = false; }
+  return all ? 1 : -1; }
 async function ensureFor(m) {   // the columns (and shards) a request reads
   if (!anyLazy()) return; const all = [...shards.keys()], ci = (n) => headers.indexOf(n), fc = (f) => (f || []).map((x) => x[0]);
-  if (m.op === 'filter') return ensure(all, fc(m.filters));
+  if (m.op === 'filter') return ensure(all.filter((id) => zoneVerdict(shards.get(id), m.filters) < 0), fc(m.filters));
   if (m.op === 'group') return ensure(all, [ci(m.key), m.key2 != null ? ci(m.key2) : -1, ...m.aggs.map((a) => (a.col != null ? ci(a.col) : -1)), ...fc(m.filters)]);
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
@@ -427,7 +435,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
         for (const g of gs) { if (g.off !== e || e - a >= 1048576) { piece(a, e); a = g.off; } e = g.off + g.len; } piece(a, e); }
       const ft = (o, n) => { for (const [o0, u] of m.foot || []) if (o >= o0 && o + n <= o0 + u.length) return Promise.resolve(u.subarray(o - o0, o - o0 + n)); return null; };
       const rd = (o, n) => { const f = ft(o, n); if (f) return f; if (cache) for (const c of cache) if (o >= c.a && o + n <= c.e) return c.u ? Promise.resolve(c.u.subarray(o - c.a, o - c.a + n)) : c.p.then((u) => u.subarray(o - c.a, o - c.a + n)); return F.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); }; rd.size = F.size;
-      const R = await LfcPack.open(rd); LZR = R; LZC = m.cols; LZdrop = () => { cache = null; };
+      const pre = LZPRE && LZPRE.name === F.name && LZPRE.size === F.size ? LZPRE : null; LZPRE = null; let R = null; if (pre) { pre.box.rd = rd; R = await pre.R.catch(() => null); } if (!R) R = await LfcPack.open(rd); LZR = R; LZC = m.cols; LZdrop = () => { cache = null; };
       const want = lzPlanEarly || await new Promise((r) => { lzPlanRes = r; }); lzPlanEarly = null; go();   /* the plan comes from the coordinator (block 0 and the footer's ranges) */
       plan = want.map((p) => Object.assign({}, p)); const p1 = performance.now();
       for (const { id, g } of m.groups) {   /* every shard, block 0's too, starts empty: the first page reads only its rows (lzRows) */
@@ -524,6 +532,9 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned' }); pump();
   } else if (m.t === 'lzplan') { if (lzPlanRes) { lzPlanRes(m.plan); lzPlanRes = null; } else lzPlanEarly = m.plan;
+  } else if (m.t === 'lzpre') {   // a save kept in this tab: its footer is read now, while idle; the open of that file uses it once (its later reads go through the open's own reader)
+    const F = m.file, foot = m.foot, box = { rd: null }; const rdp = (o, n) => { if (box.rd) return box.rd(o, n); for (const [o0, u] of foot) if (o >= o0 && o + n <= o0 + u.length) return Promise.resolve(u.subarray(o - o0, o - o0 + n)); return F.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); }; rdp.size = F.size;
+    LZPRE = { name: F.name, size: F.size, box, R: LfcPack.init().then(() => LfcPack.open(rdp)) }; LZPRE.R.catch(() => { LZPRE = null; });
   } else if (m.t === 'warm') { loadQ().catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => { if (plan || /nospairs/.test(location.hash)) return; spareW = idle = true; return warmPairs().finally(() => { if (spareW) idle = false; spareW = false; }); }).then(   /* a spare also compiles and runs the summary loops now (first summary in WebKitGTK paid 5-19 ms per helper for it) */() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
   } else if (m.t === 'nostore') { noStore = true; packed.clear();
   } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground(); }
@@ -583,7 +594,7 @@ function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell pass
 let MSK = null; const maskScratch = (n) => { if (!MSK || MSK.length < n) MSK = new Uint8Array(n); const m = MSK.subarray(0, n); m.fill(1); return m; };   /* one mask per helper, not one per shard */
 function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
-  for (const sh of qshards.values()) { shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
+  const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { const o = new Int32Array(zv ? sh.n : 0); for (let r = 0; r < o.length; r++) o[r] = r; sel.set(sh.id, o); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
@@ -817,7 +828,7 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
-  const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
+  const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
@@ -858,9 +869,17 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
       continue;
     }
     if (k === 'num' && countOnly) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
+    if (!/oldtextkey/.test(location.hash)) {   /* text keys into one flat array (key -> group number): no small array per group (grants file: 60,000 one-row groups); #oldtextkey = old way */
+      const W = 1 + A * 4; let whole = null; if (k === 'text' && kx.bytes.length < 1 << 27) { const s = utf.decode(kx.bytes); if (s.length === kx.bytes.length) whole = s; }   /* plain ASCII text: the shard's bytes become one string once, each key a slice of it (a decode per cell was most of the summary) */
+      for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = whole !== null ? whole.substring(kx.start[r], kx.end[r]) : cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
+        let gi = TK.ids.get(kv); if (gi === undefined) { gi = TK.keys.length; TK.ids.set(kv, gi); TK.keys.push(kv); if ((gi + 1) * W > TK.acc.length) { const a2 = new Float64Array(Math.max(4096 * W, TK.acc.length * 2)); a2.set(TK.acc); TK.acc = a2; } for (let q = 0; q < A; q++) { const fn = aggs[q].fn; if (fn === 'min') TK.acc[gi * W + 1 + q * 4] = Infinity; else if (fn === 'max') TK.acc[gi * W + 1 + q * 4] = -Infinity; } }
+        add(TK.acc, r, gi * W); }
+      continue; }
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
       let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); }
   }
+  if (TK.keys.length) { const W = 1 + A * 4; if (!map.size && !numMap.size && kc2 < 0) return { keys: TK.keys, flat: TK.acc.slice(0, TK.keys.length * W), W };
+    TK.keys.forEach((kv, gi) => { const g = TK.acc.subarray(gi * W, gi * W + W); const G = map.get(kv); if (!G) { map.set(kv, Float64Array.from(g)); return; } G[0] += g[0]; for (let q = 0; q < A; q++) { const s = 1 + q * 4, fn = aggs[q].fn; if (fn === 'min') G[s] = Math.min(G[s], g[s]); else if (fn === 'max') G[s] = Math.max(G[s], g[s]); else if (fn === 'rate') G[s] += g[s]; else if (decP(shards.values().next().value.plan[ac[q]] || null)) mergeDec(G, s, g, s, decP(shards.values().next().value.plan[ac[q]])); else { G[s] += g[s]; G[s + 1] += g[s + 1]; } } }); }
   for (const [v, cnt] of numMap) { const kv = v !== v ? '' : String(v); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 4); map.set(kv, g); } g[0] += cnt; }
   if (kc2 >= 0) { const W = 1 + A * 4; return { two: 1, n1: P1.names, n2: P2.names, a1: Int32Array.from(pa1), a2: Int32Array.from(pa2), flat: pairAcc.slice(0, pairN * W), W }; }   // label lists and pair numbers: the coordinator joins texts once per group
   const W = 1 + aggs.length * 4, flat = new Float64Array(map.size * W); let i = 0; for (const g of map.values()) { flat.set(g.length === W ? g : g.subarray(0, W), i * W); i++; }   // one buffer: a typed array per group is slow to send
@@ -973,7 +992,7 @@ async function runOp(m) {
   opT0 = performance.now(); opEp++; if (lruBytes > LRUMAX) trimLRU(null); busy++; try {
     if (!self.__matches) await loadQ();
     const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
-    if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k }; }
+    if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; }
     else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters, m.key2);
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
     else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
@@ -990,7 +1009,9 @@ async function runOp(m) {
     else if (m.op === 'pqwarm') { part = await pqWarm(); }
     else if (m.op === 'pqg') { part = pqGather(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'pqe') { part = await pqEncode(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
-    else if (m.op === 'rows') { const few = anyLazy() ? await lzRows(m.S, m.R) : null, out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = [], f = few && few.get(m.S[i]), fs = f ? f.sh : sh, fr = f ? f.at.get(r) : r; for (let c = 0; c < headers.length; c++) { if (c < sh.plan.length) row.push(RbParse.cellText(fs, sh.plan, c, fr)); else row.push(derivedText(sh, c, r)); } out.push(row); } part = { rows: out }; }
+    else if (m.op === 'rows') { if (m.sel) m.R = Int32Array.from(m.R, (x, i) => { const rs = rowsOf(shards.get(m.S[i])); return rs ? rs[x] : x; });   /* sel: R counts kept rows of the shard, not file rows */
+      const ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length;   /* a page that names its columns: only those are read and sent (the others are empty) */
+      const few = anyLazy() ? await lzRows(m.S, m.R, m.cols ? headers.slice(ca, Math.min(cb, LZC ? LZC.length : cb)) : null) : null, out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = [], f = few && few.get(m.S[i]), fs = f ? f.sh : sh, fr = f ? f.at.get(r) : r; for (let c = 0; c < headers.length; c++) { if (c < ca || c >= cb) row.push(''); else if (c < sh.plan.length) row.push(RbParse.cellText(fs, sh.plan, c, fr)); else row.push(derivedText(sh, c, r)); } out.push(row); } part = { rows: out, R: m.R }; }
     else if (m.op === 'packCols') { await LfcPack.init(); const r = await LfcPack.packBlock(m.cols, m.o); self.postMessage({ t: 'part', qid: m.qid, part: r }, [r.buffer]); return; }
     self.postMessage({ t: 'part', qid: m.qid, part });
   } catch (err) { self.postMessage({ t: 'part', qid: m.qid, error: String(err && err.message || err) }); } finally { busy--; lastOpMs = performance.now() - opT0; }

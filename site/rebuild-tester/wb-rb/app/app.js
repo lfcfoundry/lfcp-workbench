@@ -97,12 +97,15 @@
     let h = ''; for (const r of G.rows) { h += '<div class="gr">' + pad; for (let i = c0; i < c1; i++) h += '<div class="' + cls[i] + '">' + esc(r[i]) + '</div>'; h += '</div>'; } host.innerHTML = h;
     return first;
   }
+  // Wide tables (more than 24 columns): a page asks only for the columns in view and 8 more each side (an engine that ignores this sends them all); scrolling sideways past them reads the page again
+  function viewCols() { const nc = G.cols.length; if (nc <= 24) return null; const sc = $('gridscroll'), CW = colWidth(), c0 = Math.max(0, Math.floor(sc.scrollLeft / CW) - 1), c1 = Math.min(nc, Math.ceil((sc.scrollLeft + sc.clientWidth) / CW) + 1); return [Math.max(0, c0 - 8), Math.min(nc, c1 + 8)]; }
+  function colsHeld() { if (!G.cr) return true; const v = viewCols(); return !v || (v[0] + 8 >= G.cr[0] && v[1] - 8 <= G.cr[1]) || (G.cr[0] <= v[0] && G.cr[1] >= v[1]); }
   let winSeq = 0;   // the newest request wins: a slower, older reply (scrolling fast, or the worker busy) must not replace the rows for the place the person is now at
   async function loadWindow() {
     const sc = $('gridscroll'), first = Math.max(0, topIndex() - 10), mine = ++winSeq;
-    if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
-    const r = await call({ type: 'page', start: first, count: WINDOW }); if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
-    G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
+    if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length && colsHeld()) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
+    const cr = viewCols(); const r = await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {})); if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
+    G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
   function previewOpen(m) {
     Object.assign(G, { preview: true, cols: m.columns, filters: {}, sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
