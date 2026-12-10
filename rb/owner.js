@@ -196,7 +196,7 @@ function qmake(sh, c) {   /* the query view's copy of column c (whole numbers as
 /* Cold shards (tables bigger than memory): over the budget, a parsed shard is packed (lfc-pack, ~80x smaller on taxi) and its parsed columns dropped. A step that reads a column of a cold shard
    unpacks just that column; recently read columns stay up to half the budget, least recently used dropped first. Under the budget nothing changes. #membudget=MB (per helper) forces a budget. */
 let coldOn = false, opEp = 0, coldMs = 0, MEMB = Infinity, LRUMAX = Infinity, lruBytes = 0, coldBusy = null; const LRU = new Map();
-function setBudget(nOwners, giant) { const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : giant ? 300 * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }   /* giant: worker.js GIANT (WebKitGTK, file over about 2 GB) */
+let GIANTO = false; function setBudget(nOwners, giant) { GIANTO = !/nodirect/.test(location.hash) && (!!giant || /deepdirect/.test(location.hash)); const h = /membudget=(\d+)/.exec(location.hash); const nav = self.navigator || {}; const gb = Math.min(nav.deviceMemory || 8, 8); MEMB = h ? +h[1] * 1048576 : giant ? 300 * 1048576 : (gb * 0.6 * 1073741824) / Math.max(1, nOwners || 1); LRUMAX = MEMB / 4; }   /* giant: worker.js GIANT (WebKitGTK, file over about 2 GB) */
 const abytes = (v) => { if (!v) return 0; if (ArrayBuffer.isView(v)) return v.byteLength; let t = 0; if (typeof v === 'object') for (const k in v) { const x = v[k]; if (ArrayBuffer.isView(x)) t += x.byteLength; } return t; };
 function lazyCol(obj, c, key, compute, sid) {
   Object.defineProperty(obj, c, { configurable: true, enumerable: true,
@@ -238,6 +238,7 @@ function coldNew(raw, q, c) {   /* an added column of a compact shard is kept co
 }
 async function coldShard(sh) {
   const t0 = performance.now(), z = [], keep = [], n = sh.n; let bytes = 0;
+  if (GIANTO && n > 0) return coldDirect(sh, t0);
   for (let c = 0; c < sh.plan.length; c++) { const x = sh.cols[c], p = sh.plan[c];
     if (p.kind === 'number' || p.kind === 'date') z[c] = packF64(x);
     else if (p.kind === 'whole') { z[c] = packInt(x.v); keep[c] = Object.assign({}, x); delete keep[c].v; }
@@ -258,7 +259,7 @@ function coldRef(id, c, kept) { const sh = shards.get(id); if (!sh || !sh.cold) 
   if (!(p.kind === 'number' || p.kind === 'date' || p.kind === 'whole' || p.kind === 'dict')) return null;
   if (KS && z0.dz && KEPTALL) { z = keptDeep(sh, c, KS); z.kept = 1; }   /* Save of a giant table: only the rows it saves (looked up by place among them, save.js keptRowsOf); all columns of the shard unpacked in one go */
   else { if (z0.dz) z = Object.assign({}, z0, { u: deepU(sh, c, true) });   /* giant table: one column of this shard unpacked into a reused buffer */
-    if (KS) { z = keptZ(z, KS); z.kept = 1; } }   /* Save of a giant table: only the rows it saves (looked up by place among them, save.js keptRowsOf) */
+    if (KS) { z = keptZ(z, KS); z.kept = 1; if (z0.direct) { const q = packF64(z.u); z = q.raw ? { raw: q.raw, kept: 1 } : Object.assign(q, { kept: 1 }); } } }   /* direct squeeze: kept numbers narrowed again (8 bytes a row otherwise; 100x Save peak 7.7 GB) */   /* Save of a giant table: only the rows it saves (looked up by place among them, save.js keptRowsOf) */
   let o;
   if (p.kind === 'number' || p.kind === 'date') o = z.raw ? { u: z.raw, b: 0, S: 0, nb: null, keep } : { u: z.u, b: z.base, S: z.S, nb: z.nb || null, keep };
   else o = { u: z.raw || z.u, b: z.raw ? 0 : z.base, S: 1, nb: (p.kind === 'whole' && keep && keep.nullBits) || null, keep };
@@ -276,10 +277,26 @@ async function deepShard(sh) {
   let freed = 0; for (const k in cols) { const c = +k.slice(1), q = z[c]; if (q.u !== cols[k]) continue; freed += q.u.byteLength; z[c] = Object.assign({}, q, { u: null, dz: 1, T: q.u.constructor }); }
   sh.cold.deep = piece; sh.cold.bytes += piece.byteLength - freed; deepMs += performance.now() - t0;
 }
+/* Giant mode: a parsed shard is squeezed straight from its parsed columns (no narrow-number step first; 100x taxi read-in paid about 29 s per helper for that step).
+   Numbers and dates go as Float64 (lfc-pack finds the decimals itself), whole numbers and label codes as they are; text stays in the narrow form. A number column holding -0 keeps the narrow form (exact). */
+async function coldDirect(sh, t0) {
+  const z = [], keep = [], n = sh.n, cols = Object.create(null); let bytes = 0;
+  for (let c = 0; c < sh.plan.length; c++) { const x = sh.cols[c], p = sh.plan[c];
+    if (p.kind === 'number' || p.kind === 'date') { let nz = false; for (let r = 0; r < n; r++) if (x[r] === 0 && 1 / x[r] < 0) { nz = true; break; }
+      if (nz) z[c] = packF64(x); else { cols['c' + c] = x; z[c] = { dz: 1, direct: 1, T: Float64Array, base: 0, S: 0, nb: null }; } }
+    else if (p.kind === 'whole' || p.kind === 'dict') { const v = p.kind === 'whole' ? x.v : x.codes; cols['c' + c] = v; z[c] = { dz: 1, T: v.constructor, C: v.constructor, base: 0 }; keep[c] = Object.assign({}, x); delete keep[c][p.kind === 'whole' ? 'v' : 'codes']; }
+    else { z[c] = textZ(x, n); keep[c] = Object.assign({}, x); for (const f of ['bytes', 'off', 'start', 'end']) delete keep[c][f]; }
+    if (!z[c].dz) bytes += abytes(z[c].u || z[c].raw) + abytes(z[c].nb) + abytes(z[c].tb) + abytes(z[c].len); }
+  for (let c = 0; c < keep.length; c++) if (keep[c]) keep[c] = own(keep[c]);
+  await LfcPack.init(); const piece = await LfcPack.packBlock(cols, Object.assign({ level: DEEPL, blockBytes: 4194304, share: false, numberTrial: DEEPNT }, DEEPT && DEEPT !== 'none' ? { tier: DEEPT } : null));
+  deepMs += performance.now() - t0; if (shards.get(sh.id) !== sh) return;
+  sh.cold = { z, keep, bytes: bytes + piece.byteLength, deep: piece }; coldOn = true; sh.buf = null; sh.pc = null; sh.q = null;
+  for (let c = 0; c < sh.plan.length; c++) lazyCol(sh.cols, c, sh.id + ':' + c, () => coldCol(sh, c), sh.id);
+}
 function deepU(sh, c, scratch) {   /* column c of a deep shard as its compact whole numbers (the same values the compact form held) */
   const z = sh.cold.z[c], n = sh.n, T = z.T; let u;
   if (scratch) { const k = T.name, b = DSCR.get(k); u = b && b.length >= n ? b.subarray(0, n) : null; if (!u) { const nb = new T(Math.max(n, 65536)); DSCR.set(k, nb); u = nb.subarray(0, n); } } else u = new T(n);
-  const bl = LfcPack.unpackColumns(sh.cold.deep, { keys: ['c' + c] }); let o = 0; for (const b of bl) { u.set(b.cols['c' + c], o); o += b.n; }
+  const bl = LfcPack.unpackColumns(sh.cold.deep, z.direct ? { keys: ['c' + c], nulls: 'NaN' } : { keys: ['c' + c] }); let o = 0; for (const b of bl) { u.set(b.cols['c' + c], o); o += b.n; }
   return u;
 }
 function keptZ(z, rows) { const m = rows.length, o = Object.assign({}, z); if (z.raw) { const v = new Float64Array(m), x = z.raw; for (let i = 0; i < m; i++) v[i] = x[rows[i]]; o.raw = v; return o; }
@@ -295,7 +312,7 @@ function keptDeep(sh, c, rows) { let e = KD.get(sh.id); if (!e || e.deep !== sh.
 function keptNB(nb, rows) { const m = rows.length, o = new Uint8Array((m + 7) >> 3); for (let i = 0; i < m; i++) { const r = rows[i]; if ((nb[r >> 3] >> (r & 7)) & 1) o[i >> 3] |= 1 << (i & 7); } return o; }
 self.__keptRows = (id) => { const sh = shards.get(id); return sh && sh.cold && sh.cold.deep ? rowsOf(sh) : null; };
 function coldCol(sh, c) {
-  const p = sh.plan[c] || { kind: sh.kind[c] === 'text' ? 'text' : 'number' }, n = sh.n, keep = sh.cold.keep[c]; let z = sh.cold.z[c]; if (z.dz) z = Object.assign({}, z, { u: deepU(sh, c, true) });   /* the reused buffer is safe here: every kind below copies it */
+  const p = sh.plan[c] || { kind: sh.kind[c] === 'text' ? 'text' : 'number' }, n = sh.n, keep = sh.cold.keep[c]; let z = sh.cold.z[c]; if (z.direct) return deepU(sh, c, false); if (z.dz) z = Object.assign({}, z, { u: deepU(sh, c, true) });   /* the reused buffer is safe here: every kind below copies it */
   if (p.kind === 'number' || p.kind === 'date') return unpackF64(z, n);
   if (p.kind === 'whole') return Object.assign({}, keep, { v: unpackInt(z) });
   if (p.kind === 'dict') return Object.assign({}, keep, { codes: unpackInt(z) });
