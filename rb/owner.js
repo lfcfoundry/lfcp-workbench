@@ -421,15 +421,6 @@ async function saveWarmFake(mod) { if (headers) return; const R = 4096, W = ['RE
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
   const sh = { id: 0, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range: null, widened: [], q: null, enc: S.enc, hasHigh: false, bad: 0 }, tmp = new Map([[0, sh]]);
   const qm = { get: (id) => qview(tmp.get(id)), keys: () => tmp.keys(), values: function* () { for (const x of tmp.values()) yield qview(x); } };
-  const SWK = +((/swk(\d+)/.exec(location.hash) || [])[1] || (/Firefox\//.test((self.navigator && self.navigator.userAgent) || '') ? 7 : 15)),   /* Firefox: no number-column practice (Dec 10, 6 rounds: it made the taxi number sort 29.5 vs 23.5 ms; without it 23) */
-        SWN = +((/swn(\d+)/.exec(location.hash) || [])[1] || 2);   /* 2 passes (Dec 10, WebKitGTK 8 rounds: 4 passes slowed the e-commerce label filter in 2 of 4 runs; 1 pass slowed the SEC filter) */   /* test: which sort warm-ups run (1 text table, 2 Name, 4 Land, 8 Price) */
-  if (!headers && !/nosortwarm/.test(location.hash)) { const H = S.headers, keep = new Int32Array(n >> 3); for (let k = 0; k < keep.length; k++) keep[k] = k * 8;   /* Dec 10: the sort code runs on this made-up table too (page load, before a file is picked; nothing in between user steps):
-       the first real sort runs compiled code. Text (mostly distinct), label and number columns, both directions. #nosortwarm = off */
-    if (SWK & 1) { let t2 = 'Id,Org\n'; for (let i = 0; i < 2048; i++) t2 += i + ',Org ' + ((i * 7919) % 100003) + ' ' + W[i % 6] + ' Inc\n';   /* plus a mostly distinct plain-text column (names) */
-    const b2 = new TextEncoder().encode(t2), S2 = RbParse.sample(b2, true), r2 = PP.parseRange(b2.subarray(S2.hdrEnd), S2.plan, S2.delim, S2.enc), s2 = r2.shard, n2 = s2.n; for (let c = 0; c < s2.cols.length; c++) if (r2.plan[c].kind === 'text') { const x = s2.cols[c]; x.start = x.off.subarray(0, n2); x.end = x.off.subarray(1); }
-    const sh2 = { id: 0, r0: 0, n: n2, cols: s2.cols, kind: r2.plan.map((p) => QKIND[p.kind]), plan: r2.plan, meta: r2.meta, buf: s2.buf, range: null, widened: [], q: null, enc: S2.enc, hasHigh: false, bad: 0 }, keep2 = new Int32Array(n2 >> 2); for (let k = 0; k < keep2.length; k++) keep2[k] = k * 4;
-    headers = S2.headers; shards.set(0, sh2); sel.set(0, keep2); try { for (let k = 0; k < SWN; k++) for (const dir of ['asc', 'desc']) { sortPart(S2.headers[1], dir); SORTUQ = null; } if (/swlog/.test(location.hash)) console.log('sortwarm text kinds ' + sh2.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm text fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); SORTUQ = null; } }
-    headers = H; shards.set(0, sh); sel.set(0, keep); try { for (let k = 0; k < SWN; k++) for (const c of [1, 7, 4].filter((c) => SWK & (c === 1 ? 2 : c === 7 ? 4 : 8))) for (const dir of ['asc', 'desc']) { sortPart(H[c], dir); SORTUQ = null; } if (/swlog/.test(location.hash)) console.log('sortwarm ok ' + H.join('|') + ' kinds ' + sh.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); sh.q = null; SORTUQ = null; } }
   if (headers) return; self.__WN = 2048; try { await RbSave.warm(qm, S.headers, Object.assign({}, POPTS, { numberTrial: false }, /quick/.test(location.hash) ? { tier: 'quick' } : {}), 2, (id) => tmp.get(id)); } finally { self.__WN = 0; } }
 self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { const n = +((/ownwarm=(\d+)/.exec(location.hash) || [])[1] || 4096); const md = ev.data.mod; LfcPack.init().then(() => LfcPack.warmShared(n)).then(() => md && !/noownsave/.test(location.hash) ? saveWarmFake(md) : null).catch(() => {}); return; }
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
@@ -778,7 +769,7 @@ let labWarm = null;
 // Nothing here is kept: the real pass clears what it uses, and it runs whole between two pieces.
 /* #pwnow (test, Dec 10; OFF: it slowed other steps, taxi WebKitGTK whole job +21%) the summary loops warm right after this owner's parse, between the user's steps (a piece runs only while nothing is asked), not only at idle:
    WebKitGTK ran the first two-key count 5-7x slower than the second (grants 38 vs 6 ms, SEC 68 vs 10 ms, no pause between steps) */
-let PWN = false; const warmSoon = () => { if (!/pwnow/.test(location.hash) || !/nopwshare/.test(location.hash) || PWN) return; PWN = true; setTimeout(() => warmPairs().catch(() => {}).then(() => practiceSort()), 0); };
+let PWN = false; const warmSoon = () => { if (!/pwnow/.test(location.hash) || /pwshare/.test(location.hash) || PWN) return; PWN = true; setTimeout(() => warmPairs().catch(() => {}).then(() => practiceSort()), 0); };
 /* #psort (test): a practice sort on 128 rows of each piece, once, right after parse and only while nothing is asked: the sort code is then compiled when the user's first
    sort comes (WebKitGTK grants name sort: first 16 ms in the helper, a repeat 6 ms). The user's filter (sel) is put back as it was; nothing else is kept. */
 async function practiceSort() { if (!/psort/.test(location.hash) || !plan || anyLazy()) return; const kinds = ['text', 'dict'];
@@ -982,11 +973,7 @@ function rankIdx(rank, NB, sign) { const n = rank.length, cnt = new Int32Array(N
   const idx = new Int32Array(n); for (let q = 0; q < n; q++) { const r = rank[q]; idx[pos[r !== r ? NB : r]++] = q; } return idx; }
 /* text keys that repeat (distinct values at most a quarter of the rows): their strings and distinct set; mostly distinct text (grants names) keeps the old compare sort,
    which measured faster there in Firefox (and the coordinator's one global order of 60,000 names cost more than it saved). #uqall = always */
-function textSet(textKeys, n, all) { if (!all && n >= 1024 && !/uqall|nosample/.test(location.hash)) { const g = new Set(), st = n / 256; for (let k = 0; k < 256; k++) { const t = textKeys[Math.floor(k * st)]; g.add(t == null ? '' : t); } if (g.size >= 250) return null; }   /* 256 keys spread over the rows nearly all different: mostly distinct text, skip the full check (it cost 1-2 ms per helper on grants names; #nosample = always check) */
-  const T = new Array(n); for (let q = 0; q < n; q++) { const t = textKeys[q]; T[q] = t == null ? '' : t; } const u = new Set(T); return u.size * 4 <= n || /uqall/.test(location.hash) ? { T, u } : all ? { T, u, distinct: true } : null; }
-/* text sort keys (Dec 10): a text column whose bytes are all ASCII is decoded once with one native call, and each key is a slice of it (no decoder call per cell); #notb = per cell */
-const TB = !/notb/.test(location.hash), NATALL = /natall/.test(location.hash), utfFatal = new TextDecoder('utf-8', { fatal: true });
-const asciiText = (x) => { if (x._as !== undefined) return x._as; let s = null; try { const b = x.bytes; if (b.length < 268435456) { const t = utfFatal.decode(b); if (t.length === b.length) s = t; } } catch (e) {} return (x._as = s); };
+function textSet(textKeys, n) { const T = new Array(n); for (let q = 0; q < n; q++) { const t = textKeys[q]; T[q] = t == null ? '' : t; } const u = new Set(T); return u.size * 4 <= n || /uqall/.test(location.hash) ? { T, u } : null; }
 /* #catsort (test, Dec 10): each non-empty key becomes key + NUL + row number as two fixed 16-bit characters (counted down for Z to A, so ties stay in row order
    after the reverse); the browser's sort with no compare function then gives the same order as the compare sort (strings compare by UTF-16 units, NUL is the
    lowest unit, so a shorter key sorts first). Empty keys go last in row order. null when a key holds NUL. */
@@ -994,10 +981,10 @@ function catSort(textKeys, n, sign) { const A = [], E = []; for (let q = 0; q < 
   A.sort(); if (sign < 0) A.reverse(); const idx = new Int32Array(n); let i = 0; for (const s of A) { const L = s.length, k = (s.charCodeAt(L - 2) * 65536) + s.charCodeAt(L - 1); idx[i++] = sign > 0 ? k : 4294967295 - k; } for (const q of E) idx[i++] = q; return idx; }
 /* label/text ranks sorted (UQ): rows in order with their ranks as K. Kept apart from the number path so sortPart's key array stays one array (a reassigned key slowed
    the taxi number sort in Chromium, 50-57 vs 64-86 ms). Big pieces reorder in place, as the number path does. */
-function gatherSorted(key, sid, row, idx, spare, n, text = null) { const ipm = /sortinplace=(\d+)/.exec(location.hash), inPlace = n > (ipm ? +ipm[1] : 4000000);
-  if (!inPlace) { const K = new Float64Array(n), S = new Int32Array(n), R = new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; } return { K, S, R, text }; }
+function gatherSorted(key, sid, row, idx, spare, n) { const ipm = /sortinplace=(\d+)/.exec(location.hash), inPlace = n > (ipm ? +ipm[1] : 4000000);
+  if (!inPlace) { const K = new Float64Array(n), S = new Int32Array(n), R = new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; } return { K, S, R, text: null }; }
   for (let q = 0; q < n; q++) { let j = idx[q]; if (j < 0 || j === q) continue; const k0 = key[q], s0 = sid[q], r0 = row[q]; let d = q; while (j !== q) { key[d] = key[j]; sid[d] = sid[j]; row[d] = row[j]; idx[d] = ~j; d = j; j = idx[d]; } key[d] = k0; sid[d] = s0; row[d] = r0; idx[d] = ~q; }
-  return { K: key, S: sid, R: row, text }; }
+  return { K: key, S: sid, R: row, text: null }; }
 let SORTUQ = null; const rankFor = (ds, used, at) => { const a = new Float64Array(ds.length); for (let k = 0; k < a.length; k++) if (!used || used[k]) a[k] = at.get(ds[k]); return a; };
 /* Dec 10: text and label sorts run in their own function; number and file-order sorts run the unchanged earlier function (one bigger function made the
    taxi number sort slower in Chromium, 43.5-48 vs 50.5-55.5 ms over 8 rounds) */
@@ -1019,17 +1006,16 @@ function sortPartText(col, dir) {   // this owner's kept rows, sorted: keys + (s
     if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
     if (rk === 'dict' && UQ) { const ub = usedBy.get(id), cd = raw.cols[c].codes, rr = rankFor(ub.str, ub.used, rankOf); for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; rank[i] = rr[cd[r]]; } continue; }
     if (rk === 'dict') { const ds = dictStr(raw.cols[c]), cd = raw.cols[c].codes, tk = textKeys ||= new Array(n), rr = rankOf ? rankFor(ds, (usedBy.get(id) || {}).used, rankOf) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; const k = cd[r]; tk[i] = ds[k]; if (rr) rank[i] = rr[k]; } continue; }
-    const x = sh.cols[c], tk = sh.kind[c] === 'text', AS = tk && TB ? asciiText(x) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = AS ? AS.substring(x.start[r], x.end[r]) : cellText(x, r); else key[i] = x[r]; } }
+    const x = sh.cols[c], tk = sh.kind[c] === 'text'; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = cellText(x, r); else key[i] = x[r]; } }
   const sign = dir === 'desc' ? -1 : 1; let idx, spare = null, TS = null;   /* spare: the radix sort's two key-word arrays, reused for the shard and row lists */
   if (dir === 'none') idx = null;
   else if (UQ) idx = rankIdx(rank, UQ.length, sign);
   else if (!textKeys) { let hl; [idx, ...hl] = radixIdx(key, sign); spare = hl; }
   else if (rank) { let hl; [idx, ...hl] = radixIdx(rank, sign); spare = hl; }
-  else if (!/nonatsort/.test(location.hash) && (TS = textSet(textKeys, n, NATALL))) {   /* text (Dec 10): the browser's own sort of the distinct strings (same order as <), then rows placed by rank, ties in file order;
+  else if (!/nonatsort/.test(location.hash) && (TS = textSet(textKeys, n))) {   /* text (Dec 10): the browser's own sort of the distinct strings (same order as <), then rows placed by rank, ties in file order;
        no JavaScript compare per pair (grants sort by name: 5-6 ms per helper). The sorted distinct strings go to the coordinator as uq with a rank per row. #nonatsort = old */
     const T = TS.T, U = Array.from(TS.u).sort(); if (U.length && U[0] === '') U.shift(); const NU = U.length, at = new Map(); for (let j = 0; j < NU; j++) at.set(U[j], j);
     rank = new Float64Array(n); for (let q = 0; q < n; q++) { const t = T[q]; rank[q] = t ? at.get(t) : NaN; } idx = rankIdx(rank, NU, sign);
-    if (TS.distinct) { const text = Array.from(idx, (j) => T[j]); textKeys = null; return gatherSorted(new Float64Array(n), sid, row, idx, null, n, text); }   /* mostly distinct (#natall): rows go back with their strings, as before */
     UQ = U; }
   else if (/catsort/.test(location.hash) && n < 2147483647 && (idx = catSort(textKeys, n, sign))) {}   /* test: text + row number in one string, the browser's own sort with no compare function */
   else { idx = new Int32Array(n); for (let q = 0; q < n; q++) idx[q] = q; const A = Array.from(idx); A.sort((a, b) => { const x = textKeys[a] ?? '', y = textKeys[b] ?? ''; if (!x !== !y) return x ? -1 : 1; return (x < y ? -sign : x > y ? sign : 0) || a - b; }); idx = Int32Array.from(A); }
