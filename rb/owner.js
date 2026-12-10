@@ -165,10 +165,10 @@ function lzEager() { if (lzEg) return; lzEg = (async () => { const ids = [...sha
   while (busy || opQ.length) await new Promise((r) => setTimeout(r, 1)); await ensure([id], [c]); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzEg = null; }); }
 let lzBg = null;   /* at a quiet moment the rest of a lazily opened file is read, one shard at a time, stopping as soon as a step is asked for */
 function lzBackground() { if (lzBg || /nolzbg/.test(location.hash) || !anyLazy()) return; lzBg = (async () => { for (const sh of [...shards.values()]) { if (!idle) return; if (!sh.lz) continue; await ensure([sh.id], allCols()); if (MEMB < Infinity) await maybeCold(); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzBg = null; }); }
-async function lzRows(S, Rw) {   /* a page of a lazily read shard: only its rows are read from the file (a sorted page touches up to 60 blocks; reading them whole cost more than the sort) */
+async function lzRows(S, Rw, keys) {   /* a page of a lazily read shard: only its rows are read from the file (a sorted page touches up to 60 blocks; reading them whole cost more than the sort) */
   const by = new Map(); for (let i = 0; i < S.length; i++) { const sh = shards.get(S[i]); if (!sh || !sh.lz) continue; let l = by.get(S[i]); if (!l) by.set(S[i], (l = new Set())); l.add(Rw[i]); }
-  const few = new Map(); await Promise.all([...by].map(async ([id, set]) => { const sh = shards.get(id), pos = [...set].sort((a, b) => a - b), objs = await LZR.block(sh.lz.blk, { rows: pos }), cols = {};
-    for (const col of LZC) cols[col.name] = objs.map((o) => (o[col.name] === undefined ? null : o[col.name]));
+  const few = new Map(); await Promise.all([...by].map(async ([id, set]) => { const sh = shards.get(id), pos = [...set].sort((a, b) => a - b), objs = await LZR.block(sh.lz.blk, keys ? { rows: pos, keys } : { rows: pos }), cols = {};
+    for (const col of LZC) cols[col.name] = objs.map((o) => (o[col.name] === undefined ? null : o[col.name]));   /* keys: only those columns are decoded (the rest come back empty and are not shown) */
     const r = lfcCols({ n: pos.length, cols }, LZC, sh.plan); few.set(id, { sh: { n: pos.length, cols: r.out, plan: sh.plan }, at: new Map(pos.map((p, k) => [p, k])) }); }));
   return few;
 }
@@ -1010,7 +1010,8 @@ async function runOp(m) {
     else if (m.op === 'pqg') { part = pqGather(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'pqe') { part = await pqEncode(m); const tr = part.tr; delete part.tr; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'rows') { if (m.sel) m.R = Int32Array.from(m.R, (x, i) => { const rs = rowsOf(shards.get(m.S[i])); return rs ? rs[x] : x; });   /* sel: R counts kept rows of the shard, not file rows */
-      const few = anyLazy() ? await lzRows(m.S, m.R) : null, out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = [], f = few && few.get(m.S[i]), fs = f ? f.sh : sh, fr = f ? f.at.get(r) : r; for (let c = 0; c < headers.length; c++) { if (c < sh.plan.length) row.push(RbParse.cellText(fs, sh.plan, c, fr)); else row.push(derivedText(sh, c, r)); } out.push(row); } part = { rows: out, R: m.R }; }
+      const ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length;   /* a page that names its columns: only those are read and sent (the others are empty) */
+      const few = anyLazy() ? await lzRows(m.S, m.R, m.cols ? headers.slice(ca, Math.min(cb, LZC ? LZC.length : cb)) : null) : null, out = []; for (let i = 0; i < m.S.length; i++) { const sh = shards.get(m.S[i]), r = m.R[i], row = [], f = few && few.get(m.S[i]), fs = f ? f.sh : sh, fr = f ? f.at.get(r) : r; for (let c = 0; c < headers.length; c++) { if (c < ca || c >= cb) row.push(''); else if (c < sh.plan.length) row.push(RbParse.cellText(fs, sh.plan, c, fr)); else row.push(derivedText(sh, c, r)); } out.push(row); } part = { rows: out, R: m.R }; }
     else if (m.op === 'packCols') { await LfcPack.init(); const r = await LfcPack.packBlock(m.cols, m.o); self.postMessage({ t: 'part', qid: m.qid, part: r }, [r.buffer]); return; }
     self.postMessage({ t: 'part', qid: m.qid, part });
   } catch (err) { self.postMessage({ t: 'part', qid: m.qid, error: String(err && err.message || err) }); } finally { busy--; lastOpMs = performance.now() - opT0; }

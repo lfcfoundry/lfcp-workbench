@@ -432,6 +432,7 @@ async function saveView(packer, parts) {
 }
 // Grid rows: the view's rows [start, start+count) as cell text, with their 1-based row numbers in the file.
 let fileOrd = null, selCnt = null;   /* kept rows per shard after the last filter: a page of the filtered view in file order is found from these counts, without the whole order (#oldford = old way) */
+let PAGECOLS = null;   /* (page requests that name the columns on screen) helpers read and send only those cells; #noviscols = every cell */
 async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter and sort applied), as the page shows them, and their file row numbers
   const tot = totalRows(), base = []; let acc = 0; for (let i = 0; i < shardRows.length; i++) { base.push(acc); acc += shardRows[i]; }
   let S, R, O;
@@ -439,7 +440,7 @@ async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter a
     let acc = 0, sh = 0; for (let i = 0; i < k; i++) { const g = a + i; while (sh < selCnt.length && acc + selCnt[sh] <= g) { acc += selCnt[sh]; sh++; } s[i] = sh; I[i] = g - acc; }
     const b0ok = typeof B0 !== 'undefined' && B0 && lzOpen && !/nob0rows/.test(location.hash) && shardRows[0] === B0.n && selCnt[0] === B0.n && headers.length === B0.cols.length;
     const per = owners.map(() => []); for (let i = 0; i < k; i++) { if (b0ok && s[i] === 0) { const o = earlyFromCols(B0.b, B0.cols, I[i], I[i] + 1)[0]; rows[i] = B0.cols.map((c) => earlyCell(c, o[c.name])); rr[i] = I[i]; } else per[shardOwner[s[i]]].push(i); }
-    await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const p = await ask(o, { op: 'rows', S: Int32Array.from(per[o], (i) => s[i]), R: Int32Array.from(per[o], (i) => I[i]), sel: true }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; rr[i] = p.R[j]; }); }));
+    await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const p = await ask(o, { op: 'rows', cols: PAGECOLS || undefined, S: Int32Array.from(per[o], (i) => s[i]), R: Int32Array.from(per[o], (i) => I[i]), sel: true }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; rr[i] = p.R[j]; }); }));
     return { a, n, rows, numbers: () => Array.from({ length: k }, (_, i) => base[s[i]] + rr[i] + 1) }; }
   if (order && !order.range) ({ O, S, R } = order); else if (!order && filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
   const n = order || filtered ? viewCount : tot, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a); if (order && order.need) order.need(b); if (order && order.range) { const w = order.range(a, b); S = w.S; R = w.R; a0 = -a; }
@@ -449,10 +450,10 @@ async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter a
   const per = owners.map(() => []); for (let i = 0; i < k; i++) per[shardOwner[s[i]]].push(i);
   const rows = new Array(k);
   if (B0 && lzOpen && !/nob0rows/.test(location.hash) && shardRows[0] === B0.n && headers.length === B0.cols.length) for (const pl of per) { const keep = []; for (const i of pl) if (s[i] === 0) { const o = earlyFromCols(B0.b, B0.cols, r[i], r[i] + 1)[0]; rows[i] = B0.cols.map((c) => earlyCell(c, o[c.name])); } else keep.push(i); pl.length = 0; pl.push(...keep); }
-  await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const S1 = Int32Array.from(per[o], (i) => s[i]), R1 = Int32Array.from(per[o], (i) => r[i]); const p = await ask(o, { op: 'rows', S: S1, R: R1 }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; }); }));
+  await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const S1 = Int32Array.from(per[o], (i) => s[i]), R1 = Int32Array.from(per[o], (i) => r[i]); const p = await ask(o, { op: 'rows', cols: PAGECOLS || undefined, S: S1, R: R1 }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; }); }));
   return { a, n, rows, numbers: () => Array.from({ length: k }, (_, i) => base[s[i]] + r[i] + 1) };
 }
-async function doPage(m) { const v = await viewSlice(m.start, m.count); send('paged', m.id, { start: v.a, rows: v.rows, numbers: v.numbers() }); }
+async function doPage(m) { const nc = headers ? headers.length : 0, vc = !/noviscols/.test(location.hash) && Array.isArray(m.cols) && m.cols.length === 2 && nc ? [Math.max(0, m.cols[0] | 0), Math.min(nc, m.cols[1] | 0)] : null; PAGECOLS = vc && vc[1] > vc[0] && vc[1] - vc[0] < nc ? vc : null; let v; try { v = await viewSlice(m.start, m.count); } finally { PAGECOLS = null; } send('paged', m.id, { start: v.a, rows: v.rows, numbers: v.numbers() }); }
 // Parquet of the rows now shown, written by the owners (rb/pqw.js): a row group per shard in file order; a sorted view is not built yet
 let pqwP = null;
 async function doExportParquet(m) {
