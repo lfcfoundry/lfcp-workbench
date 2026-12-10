@@ -266,12 +266,12 @@ function coldRef(id, c, kept) { const sh = shards.get(id); if (!sh || !sh.cold) 
   return o; }
 self.__coldRef = coldRef;
 /* Giant tables (WebKitGTK closes a tab above 8 GB): once the compact columns of one helper pass DEEPF of its budget, each compact shard's whole-number arrays are packed again with
-   lfc-pack (100x taxi: 5.3 GB -> about 0.3 GB) and unpacked one column of one shard at a time when a step reads it. Never happens below that size (1x, 10x, 30x unchanged). #nodeep turns it off. */
-const NODEEP = /nodeep/.test((self.location && self.location.hash) || ''), DEEPF = +((/deepf=([\d.]+)/.exec((self.location && self.location.hash) || '') || [])[1] || 0.35); let deepMs = 0, DSCR = new Map(); const DEEPL = +((/deepl=(\d+)/.exec((self.location && self.location.hash) || '') || [])[1] || 1);
+   lfc-pack (tier 'save', numberTrial on: 100x taxi set-aside 5.3 GB -> 1.3 GB, peak 7.7 -> 7.0 GB; #deeptier=none, #nodeepnt) and unpacked one column of one shard at a time when a step reads it. Never happens below that size (1x, 10x, 30x unchanged). #nodeep turns it off. */
+const NODEEP = /nodeep/.test((self.location && self.location.hash) || ''), DEEPF = +((/deepf=([\d.]+)/.exec((self.location && self.location.hash) || '') || [])[1] || 0.35); let deepMs = 0, DSCR = new Map(); const DEEPNT = !/nodeepnt/.test((self.location && self.location.hash) || ''), DEEPT = (/deeptier=(\w+)/.exec((self.location && self.location.hash) || '') || [])[1] || 'save', DEEPL = +((/deepl=(\d+)/.exec((self.location && self.location.hash) || '') || [])[1] || 1);
 async function deepShard(sh) {
   const t0 = performance.now(), cols = Object.create(null), z = sh.cold.z, n = sh.n; let any = false;
   for (let c = 0; c < sh.plan.length; c++) { const q = z[c]; if (q && q.u && !q.tb && !q.dz && n > 0) { cols['c' + c] = q.u; any = true; } }
-  if (!any) return; await LfcPack.init(); const piece = await LfcPack.packBlock(cols, { level: DEEPL, blockBytes: 4194304, share: false, numberTrial: false });
+  if (!any) return; await LfcPack.init(); const piece = await LfcPack.packBlock(cols, Object.assign({ level: DEEPL, blockBytes: 4194304, share: false, numberTrial: DEEPNT }, DEEPT && DEEPT !== 'none' ? { tier: DEEPT } : null));
   if (shards.get(sh.id) !== sh || !sh.cold || sh.cold.z !== z) return;
   let freed = 0; for (const k in cols) { const c = +k.slice(1), q = z[c]; if (q.u !== cols[k]) continue; freed += q.u.byteLength; z[c] = Object.assign({}, q, { u: null, dz: 1, T: q.u.constructor }); }
   sh.cold.deep = piece; sh.cold.bytes += piece.byteLength - freed; deepMs += performance.now() - t0;
