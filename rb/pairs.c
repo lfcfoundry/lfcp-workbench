@@ -46,3 +46,7 @@ void agg(const int *g, int m, const unsigned char *mask, const double *vf, const
     a[1] += 1;
   }
 }
+// Whole-number key without empty cells (Dec 10): lowest and highest value (lh[0], lh[1]); then which values are present, as offsets from lo in order (ks), returns how many.
+// seen must hold R = hi - lo + 1 zero bytes. Same answer as the JavaScript passes in keyCodes; JavaScript only names the present values.
+void wrange(const int *v, int m, int *lh) { int lo = 2147483647, hi = -2147483647 - 1; for (int r = 0; r < m; r++) { int y = v[r]; if (y < lo) lo = y; if (y > hi) hi = y; } lh[0] = lo; lh[1] = hi; }
+int wseen(const int *v, int m, int lo, u8 *seen, int R, int *ks) { for (int r = 0; r < m; r++) seen[(u32)(v[r] - lo)] = 1; int n = 0; for (int k = 0; k < R; k++) if (seen[k]) ks[n++] = k; return n; }
