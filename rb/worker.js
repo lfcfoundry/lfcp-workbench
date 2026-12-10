@@ -297,6 +297,12 @@ function localPart(m, aggs) {   // the owners' two-key answer, made here in one 
   vals.forEach((y, q) => { if (y) X.agg(pG, n, 0, y.p, 0, 0, ops[q], pAcc, W, 1 + q * 2); });
   const cnt = new Int32Array(buf, pCnt, G), gk = new Int32Array(buf, pGk, G), a1 = new Int32Array(G), a2 = new Int32Array(G); for (let gi = 0; gi < G; gi++) { acc[gi * W] = cnt[gi]; const k = gk[gi]; a1[gi] = (k / N2) | 0; a2[gi] = k - a1[gi] * N2; }
   return { a1, a2, flat: acc.slice(0, G * W), C1: K1.ids, C2: K2.ids }; }
+function topN(a, cmp, k) {   // the first k of a in cmp order, sorted: a bounded heap when a is much longer than k (60,000 one-row groups: 25-32 ms of sorting in WebKitGTK); #notopn = sort all
+  if (a.length <= k * 3 || /notopn/.test(location.hash)) return a.sort(cmp).slice(0, k);
+  const h = a.slice(0, k).sort((x, y) => cmp(y, x));   // h[0] is the worst kept
+  const down = () => { let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let w = i; if (l < k && cmp(h[l], h[w]) > 0) w = l; if (r < k && cmp(h[r], h[w]) > 0) w = r; if (w === i) return; const t = h[i]; h[i] = h[w]; h[w] = t; i = w; } };
+  for (let i = k; i < a.length; i++) { const x = a[i]; if (cmp(x, h[0]) < 0) { h[0] = x; down(); } }
+  return h.sort(cmp); }
 async function doGroup(m) {
   const t0 = performance.now(); const usesDerived = [m.key, ...(m.key2 ? [m.key2] : []), ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.key2 || null, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = /nogcache/.test(location.hash) || m.practice ? null : groupCache.get(ck); if (hit) { lastGroup = hit.lg; return send('grouped', m.id, Object.assign({}, hit.res, { ms: Math.round(performance.now() - t0) })); } const aggs = m.aggs || [{ fn: 'count' }];
   const { out } = await filtersOf(m.filters || {});
@@ -304,7 +310,7 @@ async function doGroup(m) {
   const lp = !m.practice && LOC && LOC.gen === importGen && m.key2 && !(out && out.length) && !usesDerived ? localPart(m, aggs) : null; if (lp) { C1 = lp.C1; C2 = lp.C2; }
   const ps = lp ? [] : await Promise.all(owners.map((w, o) => ask(o, { op: 'group', key: m.key, key2: m.key2 || undefined, aggs, filters: out }).then((p) => { GL[o] = p.two ? [p.n1.map((t) => lab(C1, t)), p.n2.map((t) => lab(C2, t))] : null; return p; }))); const map = new Map();
   if (!m.key2 && ps.some((p) => p.two) && !ps.every((p) => p.two)) ps.forEach((p, pi) => { if (p.two) { ps[pi] = { keys: Array.from(p.a1, (i) => p.n1[i]), flat: p.flat, W: p.W }; GL[pi] = null; } });   // one key, some owners answered with texts: all go the text way
-  const at2 = new Map(), K2 = []; let F2 = null;   // two keys: owners send label lists and pair numbers; texts are joined once per group here
+  const at2 = new Map(), at1 = new Map(), K2 = []; let F2 = null;   // two keys: owners send label lists and pair numbers; texts are joined once per group here
   const NC2 = C2.size, tab = !lp && ps.some((p) => p.two) && C1.size * NC2 <= 1 << 22 ? new Int32Array(C1.size * NC2).fill(-1) : null;   // labels first: then pairs merge through one table
   let K1 = null, K2b = null, NK = 0;   // two keys through the table: the join runs in WebAssembly (rb/pairs.c merge), and the joined key texts are made only for rows that are shown or saved
   if (lp) { K1 = lp.a1; K2b = lp.a2; F2 = lp.flat; NK = lp.a1.length; }
@@ -321,6 +327,11 @@ async function doGroup(m) {
         if (o === undefined) { o = K2.length; in1.set(y2, o); K2.push(p.n1[p.a1[i]] + '\u0000' + p.n2[p.a2[i]]); if (!F2 || (o + 1) * W > F2.length) { const a2 = new Float64Array(Math.max(4096, (o + 1) * W * 2)); if (F2) a2.set(F2); F2 = a2; } for (let k = 0; k < W; k++) F2[o * W + k] = p.flat[b + k]; continue; }
         o *= W; F2[o] += p.flat[b]; for (let q = 0; q < aggs.length; q++) { const s = 1 + q * 2, fn = aggs[q].fn; if (fn === 'min') F2[o + s] = Math.min(F2[o + s], p.flat[b + s]); else if (fn === 'max') F2[o + s] = Math.max(F2[o + s], p.flat[b + s]); else { F2[o + s] += p.flat[b + s]; F2[o + s + 1] += p.flat[b + s + 1]; } } }
       continue; }
+    if (!/oldjoin/.test(location.hash)) { const K = p.keys, fl = p.flat, PW = p.W, NA = aggs.length, W = 1 + NA * 2, OP = Int8Array.from(aggs, (a) => (a.fn === 'min' ? 1 : a.fn === 'max' ? 2 : 0));   // text keys: one number per key and totals in the flat F2 (no small array per group: 60,000 one-row groups took 53-59 ms here in WebKitGTK); #oldjoin = old way
+      for (let i = 0; i < K.length; i++) { const k = K[i], v = fl ? fl.subarray(i * PW, i * PW + PW) : p.vals[i]; let o = at1.get(k);
+        if (o === undefined) { o = K2.length; at1.set(k, o); K2.push(k); if (!F2 || (o + 1) * W > F2.length) { const a2 = new Float64Array(Math.max(4096, (o + 1) * W * 2)); if (F2) a2.set(F2); F2 = a2; } for (let w = 0; w < W; w++) F2[o * W + w] = v[w]; continue; }
+        o *= W; F2[o] += v[0]; for (let q = 0; q < NA; q++) { const s = 1 + q * 2, op = OP[q]; if (op === 1) { if (v[s] < F2[o + s]) F2[o + s] = v[s]; } else if (op === 2) { if (v[s] > F2[o + s]) F2[o + s] = v[s]; } else { F2[o + s] += v[s]; F2[o + s + 1] += v[s + 1]; } } }
+      continue; }
     { const K = p.keys, fl = p.flat, PW = p.W, NA = aggs.length, OP = Int8Array.from(aggs, (a) => (a.fn === 'min' ? 1 : a.fn === 'max' ? 2 : 0));   // plain loops: no callback per key (WebKitGTK)
       for (let i = 0; i < K.length; i++) { const k = K[i], v = fl ? fl.subarray(i * PW, i * PW + PW) : p.vals[i], g = map.get(k); if (g === undefined) { map.set(k, Float64Array.from(v)); continue; } g[0] += v[0];
         for (let q = 0; q < NA; q++) { const s = 1 + q * 2, op = OP[q]; if (op === 1) { if (v[s] < g[s]) g[s] = v[s]; } else if (op === 2) { if (v[s] > g[s]) g[s] = v[s]; } else { g[s] += v[s]; g[s + 1] += v[s + 1]; } } } } }
@@ -330,7 +341,7 @@ async function doGroup(m) {
   const cnt = two0 ? Float64Array.from({ length: keys0.length }, (_, i) => F2[i * W0]) : Float64Array.from(gs0, (g) => g[0]), idx = Uint32Array.from(keys0, (_, i) => i);   // sort by count, then text: no lookups inside the sort
   const cmp = K1 ? (a, b) => cnt[b] - cnt[a] || (K1[a] !== K1[b] ? (N1s[K1[a]] < N1s[K1[b]] ? -1 : 1) : K2b[a] === K2b[b] ? 0 : N2s[K2b[a]] < N2s[K2b[b]] ? -1 : 1) : (a, b) => cnt[b] - cnt[a] || (keys0[a] < keys0[b] ? -1 : keys0[a] > keys0[b] ? 1 : 0), TOP = 1000;   // two keys: label by label (the same order as the joined text: no label holds U+0000)
   let cand = null; if (keys0.length > TOP * 4) { let mx = 0; for (let i = 0; i < cnt.length; i++) if (cnt[i] > mx) mx = cnt[i]; if (mx <= 1048576) { const h = new Uint32Array(mx + 2); for (let i = 0; i < cnt.length; i++) h[cnt[i]]++; let thr = mx, acc = 0; for (; thr > 0; thr--) { acc += h[thr]; if (acc >= TOP) break; } cand = []; for (let i = 0; i < cnt.length; i++) if (cnt[i] >= thr) cand.push(i); } }   // only the groups that can be in the first 1,000 are sorted now (as the current engine does); a summary Save sorts all
-  const top = (cand || Array.from(idx)).sort(cmp).slice(0, TOP), allIdx = () => Array.from(idx).sort(cmp);
+  const top = topN(cand || Array.from(idx), cmp, TOP), allIdx = () => Array.from(idx).sort(cmp);
   const two = !!m.key2, head = (two ? [m.key, m.key2] : [m.key]).concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
   const valOf = (g, a, q) => { const s = 1 + q * 2; if (a.fn === 'count') return g[0]; if (a.fn === 'rate') return g[s] / g[0]; if (a.fn === 'avg' || a.fn === 'sum') return g[s + 1] ? (a.fn === 'avg' ? g[s] / g[s + 1] : g[s]) : NaN; return isFinite(g[s]) ? g[s] : NaN; };
   const keyCells = (k) => (two ? k.split('\u0000') : [k]);
