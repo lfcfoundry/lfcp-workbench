@@ -116,7 +116,14 @@ function memKeep(name, blob, entry) {   /* a save kept in this tab (no browser s
   const ent = { file: new File([blob], name), entry: Object.assign(entry, { storage: 'memory, this tab only' }) }; for (const v of MEMF.values()) v.pre = null; MEMF.set(name, ent);
   if (!LAZY() || /nopreopen/.test(location.hash)) return;
   setTimeout(() => { if (MEMF.get(name) !== ent) return; ent.pre = (async () => { await LfcPack.init(); const seen = [], rdc = (o, n) => ent.file.slice(o, o + n).arrayBuffer().then((b) => { const u = new Uint8Array(b); seen.push([o, u]); return u; }); rdc.size = ent.file.size;
-    const R = await LfcPack.open(rdc); const b0 = R.columns(0, { text: 'bytes' }); await b0; return { R, seen, b0 }; })(); ent.pre.catch(() => {}); }, 300); }
+    const R = await LfcPack.open(rdc); const b0 = R.columns(0, { text: 'bytes' }); await b0; if (!/nospareopen/.test(location.hash)) sparePre({ t: 'lzpre', name, file: ent.file, foot: seen });   /* the spare helpers read the footer now too, so opening this save later does not wait for them (WebKitGTK: 11-30 ms per helper); #nospareopen = off */
+    return { R, seen, b0 }; })(); ent.pre.catch(() => {}); }, 300); }
+function spareFoot(name, blob) {   /* a save kept in browser storage: a moment later its footer is read from the saved bytes and handed to the spare helpers, so opening it later does not wait for each helper to read it (#nospareopen = off) */
+  if (!LAZY() || /nospareopen|nopreopen/.test(location.hash)) return;
+  setTimeout(async () => { try { if (!SPARE.length) return; await LfcPack.init(); const file = new File([blob], name), seen = [], rdc = (o, n) => file.slice(o, o + n).arrayBuffer().then((b) => { const u = new Uint8Array(b); seen.push([o, u]); return u; }); rdc.size = file.size; await LfcPack.open(rdc);
+    sparePre({ t: 'lzpre', name, file, foot: seen }); } catch {} }, 300); }
+let spareQ = null; function sparePre(msg) { spareQ = msg; if (idleOn) spareFlush(); }   /* handed to the spare helpers only once the page is idle, so they never compete with a running step (the newest save only) */
+function spareFlush() { const msg = spareQ; if (!msg || !idleOn || !SPARE.length) return; spareQ = null; for (const w of SPARE) w.postMessage(msg); }
 async function findSaved(name) {
   const mf = MEMF.get(name); if (mf) return mf;
   try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR), cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()), entry = cat.find((c) => c.name === name);
@@ -125,7 +132,14 @@ async function findSaved(name) {
 // Open a saved LFCP file in the rebuild: each flat block becomes one shard in an owner (owner.js lfcShard), like Parquet row groups; anything else (nested or exact-mode blocks, more than one table, dates it cannot read back exactly) throws, and the current engine opens it
 let PH = null, lzOpen = false, lzEarly = null, earlySent = false, lzWait = null, lzQueued = 0;
 const noFilter = (f) => Object.values(f || {}).every((v) => v == null || String(v).trim() === '');
-const earlyOk = (m) => lzEarly && !lzQueued && ((m.type === 'query' && noFilter(m.filters) && !(m.sort && m.sort.col != null)) || m.type === 'page');
+const earlyOk = (m) => lzEarly && !lzQueued && ((m.type === 'query' && !(m.sort && m.sort.col != null) && (noFilter(m.filters) || earlyAllPass(m.filters))) || m.type === 'page');
+function earlyAllPass(f) {   /* (saved files) a number filter that every row passes by the file's own block ranges (each block full, its lowest and highest inside the filter): answered at once like no filter, as the current engine does, instead of waiting for the owners to finish opening; #noearlyfil = wait */
+  const E = lzEarly; if (/noearlyfil/.test(location.hash) || !parseFilter || !E || !E.R.zone) return false;
+  for (const [name, text] of Object.entries(f || {})) { const c = E.cols.find((x) => x.name === name); if (!c || (c.type !== 'integer' && c.type !== 'number')) return false;
+    const r = parseFilter(text, 'number'); if (!r || r.error || !r.filter) return false; const q = r.filter, op = q.op, v = q.value; if (q.kind !== 'num' || (op !== 'gt' && op !== 'gte' && op !== 'lt' && op !== 'lte') || typeof v !== 'number' || v !== v) return false;
+    const s = c.decimals ? 10 ** c.decimals : 1;
+    for (let i = 0; i < E.R.blocks.length; i++) { const z = E.R.zone(i, name); if (!z || z.count !== E.R.blocks[i].rows) return false; const lo = z.min / s, hi = z.max / s; if (!(op === 'gt' ? lo > v : op === 'gte' ? lo >= v : op === 'lt' ? hi < v : hi <= v)) return false; } }
+  return true; }
 async function earlyDo(m) {   /* before the owners are ready: the whole table in file order; a page is read from the blocks here (only its rows), shown as the owners would show it */
   const E = lzEarly, t0 = performance.now();
   if (m.type === 'query') return send('queried', m.id, { count: E.total, total: E.total, errors: [], ms: Math.round(performance.now() - t0), decodedAll: false });
@@ -170,7 +184,7 @@ function saved(id, r) {
   if (r.rows == null) r.rows = filtered || order ? viewCount : totalRows(); send('exportedLfcp', id, r); if (r.stored) return;
   const entry = { name: r.name, source: srcName, rows: r.rows, bytes: r.bytes, columns: catColumns(), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' };
   (async () => { try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }), w = await (await dir.getFileHandle(r.name, { create: true })).createWritable(); await w.write(r.blob); await w.close();
-    await catAdd(dir, entry); } catch { memKeep(r.name, r.blob, entry); } })();   // no browser storage: kept in this tab (the download still works)
+    await catAdd(dir, entry); spareFoot(r.name, r.blob); } catch { memKeep(r.name, r.blob, entry); } })();   // no browser storage: kept in this tab (the download still works)
 }
 // colEmpty[c]: some range of the import had an empty cell in column c (null when a range did not say: then every column may have empties, as before)
 let colEmpty = null; const colNullable = (c) => !colEmpty || !!colEmpty[c] || !!(plan[c] && plan[c].derived);
@@ -534,7 +548,7 @@ function toLegacy(m) { if (!legacy) { legacy = new Worker('../app/worker.js'); l
   legacyWait.set(m.id, m.type === 'list' && MEMF.size ? (x) => (Array.isArray(x.datasets) ? Object.assign({}, x, { datasets: x.datasets.concat([...MEMF.values()].map((v) => v.entry).filter((e) => !x.datasets.some((d) => d.name === e.name))) }) : x) : 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }   // the list: saves the rebuild keeps in this tab join the current engine's
 let legacyOpen = null;
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
-let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); if (on) { if (order && order.need) order.need(viewCount); prePack(); warmSummarySave(); warmMerge(); practiceGroup(); setTimeout(() => { if (idleOn) (PRE ? PRE.p : Promise.resolve()).then(() => { if (idleOn) gatherLocal(); }); }, LOCAL_WAIT);   /* the row copy waits for the Save made ahead: in WebKitGTK a Save during the copy took 0.3-0.5 s instead of 0.1 */ fillSpare(); if (/(^|[^o])pqwarm/.test(location.hash)) askAll({ op: 'pqwarm' }).catch(() => {}); } };
+let idleT = 0, idleOn = false; const setIdle = (on) => { if (idleOn === on) return; idleOn = on; owners.forEach((w) => w.postMessage({ t: 'idle', on })); if (on) { spareFlush(); if (order && order.need) order.need(viewCount); prePack(); warmSummarySave(); warmMerge(); practiceGroup(); setTimeout(() => { if (idleOn) (PRE ? PRE.p : Promise.resolve()).then(() => { if (idleOn) gatherLocal(); }); }, LOCAL_WAIT);   /* the row copy waits for the Save made ahead: in WebKitGTK a Save during the copy took 0.3-0.5 s instead of 0.1 */ fillSpare(); if (/(^|[^o])pqwarm/.test(location.hash)) askAll({ op: 'pqwarm' }).catch(() => {}); } };
 /* Spare owners: started (packer and query code loaded) at the first quiet moment, so the next open or import does not wait for new threads to start (Chromium taxi: about 150 ms of a 225 ms open) */
 let earlyWarm = null;   /* the first page of a saved file is read here (rows of block 0): that reader is run once at a quiet moment on a small made-up block (Chromium taxi: 41 ms cold) */
 function warmEarly() { if (earlyWarm || !LAZY()) return; if (!/nospairs/.test(location.hash)) setTimeout(() => warmMerge().catch(() => {}), 0); earlyWarm = (async () => { await LfcPack.init(); let n = 3000; const e8 = new TextEncoder(), tx = (f) => { const parts = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let i = 0; i < n; i++) { const t = f(i); parts.push(t); st[i] = L; L += t.length; en[i] = L; } return { bytes: e8.encode(parts.join('')), start: st, end: en }; };
