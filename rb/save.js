@@ -67,7 +67,14 @@ const RbSave = (() => {
   // dictionary piece: codes into a label table of only the labels this piece uses (each shard has its own dictionary)
   // The code -> piece-label tables are kept on the column for the whole Save and only the entries a piece used are reset after it:
   // a sorted view touches every shard in every piece, and a fresh table per shard per piece was garbage that WebKitGTK did not collect during Save (30x taxi: +3.2 GB)
+  /* the dictionary row loop in one copy per code array type: one shared loop saw Uint8, Uint16 and Uint32 codes from different columns and was thrown away and rebuilt
+     on a first Save (Chromium 156 e-commerce: 17 'wrong map' restarts in gDict). Same work, same output; mixed types (or cold columns) keep the shared loop. */
+  function dRowsU8(CD, DO, seen, sh, row, a, z, ids, lb, st) { let k = 0, cap = 0; for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = DO[s]; lb.push(s, o[v], o[v + 1], v); cap += o[v + 1] - o[v]; } ids[j] = t; } st.k = k; st.cap = cap; }
+  function dRowsU16(CD, DO, seen, sh, row, a, z, ids, lb, st) { let k = 0, cap = 0; for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = DO[s]; lb.push(s, o[v], o[v + 1], v); cap += o[v + 1] - o[v]; } ids[j] = t; } st.k = k; st.cap = cap; }
+  function dRowsU32(CD, DO, seen, sh, row, a, z, ids, lb, st) { let k = 0, cap = 0; for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = DO[s]; lb.push(s, o[v], o[v + 1], v); cap += o[v + 1] - o[v]; } ids[j] = t; } st.k = k; st.cap = cap; }
+  function dRowsFor(C) { const ids = Object.keys(C.CD); if (!ids.length) return null; const T = C.CD[ids[0]].constructor; for (const id of ids) if (C.CD[id].constructor !== T) return null; return T === Uint8Array ? dRowsU8 : T === Uint16Array ? dRowsU16 : T === Uint32Array ? dRowsU32 : null; }
   function gDict(C, sh, row, a, z) { const n = z - a, ids = NA(Uint32Array, n), seen = NOSEEN ? [] : (C.seen ||= []), lb = []; let cap = 0, k = 0;   // per shard, a dense code -> piece-label table (no Map per row)
+    const R = C.CB ? null : C.dR !== undefined ? C.dR : (C.dR = dRowsFor(C)); if (R) { const st = { k: 0, cap: 0 }; R(C.CD, C.DO, seen, sh, row, a, z, ids, lb, st); k = st.k; cap = st.cap; } else
     for (let i = a, j = 0; i < z; i++, j++) { const s = sh[i], v = C.CB ? C.CB[s] + C.CD[s][row[i]] : C.CD[s][row[i]]; let m = seen[s]; if (m === undefined) { m = seen[s] = new Int32Array(C.DO[s].length).fill(-1); } let t = m[v]; if (t < 0) { t = m[v] = k++; const o = C.DO[s]; lb.push(s, o[v], o[v + 1], v); cap += o[v + 1] - o[v]; } ids[j] = t; }
     if (!NOSEEN) for (let t = 0; t < k; t++) seen[lb[4 * t]][lb[4 * t + 3]] = -1;
     const bytes = NA(Uint8Array, cap), off = NA(Int32Array, k + 1); let o = 0; for (let t = 0; t < k; t++) { const B = C.DB[lb[4 * t]], st = lb[4 * t + 1], en = lb[4 * t + 2]; bytes.set(B.subarray(st, en), o); o += en - st; off[t + 1] = o; }
@@ -111,16 +118,29 @@ const RbSave = (() => {
   function tsTextCol(v, f) { const n = v.length, start = new Int32Array(n), end = new Int32Array(n), seen = new Map(), parts = []; let len = 0;
     for (let r = 0; r < n; r++) { const x = v[r]; let at = seen.get(x); if (at === undefined) { const t = x !== x ? '' : self.RbParse.dateText(x, f); parts.push(t); at = [len, len + t.length]; len += t.length; seen.set(x, at); } start[r] = at[0]; end[r] = at[1]; }
     return { bytes: new TextEncoder().encode(parts.join('')), start, end }; }
+  /* put-together loops as small one-loop functions: one big function with many loops was compiled again for each loop on the first Save
+     (Chromium 156 e-commerce: 'exit from OSR'd inner loop' deopts in assemble, 57 in one page), so a first Save ran mostly uncompiled code. */
+  function scatterIds(ids, re, qi, P) { for (let j = 0; j < P.length; j++) ids[P[j]] = re[qi[j]]; }
+  function joinLabels(q, lab, parts, st) { const off = q.off, B = q.bytes, vals = q.vals, nl = off.length - 1, re = new Uint32Array(nl);
+    for (let t = 0; t < nl; t++) { const sub = B.subarray(off[t], off[t + 1]), key = vals ? vals[t] : sub.length <= 6 ? shortKey(sub) : longKey(sub); let g = lab.get(key);
+      if (g !== undefined && typeof key === 'number' && key > 0 && !sameBytes(parts[g], sub)) { const tk = TD.decode(sub); g = lab.get(tk); if (g === undefined) { g = st.k2++; lab.set(tk, g); parts.push(sub); st.cap += sub.length; } }
+      else if (g === undefined) { g = st.k2++; lab.set(key, g); parts.push(sub); st.cap += sub.length; } re[t] = g; }
+    return re; }
+  function prefixLen(start, end, len, n) { let s = 0; for (let i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; } }
+  function copyShort(dst, d, src, x, l) { for (let y = 0; y < l; y++) dst[d + y] = src[x + y]; }
+  function copyText(bytes, QB, ql, start, P) { let x = 0; for (let j = 0; j < P.length; j++) { const l = ql[j], d = start[P[j]]; if (l < 32) copyShort(bytes, d, QB, x, l); else bytes.set(QB.subarray(x, x + l), d); x += l; } }
+  function narrow8(ids) { const v = NA(Uint8Array, ids.length); for (let i = 0; i < ids.length; i++) v[i] = ids[i]; recycle(ids.buffer); return v; }
+  function narrow16(ids) { const v = NA(Uint16Array, ids.length); for (let i = 0; i < ids.length; i++) v[i] = ids[i]; recycle(ids.buffer); return v; }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {}, ZP = /zprof/.test(self.location.hash), at = [];
     for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c];
       if (q0 instanceof Int32Array) { const v = NA(Int32Array, n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
-      if (q0 && q0.dict) { const ids = NA(Uint32Array, n), lab = new Map(), parts = []; let cap = 0, k2 = 0;   // one label table for the batch: the pieces' labels joined by their text
-        for (const p of L) { const q = p.cols[c], nl = q.off.length - 1, re = new Uint32Array(nl); for (let t = 0; t < nl; t++) { const sub = q.bytes.subarray(q.off[t], q.off[t + 1]), key = q.vals ? q.vals[t] : sub.length <= 6 ? shortKey(sub) : longKey(sub); let g = lab.get(key); if (g !== undefined && typeof key === 'number' && key > 0 && !sameBytes(parts[g], sub)) { const tk = TD.decode(sub); g = lab.get(tk); if (g === undefined) { g = k2++; lab.set(tk, g); parts.push(sub); cap += sub.length; } } else if (g === undefined) { g = k2++; lab.set(key, g); parts.push(sub); cap += sub.length; } re[t] = g; } const P = p.P; for (let j = 0; j < P.length; j++) ids[P[j]] = re[q.ids[j]]; }
-        const bytes = NA(Uint8Array, cap), start = NA(Int32Array, k2), end = NA(Int32Array, k2); let at = 0; parts.forEach((b, t) => { bytes.set(b, at); start[t] = at; at += b.length; end[t] = at; });
-        o[names[c]] = { kind: 'dict', labels: { bytes, start, end }, ids: k2 <= 256 ? narrow(Uint8Array, ids) : k2 <= 65536 ? narrow(Uint16Array, ids) : ids }; continue; }
-      if (k === 't' || k === 'c') { const len = NA(Int32Array, n); let cap = 0; for (const p of L) { const q = p.cols[c]; for (let j = 0; j < p.P.length; j++) len[p.P[j]] = q.len[j]; cap += q.bytes.length; }
-        const start = NA(Int32Array, n), end = NA(Int32Array, n); let s = 0; for (let i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; }
-        const bytes = NA(Uint8Array, cap); for (const p of L) { const q = p.cols[c], QB = q.bytes; let x = 0; for (let j = 0; j < p.P.length; j++) { const l = q.len[j], d = start[p.P[j]]; if (l < 32) { for (let y = 0; y < l; y++) bytes[d + y] = QB[x + y]; } else bytes.set(QB.subarray(x, x + l), d); x += l; } }
+      if (q0 && q0.dict) { const ids = NA(Uint32Array, n), lab = new Map(), parts = [], st = { cap: 0, k2: 0 };   // one label table for the batch: the pieces' labels joined by their text
+        for (const p of L) { const q = p.cols[c]; scatterIds(ids, joinLabels(q, lab, parts, st), q.ids, p.P); }
+        const k2 = st.k2, bytes = NA(Uint8Array, st.cap), start = NA(Int32Array, k2), end = NA(Int32Array, k2); let at = 0; parts.forEach((b, t) => { bytes.set(b, at); start[t] = at; at += b.length; end[t] = at; });
+        o[names[c]] = { kind: 'dict', labels: { bytes, start, end }, ids: k2 <= 256 ? narrow8(ids) : k2 <= 65536 ? narrow16(ids) : ids }; continue; }
+      if (k === 't' || k === 'c') { const len = NA(Int32Array, n); let cap = 0; for (const p of L) { const q = p.cols[c]; sI32(len, q.len, p.P); cap += q.bytes.length; }
+        const start = NA(Int32Array, n), end = NA(Int32Array, n); prefixLen(start, end, len, n);
+        const bytes = NA(Uint8Array, cap); for (const p of L) { const q = p.cols[c]; copyText(bytes, q.bytes, q.len, start, p.P); }
         o[names[c]] = { bytes, start, end }; }
       else { const v = NA(Float64Array, n); for (const p of L) sF64(v, p.cols[c], p.P); o[names[c]] = k === 'd' ? (ts[c].text ? tsTextCol(v, ts[c].pfmt) : Object.assign({}, ts[c], { values: v })) : v; } }
     if (ZP) { at.push(Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ aprof: 1, me, ms: at.slice(1).map((t, i) => t - at[i]).join(' ') }) }); }
