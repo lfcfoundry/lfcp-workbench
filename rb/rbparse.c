@@ -115,7 +115,7 @@ static inline int freenum(const u8* b, u32 l, f64* out){
 static inline int fixednum(const u8* b, u32 l, u32 d, f64* out){
   u32 neg = b[0] == 45; if (l < neg + d + 2) return 0; u32 dot = l - d - 1; if (dot <= neg || b[dot] != 46) return 0;
   if (b[neg] == 48 && dot - neg > 1) return 0;
-  u32 tz = 0; while (tz < d && b[l - 1 - tz] == 48) tz++; if (l - neg - 1 - tz > 15) return 0;
+  u32 tz = 0; if (l - neg - 1 > 15) { while (tz < d && b[l - 1 - tz] == 48) tz++; if (l - neg - 1 - tz > 15) return 0; }   /* only long values pay for the trailing-zero count */
   u64 m = 0; for (u32 p = neg; p < l - tz; p++) { if (p == dot) continue; u32 g = (u32)b[p] - 48; if (g > 9) return 0; m = m * 10 + g; }
   if (neg && m == 0) return 0;
   f64 x = (f64)m / P10[d - tz]; *out = neg ? -x : x; return 1;
