@@ -4,6 +4,7 @@ app/app.js
 app/bigdata.mjs
 app/index.html
 app/worker.js
+rb/host.js
 rb/numtxt.c
 rb/owner.js
 rb/packer.js
@@ -16,6 +17,7 @@ rb/pq.js
 rb/pqw.c
 rb/pqw.js
 rb/pqw.wasm
+rb/rbparse.c
 rb/rbparse.wasm
 rb/save.js
 rb/snappy.c

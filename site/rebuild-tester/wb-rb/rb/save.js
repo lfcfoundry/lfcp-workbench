@@ -42,15 +42,15 @@ const RbSave = (() => {
       else { const TB = [], TS = [], TE = []; for (const id of ids) { let x = shards.get(id).cols[c]; if (x.codes) { const d = x.dict, n = x.codes.length, st = new Int32Array(n), en = new Int32Array(n); for (let r = 0; r < n; r++) { const v = x.codes[r]; st[r] = d.off[v]; en[r] = d.off[v + 1]; } x = { bytes: d.bytes, start: st, end: en }; } TB[id] = x.bytes; TS[id] = x.start; TE[id] = x.end; } CA.push({ k: 't', TB, TS, TE }); } }
     return CA; }
   // a column some shard of which is cold (owner.js keeps it compact): read the compact form in place, never unpack whole columns (memory grows with the batch, not the table)
-  function coldEntry(shards, ids, raw, c) { const Z = ids.map((id) => self.__coldRef(id, c)); if (!Z.some(Boolean)) return null;
-    const R = ids.map((id) => raw(id)), pk = R.map((x) => x.plan && x.plan[c] && x.plan[c].kind), hotCol = (i) => R[i].cols[c];
-    if (pk.every((k) => k === 'dict')) { const CD = [], CB = [], DB = [], DO = []; ids.forEach((id, i) => { const z = Z[i], d = z ? z.keep.dict : hotCol(i).dict; CD[id] = z ? z.u : hotCol(i).codes; CB[id] = z ? z.b : 0; DB[id] = d.bytes; DO[id] = d.off; }); return { k: 'c', CD, CB, DB, DO, nd: Math.max(...ids.map((id) => DO[id].length)) }; }
+  function coldEntry(shards, ids, raw, c) { const Z = ids.map((id) => self.__coldRef(id, c, true)), KF = Z.some((z) => z && z.kept); if (!Z.some(Boolean)) return null;
+    const R = ids.map((id) => raw(id)), pk = R.map((x, i) => (x.plan && x.plan[c] && x.plan[c].kind) || (c >= x.plan.length && x.kind[c] === 'num' ? 'number' : undefined)), hotCol = (i) => R[i].cols[c];
+    if (pk.every((k) => k === 'dict')) { const CD = [], CB = [], DB = [], DO = []; ids.forEach((id, i) => { const z = Z[i], d = z ? z.keep.dict : hotCol(i).dict; CD[id] = z ? z.u : hotCol(i).codes; CB[id] = z ? z.b : 0; DB[id] = d.bytes; DO[id] = d.off; }); return { k: 'c', CD, CB, DB, DO, nd: Math.max(...ids.map((id) => DO[id].length)), kf: KF }; }
     if (!ids.every((id) => { const q = shards.get(id); return q && q.kind && (q.kind[c] === 'num' || q.kind[c] === 'ts'); })) return null;
     if (!pk.every((k) => k === 'number' || k === 'date' || k === 'whole')) return null;
     const U = [], B = [], S = [], NB = []; let ints = pk.every((k) => k === 'whole');
     ids.forEach((id, i) => { const z = Z[i]; if (z) { U[id] = z.u; B[id] = z.b; S[id] = z.S; NB[id] = z.nb; } else { const x = hotCol(i); if (pk[i] === 'whole') { U[id] = x.v; B[id] = 0; S[id] = 1; NB[id] = x.nullBits || null; } else { U[id] = ArrayBuffer.isView(x) ? x : x.values; B[id] = 0; S[id] = 0; NB[id] = null; } }
       if (NB[id]) { const nb = NB[id]; for (let t = 0; t < nb.length; t++) if (nb[t]) { ints = false; break; } } });
-    return ints ? { k: 'ib', U, B } : { k: 'nz', U, B, S, NB }; }
+    return ints ? { k: 'ib', U, B, kf: KF } : { k: 'nz', U, B, S, NB, kf: KF }; }
   // Buffer reuse during a Save: the packer hands each piece's buffers back to the owner that gathered it, and keeps its own batch arrays for the next batch.
   // WebKitGTK did not collect Save's per-batch arrays while Save ran (30x taxi: +3.2 GB in 5 s); reused buffers keep Save's memory flat. #nopool turns it off.
   const NOPOOL = /nopool/.test((self.location && self.location.hash) || ''), POOL = [];
@@ -87,8 +87,12 @@ const RbSave = (() => {
     return { bytes, len }; }
   // one owner's piece of batch b: a..z index the owner's plan (sh = shard id, row = row in shard), P = positions in the batch
   function copyP(pos, a, z) { const v = NA(Int32Array, z - a); v.set(pos.subarray(a, z)); return v; }
-  function gatherPart(b, a, z, P, sh, row, CA) { const cols = [], tr = [P.buffer], ZP = /zprof/.test(self.location.hash), tc = [];
-    for (const C of CA) { if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'ib') { const v = gI32b(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'nz') { const v = gF64z(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer, d.vals.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
+  // giant tables: a deep shard's columns hold only the rows this Save keeps, so its rows are looked up by their place among the kept rows (kept rows are in file order)
+  let R2 = null; function keptRowsOf(sh, row, a, z) { if (!R2 || R2.length < z) R2 = new Int32Array(Math.max(z, 65536)); const KR = new Map();
+    for (let i = a; i < z; i++) { const s = sh[i], r = row[i]; let k = KR.get(s); if (k === undefined) { k = self.__keptRows ? self.__keptRows(s) : null; KR.set(s, k); }
+      if (!k) { R2[i] = r; continue; } let lo = 0, hi = k.length; while (lo < hi) { const m = (lo + hi) >> 1; if (k[m] < r) lo = m + 1; else hi = m; } R2[i] = lo; } return R2; }
+  function gatherPart(b, a, z, P, sh, row0, CA) { const cols = [], tr = [P.buffer], ZP = /zprof/.test(self.location.hash), tc = []; const rowK = CA.some((C) => C.kf) ? keptRowsOf(sh, row0, a, z) : null;
+    for (const C of CA) { const row = C.kf ? rowK : row0; if (ZP) tc.push(C.k + ':' + Math.round(performance.now())); if (C.k === 'i') { const v = gI32(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'ib') { const v = gI32b(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'nz') { const v = gF64z(C, sh, row, a, z); cols.push(v); tr.push(v.buffer); continue; } if (C.k === 'c') { const d = gDict(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer); continue; } if (C.k === 'x') { const d = gFmt(C, sh, row, a, z); cols.push(d); tr.push(d.ids.buffer, d.bytes.buffer, d.off.buffer, d.vals.buffer); continue; } if (C.k === 't') { const t = gText(C, sh, row, a, z); cols.push(t); tr.push(t.bytes.buffer, t.len.buffer); } else { const v = gF64(C.A, sh, row, a, z); cols.push(v); tr.push(v.buffer); } }
     if (ZP && job) { tc.push('end:' + Math.round(performance.now())); fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 1, me, b, n: z - a, tc: tc.join(' ') }) }); }
     return { piece: { sid: job ? job.sid : 0, b, P, cols, from: me }, tr };
   }
