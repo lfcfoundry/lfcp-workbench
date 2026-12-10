@@ -825,7 +825,7 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
-  const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
+  const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
@@ -866,9 +866,17 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
       continue;
     }
     if (k === 'num' && countOnly) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
+    if (!/oldtextkey/.test(location.hash)) {   /* text keys into one flat array (key -> group number): no small array per group (grants file: 60,000 one-row groups); #oldtextkey = old way */
+      const W = 1 + A * 4; let whole = null; if (k === 'text' && kx.bytes.length < 1 << 27) { const s = utf.decode(kx.bytes); if (s.length === kx.bytes.length) whole = s; }   /* plain ASCII text: the shard's bytes become one string once, each key a slice of it (a decode per cell was most of the summary) */
+      for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = whole !== null ? whole.substring(kx.start[r], kx.end[r]) : cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
+        let gi = TK.ids.get(kv); if (gi === undefined) { gi = TK.keys.length; TK.ids.set(kv, gi); TK.keys.push(kv); if ((gi + 1) * W > TK.acc.length) { const a2 = new Float64Array(Math.max(4096 * W, TK.acc.length * 2)); a2.set(TK.acc); TK.acc = a2; } for (let q = 0; q < A; q++) { const fn = aggs[q].fn; if (fn === 'min') TK.acc[gi * W + 1 + q * 4] = Infinity; else if (fn === 'max') TK.acc[gi * W + 1 + q * 4] = -Infinity; } }
+        add(TK.acc, r, gi * W); }
+      continue; }
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
       let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); }
   }
+  if (TK.keys.length) { const W = 1 + A * 4; if (!map.size && !numMap.size && kc2 < 0) return { keys: TK.keys, flat: TK.acc.slice(0, TK.keys.length * W), W };
+    TK.keys.forEach((kv, gi) => { const g = TK.acc.subarray(gi * W, gi * W + W); const G = map.get(kv); if (!G) { map.set(kv, Float64Array.from(g)); return; } G[0] += g[0]; for (let q = 0; q < A; q++) { const s = 1 + q * 4, fn = aggs[q].fn; if (fn === 'min') G[s] = Math.min(G[s], g[s]); else if (fn === 'max') G[s] = Math.max(G[s], g[s]); else if (fn === 'rate') G[s] += g[s]; else if (decP(shards.values().next().value.plan[ac[q]] || null)) mergeDec(G, s, g, s, decP(shards.values().next().value.plan[ac[q]])); else { G[s] += g[s]; G[s + 1] += g[s + 1]; } } }); }
   for (const [v, cnt] of numMap) { const kv = v !== v ? '' : String(v); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 4); map.set(kv, g); } g[0] += cnt; }
   if (kc2 >= 0) { const W = 1 + A * 4; return { two: 1, n1: P1.names, n2: P2.names, a1: Int32Array.from(pa1), a2: Int32Array.from(pa2), flat: pairAcc.slice(0, pairN * W), W }; }   // label lists and pair numbers: the coordinator joins texts once per group
   const W = 1 + aggs.length * 4, flat = new Float64Array(map.size * W); let i = 0; for (const g of map.values()) { flat.set(g.length === W ? g : g.subarray(0, W), i * W); i++; }   // one buffer: a typed array per group is slow to send
