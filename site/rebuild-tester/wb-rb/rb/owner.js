@@ -417,13 +417,31 @@ function pump() { if (packing || !packQ.length) return; packing = (async () => {
     if (!warmed && idle) { warmed = true; try { await RbSave.warm(qshards, headers, Object.assign({}, POPTS, { numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : {}), 1, (id) => shards.get(id)); } catch (e) {} continue; }   /* Save's warm-up only at a real idle (or a Save waiting): a step asked for meanwhile never queues behind it */ cur = packQ.shift(); await packOne(cur); cur = -1; } })().finally(() => { packing = null; if (packQ.length) pump(); }); }   /* a piece queued while the loop was ending */
 /* Early warm-up, part 2: the Save gather loops of save.js are compiled in this thread too, on a small made-up table parsed by the real reader
    (labels, whole numbers, decimals, empties, two date layouts), so the first real Save does not pay for it. Runs only before any file (headers unset). */
+const UA0 = (self.navigator && self.navigator.userAgent) || '', WKG = /AppleWebKit\//.test(UA0) && !/Chrome\/|Chromium\//.test(UA0);
+const SAVEFIRST = /savefirst/.test(location.hash) || (WKG && !/practicefirst/.test(location.hash));   /* Dec 10 (part 3): WebKitGTK runs Save's warm-up before the practice (FHIR Save 76-80 vs 67.5-69 ms with the practice first); other browsers practice first (Chromium lost its sort gains otherwise). #savefirst / #practicefirst force one order */
 async function saveWarmFake(mod) { if (headers) return; const R = 4096, W = ['RED', 'LAMP', 'CANDLE', 'BAG', 'HEART', 'GLASS'], C = ['United Kingdom', 'France', 'Germany'], z2 = (v) => (v < 10 ? '0' : '') + v; let t = 'Code,Name,Qty,When,Price,Who,Stamp,Land\n';
   for (let i = 0; i < R; i++) { const d = 1 + (i % 28), h = i % 24, mi = i % 60; t += (500000 + (i >> 3)) + ',' + W[i % 6] + ' ' + W[(i * 7) % 6] + ' ' + (i % 300) + ',' + (((i * 13) % 40) - 3) + ',' + (1 + (i % 12)) + '/' + d + '/2011 ' + h + ':' + z2(mi) + ',' + (((i * 37) % 5000) / 100).toFixed(2) + ',' + (i % 5 ? 12000 + (i % 4000) : '') + ',2016-01-' + z2(d) + ' ' + z2(h) + ':' + z2(mi) + ':00,' + C[i % 3] + '\n'; }
   const bytes = new TextEncoder().encode(t), S = RbParse.sample(bytes, true); const PP = RbParse.makeParser(mod); const r = PP.parseRange(bytes.subarray(S.hdrEnd), S.plan, S.delim, S.enc), s = r.shard, n = s.n;
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
   const sh = { id: 0, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range: null, widened: [], q: null, enc: S.enc, hasHigh: false, bad: 0 }, tmp = new Map([[0, sh]]);
   const qm = { get: (id) => qview(tmp.get(id)), keys: () => tmp.keys(), values: function* () { for (const x of tmp.values()) yield qview(x); } };
-  if (headers) return; self.__WN = 2048; try { await RbSave.warm(qm, S.headers, Object.assign({}, POPTS, { numberTrial: false }, /quick/.test(location.hash) ? { tier: 'quick' } : {}), 2, (id) => tmp.get(id)); } finally { self.__WN = 0; } }
+  const SWK = +((/swk(\d+)/.exec(location.hash) || [])[1] || (/Firefox\//.test((self.navigator && self.navigator.userAgent) || '') ? 7 : 15)),   /* Firefox: no number-column practice (Dec 10, 6 rounds: it made the taxi number sort 29.5 vs 23.5 ms; without it 23) */
+        SWN = +((/swn(\d+)/.exec(location.hash) || [])[1] || 2);   /* 2 passes (Dec 10, WebKitGTK 8 rounds: 4 passes slowed the e-commerce label filter in 2 of 4 runs; 1 pass slowed the SEC filter) */   /* test: which sort warm-ups run (1 text table, 2 Name, 4 Land, 8 Price) */
+  if (headers) return; if (!SAVEFIRST) { await practiceSort(); if (headers) return; }   /* practice first again (Dec 10, part 3: with Save's warm-up first the practice was not done when the file came in Chromium; e-commerce sort 49 vs 46.5 ms, the gain gone); #savefirst = Save's warm-up first */
+  self.__WN = 2048; try { await RbSave.warm(qm, S.headers, Object.assign({}, POPTS, { numberTrial: false }, /quick/.test(location.hash) ? { tier: 'quick' } : {}), 2, (id) => tmp.get(id)); } finally { self.__WN = 0; }
+  if (SAVEFIRST) await practiceSort();   /* Dec 10: Save's warm-up first, then the sort and count practice (FHIR Save was 69 vs 59 ms in WebKitGTK with the practice first); #swfirst = old order */
+  async function practiceSort() {
+  if (!headers && !/nosortwarm/.test(location.hash)) { const H = S.headers, keep = new Int32Array(n >> 3); for (let k = 0; k < keep.length; k++) keep[k] = k * 8;   /* Dec 10: the sort code runs on this made-up table too (page load, before a file is picked; nothing in between user steps):
+       the first real sort runs compiled code. Text (mostly distinct), label and number columns, both directions. #nosortwarm = off */
+    if (SWK & 1) { let t2 = 'Id,Ref\n'; const hx = (v, n) => (v >>> 0).toString(16).padStart(8, '0').slice(0, n); for (let i = 0; i < 2048; i++) { const a = Math.imul(i + 1, 2654435761), b = Math.imul(i + 7, 40503) ^ (a >>> 7); t2 += i + ',' + hx(a, 8) + '-' + hx(b, 4) + '-' + hx(a ^ b, 4) + '-' + hx(b * 31, 4) + '-' + hx(a * 17, 8) + hx(b, 4) + '\n'; }   /* plus a mostly distinct plain-text column: record ids shaped like the FHIR set's (a file we may tune on), not like any test file */
+    const b2 = new TextEncoder().encode(t2), S2 = RbParse.sample(b2, true), r2 = PP.parseRange(b2.subarray(S2.hdrEnd), S2.plan, S2.delim, S2.enc), s2 = r2.shard, n2 = s2.n; for (let c = 0; c < s2.cols.length; c++) if (r2.plan[c].kind === 'text') { const x = s2.cols[c]; x.start = x.off.subarray(0, n2); x.end = x.off.subarray(1); }
+    const sh2 = { id: 0, r0: 0, n: n2, cols: s2.cols, kind: r2.plan.map((p) => QKIND[p.kind]), plan: r2.plan, meta: r2.meta, buf: s2.buf, range: null, widened: [], q: null, enc: S2.enc, hasHigh: false, bad: 0 }, keep2 = new Int32Array(n2 >> 2); for (let k = 0; k < keep2.length; k++) keep2[k] = k * 4;
+    headers = S2.headers; shards.set(0, sh2); sel.set(0, keep2); try { for (let k = 0; k < SWN; k++) for (const dir of ['asc', 'desc']) { sortPart(S2.headers[1], dir); SORTUQ = null; } if (/swlog/.test(location.hash)) console.log('sortwarm text kinds ' + sh2.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm text fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); SORTUQ = null; } }
+    headers = H; shards.set(0, sh); sel.set(0, keep); try { for (let k = 0; k < SWN; k++) for (const c of [1, 7, 4].filter((c) => SWK & (c === 1 ? 2 : c === 7 ? 4 : 8))) for (const dir of ['asc', 'desc']) { sortPart(H[c], dir); SORTUQ = null; }
+      const GW = +((/gw(\d+)/.exec(location.hash) || [])[1] || 3); if (!/nogwarm/.test(location.hash)) for (let k = 0; k < SWN; k++) { if (GW & 1) { groupPart(H[1], [{ fn: 'count' }], [], H[7]); groupPart(H[7], [{ fn: 'count' }], [], H[1]); } if (GW & 2) { groupPart(H[7], [{ fn: 'count' }], [], H[2]); groupPart(H[2], [{ fn: 'count' }], [], H[7]); } }   /* Dec 10: the two-column count code too (label codes, label numbers, row pass), label by label and label by whole number (WebKitGTK 8 rounds: SEC count 40 vs 46.5-47 ms with both, 50 with label by label alone); #nogwarm = off, #gw1 / #gw2 one kind only */
+      if (/swlog/.test(location.hash)) console.log('sortwarm ok ' + H.join('|') + ' kinds ' + sh.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); sh.q = null; SORTUQ = null; LAB.clear(); } }
+  }
+}
 self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { const n = +((/ownwarm=(\d+)/.exec(location.hash) || [])[1] || 4096); const md = ev.data.mod; LfcPack.init().then(() => LfcPack.warmShared(n)).then(() => md && !/noownsave/.test(location.hash) ? saveWarmFake(md) : null).catch(() => {}); return; }
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && spareW) { spareW = false; idle = false; }   // the spare's warm-up stops at its next gap
@@ -600,9 +618,13 @@ function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell pass
   const t = testFor(sh, c, f); for (let r = 0; r < n; r++) if (mask[r] && !t(r)) mask[r] = 0;
 }
 let MSK = null; const maskScratch = (n) => { if (!MSK || MSK.length < n) MSK = new Uint8Array(n); const m = MSK.subarray(0, n); m.fill(1); return m; };   /* one mask per helper, not one per shard */
+/* the per-shard loops of applyFilter as small one-loop functions: inside the shard loop they were compiled for one loop, thrown away when it ended, and compiled again
+   (Chromium 156 taxi: 33 'exit from OSR'd inner loop' restarts in one page). Same rows. */
+function iotaRows(n) { const o = new Int32Array(n); for (let r = 0; r < n; r++) o[r] = r; return o; }
+function rowsFromMask(mask, n) { let m = 0; for (let r = 0; r < n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < n; r++) if (mask[r]) out[m++] = r; return out; }
 function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
-  const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { const o = new Int32Array(zv ? sh.n : 0); for (let r = 0; r < o.length; r++) o[r] = r; sel.set(sh.id, o); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
+  const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { sel.set(sh.id, iotaRows(zv ? sh.n : 0)); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); sel.set(sh.id, rowsFromMask(mask, sh.n)); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
@@ -773,7 +795,7 @@ let labWarm = null;
 // Nothing here is kept: the real pass clears what it uses, and it runs whole between two pieces.
 /* #pwnow (test, Dec 10; OFF: it slowed other steps, taxi WebKitGTK whole job +21%) the summary loops warm right after this owner's parse, between the user's steps (a piece runs only while nothing is asked), not only at idle:
    WebKitGTK ran the first two-key count 5-7x slower than the second (grants 38 vs 6 ms, SEC 68 vs 10 ms, no pause between steps) */
-let PWN = false; const warmSoon = () => { if (!/pwnow/.test(location.hash) || /pwshare/.test(location.hash) || PWN) return; PWN = true; setTimeout(() => warmPairs().catch(() => {}).then(() => practiceSort()), 0); };
+let PWN = false; const warmSoon = () => { if (!/pwnow/.test(location.hash) || !/nopwshare/.test(location.hash) || PWN) return; PWN = true; setTimeout(() => warmPairs().catch(() => {}).then(() => practiceSort()), 0); };
 /* #psort (test): a practice sort on 128 rows of each piece, once, right after parse and only while nothing is asked: the sort code is then compiled when the user's first
    sort comes (WebKitGTK grants name sort: first 16 ms in the helper, a repeat 6 ms). The user's filter (sel) is put back as it was; nothing else is kept. */
 async function practiceSort() { if (!/psort/.test(location.hash) || !plan || anyLazy()) return; const kinds = ['text', 'dict'];
@@ -925,6 +947,12 @@ function deriveText(src, fn, name) {   // a text column from the source cell's t
     sh.kind.push('text'); sh.cols.push(col); raw.kind.push('text'); raw.cols.push(col); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); }
 }
 const derivedText = (raw, c, r) => { const x = raw.cols[c]; if (x && x.bytes) return utf.decode(x.bytes.subarray(x.start[r], x.end[r])); const v = x[r]; return v !== v ? '' : String(v); };   /* a derived column's cell as text */
+/* deriveCol's row loops as small one-loop functions: inside the shard loop they were compiled, thrown away at each loop end and compiled again
+   (Chromium 156 taxi: 11-27 'exit from OSR'd inner loop' restarts in one page). Same values. */
+function hourOf(out, xs, n, per) { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 3600) % 24) + 24) % 24; } }
+function minuteOf(out, xs, n, per) { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 60) % 60) + 60) % 60; } }
+function ymdOf(out, xs, n, per, fn) { let lastDay = NaN, lastY = NaN; for (let r = 0; r < n; r++) { const v = xs[r]; if (v !== v) { out[r] = NaN; continue; } const day = Math.floor(Math.floor(v / per) / 86400); if (day !== lastDay) { const d = new Date(day * 86400000); lastDay = day; lastY = fn === 'year' ? d.getUTCFullYear() : fn === 'month' ? d.getUTCMonth() + 1 : d.getUTCDate(); } out[r] = lastY; } }
+function memoOf(out, memo, cd, n) { for (let r = 0; r < n; r++) out[r] = memo[cd[r]]; }
 function deriveCol(src, fn, name) {
   if (TEXT_DERIVE.includes(fn)) return deriveText(src, fn, name);
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
@@ -933,12 +961,12 @@ function deriveCol(src, fn, name) {
     if ((k === 'ts' || rts) && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) {
       const zr = rts && raw0.cold && raw0.cold.deep ? coldRef(sh.id, c) : null, xs = zr ? zF64(zr, n) : rts ? raw0.cols[c] : x, per = rts ? 1000 : 1000 / unitMs(tsUnit[c]), t = rts ? raw0.plan[c].fmt & 15 : 2, noTime = rts && (t === 1 || (t === 3 && !((raw0.plan[c].fmt >> 6) & 1)));
       if (noTime && (fn === 'hour' || fn === 'minute')) out.fill(NaN);   // a date with no time of day has no hour
-      else if (fn === 'hour') { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 3600) % 24) + 24) % 24; } }
-      else if (fn === 'minute') { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 60) % 60) + 60) % 60; } }
-      else { let lastDay = NaN, lastY = NaN; for (let r = 0; r < n; r++) { const v = xs[r]; if (v !== v) { out[r] = NaN; continue; } const day = Math.floor(Math.floor(v / per) / 86400); if (day !== lastDay) { const d = new Date(day * 86400000); lastDay = day; lastY = fn === 'year' ? d.getUTCFullYear() : fn === 'month' ? d.getUTCMonth() + 1 : d.getUTCDate(); } out[r] = lastY; } } }
+      else if (fn === 'hour') hourOf(out, xs, n, per);
+      else if (fn === 'minute') minuteOf(out, xs, n, per);
+      else ymdOf(out, xs, n, per, fn); }
     else if (lazy) {   // whole/dict/other dates read directly (same values as their text view; no view copy)
       const f = NF(fn), raw = shards.get(sh.id), rx = raw.cols[c], rk = raw.kind[c], p = raw.plan[c];
-      if (rk === 'dict') { const memo = Float64Array.from(dictStr(rx), (t) => f(t)), cd = rx.codes; for (let r = 0; r < n; r++) out[r] = memo[cd[r]]; }
+      if (rk === 'dict') { const memo = Float64Array.from(dictStr(rx), (t) => f(t)); memoOf(out, memo, rx.codes, n); }
       else if (rk === 'whole') out.fill(NaN);   // the number view gives no text, so these derive to empty, as before
       else { const e = f(''), memo = new Map(); for (let r = 0; r < n; r++) { const v = rx[r]; if (v !== v) { out[r] = e; continue; } let y = memo.get(v); if (y === undefined) memo.set(v, (y = f(RbParse.dateText(v, p.fmt)))); out[r] = y; } } }
     else { const f = NF(fn); for (let r = 0; r < n; r++) { const v = cellAt(sh, c, r); out[r] = typeof v === 'string' ? f(v) : k === 'ts' && v != null ? f(tsText(x[r], c)) : NaN; } }
@@ -977,7 +1005,11 @@ function rankIdx(rank, NB, sign) { const n = rank.length, cnt = new Int32Array(N
   const idx = new Int32Array(n); for (let q = 0; q < n; q++) { const r = rank[q]; idx[pos[r !== r ? NB : r]++] = q; } return idx; }
 /* text keys that repeat (distinct values at most a quarter of the rows): their strings and distinct set; mostly distinct text (grants names) keeps the old compare sort,
    which measured faster there in Firefox (and the coordinator's one global order of 60,000 names cost more than it saved). #uqall = always */
-function textSet(textKeys, n) { const T = new Array(n); for (let q = 0; q < n; q++) { const t = textKeys[q]; T[q] = t == null ? '' : t; } const u = new Set(T); return u.size * 4 <= n || /uqall/.test(location.hash) ? { T, u } : null; }
+function textSet(textKeys, n, all) { if (!all && n >= 1024 && !/uqall|nosample/.test(location.hash)) { const g = new Set(), st = n / 256; for (let k = 0; k < 256; k++) { const t = textKeys[Math.floor(k * st)]; g.add(t == null ? '' : t); } if (g.size >= 250) return null; }   /* 256 keys spread over the rows nearly all different: mostly distinct text, skip the full check (it cost 1-2 ms per helper on grants names; #nosample = always check) */
+  const T = new Array(n); for (let q = 0; q < n; q++) { const t = textKeys[q]; T[q] = t == null ? '' : t; } const u = new Set(T); return u.size * 4 <= n || /uqall/.test(location.hash) ? { T, u } : all ? { T, u, distinct: true } : null; }
+/* text sort keys (Dec 10): a text column whose bytes are all ASCII is decoded once with one native call, and each key is a slice of it (no decoder call per cell); #notb = per cell */
+const TB = /tbon/.test(location.hash) || (!/notb/.test(location.hash) && !(/AppleWebKit\//.test((self.navigator && self.navigator.userAgent) || '') && !/Chrome\/|Chromium\//.test((self.navigator && self.navigator.userAgent) || ''))),   /* off in WebKitGTK (Dec 10, part 3: no sort gain there, 19.5-24 vs 20-24.5 ms, and the next FHIR Save ran 64-72 vs 58-62 ms with it); #tbon = on */ NATALL = /natall/.test(location.hash), utfFatal = new TextDecoder('utf-8', { fatal: true });
+const ASC = new WeakMap(), ASCKEEP = /asckeep/.test(location.hash), asciiText = (x) => { if (ASCKEEP && ASC.has(x)) return ASC.get(x); let s = null; try { const b = x.bytes; if (b.length < 268435456) { const t = utfFatal.decode(b); if (t.length === b.length) s = t; } } catch (e) {} if (ASCKEEP) ASC.set(x, s); return s; };   /* not kept between sorts by default (#asckeep = keep): a kept copy of the whole column's text slowed the next Save in WebKitGTK */   /* kept beside the column, not on it: a new field on the column object slowed the next Save in WebKitGTK (FHIR Save 64.5 vs 58 ms; #notb 58) */
 /* #catsort (test, Dec 10): each non-empty key becomes key + NUL + row number as two fixed 16-bit characters (counted down for Z to A, so ties stay in row order
    after the reverse); the browser's sort with no compare function then gives the same order as the compare sort (strings compare by UTF-16 units, NUL is the
    lowest unit, so a shorter key sorts first). Empty keys go last in row order. null when a key holds NUL. */
@@ -985,10 +1017,10 @@ function catSort(textKeys, n, sign) { const A = [], E = []; for (let q = 0; q < 
   A.sort(); if (sign < 0) A.reverse(); const idx = new Int32Array(n); let i = 0; for (const s of A) { const L = s.length, k = (s.charCodeAt(L - 2) * 65536) + s.charCodeAt(L - 1); idx[i++] = sign > 0 ? k : 4294967295 - k; } for (const q of E) idx[i++] = q; return idx; }
 /* label/text ranks sorted (UQ): rows in order with their ranks as K. Kept apart from the number path so sortPart's key array stays one array (a reassigned key slowed
    the taxi number sort in Chromium, 50-57 vs 64-86 ms). Big pieces reorder in place, as the number path does. */
-function gatherSorted(key, sid, row, idx, spare, n) { const ipm = /sortinplace=(\d+)/.exec(location.hash), inPlace = n > (ipm ? +ipm[1] : 4000000);
-  if (!inPlace) { const K = new Float64Array(n), S = new Int32Array(n), R = new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; } return { K, S, R, text: null }; }
+function gatherSorted(key, sid, row, idx, spare, n, text = null) { const ipm = /sortinplace=(\d+)/.exec(location.hash), inPlace = n > (ipm ? +ipm[1] : 4000000);
+  if (!inPlace) { const K = new Float64Array(n), S = new Int32Array(n), R = new Int32Array(n); for (let q = 0; q < n; q++) { const j = idx[q]; K[q] = key[j]; S[q] = sid[j]; R[q] = row[j]; } return { K, S, R, text }; }
   for (let q = 0; q < n; q++) { let j = idx[q]; if (j < 0 || j === q) continue; const k0 = key[q], s0 = sid[q], r0 = row[q]; let d = q; while (j !== q) { key[d] = key[j]; sid[d] = sid[j]; row[d] = row[j]; idx[d] = ~j; d = j; j = idx[d]; } key[d] = k0; sid[d] = s0; row[d] = r0; idx[d] = ~q; }
-  return { K: key, S: sid, R: row, text: null }; }
+  return { K: key, S: sid, R: row, text }; }
 let SORTUQ = null; const rankFor = (ds, used, at) => { const a = new Float64Array(ds.length); for (let k = 0; k < a.length; k++) if (!used || used[k]) a[k] = at.get(ds[k]); return a; };
 /* Dec 10: text and label sorts run in their own function; number and file-order sorts run the unchanged earlier function (one bigger function made the
    taxi number sort slower in Chromium, 43.5-48 vs 50.5-55.5 ms over 8 rounds) */
@@ -1010,16 +1042,17 @@ function sortPartText(col, dir) {   // this owner's kept rows, sorted: keys + (s
     if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
     if (rk === 'dict' && UQ) { const ub = usedBy.get(id), cd = raw.cols[c].codes, rr = rankFor(ub.str, ub.used, rankOf); for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; rank[i] = rr[cd[r]]; } continue; }
     if (rk === 'dict') { const ds = dictStr(raw.cols[c]), cd = raw.cols[c].codes, tk = textKeys ||= new Array(n), rr = rankOf ? rankFor(ds, (usedBy.get(id) || {}).used, rankOf) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; const k = cd[r]; tk[i] = ds[k]; if (rr) rank[i] = rr[k]; } continue; }
-    const x = sh.cols[c], tk = sh.kind[c] === 'text'; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = cellText(x, r); else key[i] = x[r]; } }
+    const x = sh.cols[c], tk = sh.kind[c] === 'text', AS = tk && TB ? asciiText(x) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; if (tk) (textKeys ||= new Array(n))[i] = AS ? AS.substring(x.start[r], x.end[r]) : cellText(x, r); else key[i] = x[r]; } }
   const sign = dir === 'desc' ? -1 : 1; let idx, spare = null, TS = null;   /* spare: the radix sort's two key-word arrays, reused for the shard and row lists */
   if (dir === 'none') idx = null;
   else if (UQ) idx = rankIdx(rank, UQ.length, sign);
   else if (!textKeys) { let hl; [idx, ...hl] = radixIdx(key, sign); spare = hl; }
   else if (rank) { let hl; [idx, ...hl] = radixIdx(rank, sign); spare = hl; }
-  else if (!/nonatsort/.test(location.hash) && (TS = textSet(textKeys, n))) {   /* text (Dec 10): the browser's own sort of the distinct strings (same order as <), then rows placed by rank, ties in file order;
+  else if (!/nonatsort/.test(location.hash) && (TS = textSet(textKeys, n, NATALL))) {   /* text (Dec 10): the browser's own sort of the distinct strings (same order as <), then rows placed by rank, ties in file order;
        no JavaScript compare per pair (grants sort by name: 5-6 ms per helper). The sorted distinct strings go to the coordinator as uq with a rank per row. #nonatsort = old */
     const T = TS.T, U = Array.from(TS.u).sort(); if (U.length && U[0] === '') U.shift(); const NU = U.length, at = new Map(); for (let j = 0; j < NU; j++) at.set(U[j], j);
     rank = new Float64Array(n); for (let q = 0; q < n; q++) { const t = T[q]; rank[q] = t ? at.get(t) : NaN; } idx = rankIdx(rank, NU, sign);
+    if (TS.distinct) { const text = Array.from(idx, (j) => T[j]); textKeys = null; return gatherSorted(new Float64Array(n), sid, row, idx, null, n, text); }   /* mostly distinct (#natall): rows go back with their strings, as before */
     UQ = U; }
   else if (/catsort/.test(location.hash) && n < 2147483647 && (idx = catSort(textKeys, n, sign))) {}   /* test: text + row number in one string, the browser's own sort with no compare function */
   else { idx = new Int32Array(n); for (let q = 0; q < n; q++) idx[q] = q; const A = Array.from(idx); A.sort((a, b) => { const x = textKeys[a] ?? '', y = textKeys[b] ?? ''; if (!x !== !y) return x ? -1 : 1; return (x < y ? -sign : x > y ? sign : 0) || a - b; }); idx = Int32Array.from(A); }
