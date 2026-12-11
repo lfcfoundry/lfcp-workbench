@@ -250,7 +250,9 @@ const RbSave = (() => {
   const PFIX = /packers=(\d+)/.test(self.location.hash) ? +/packers=(\d+)/.exec(self.location.hash)[1] : 0;
   // Big views (every owner would pack at least 4 full batches): every owner packs. 30x taxi (6.0M rows, 3 owners on 4 cores), 2 rounds each: Save Chromium 6.6 -> 6.1 s,
   // Firefox 10.2 -> 8.8 s, WebKitGTK 7.3 -> 7.0 s. There the per-batch work is long, so the cold-call and split costs above do not matter. #packers=N still overrides.
-  function packersFor(n, N) { if (PFIX) return Math.max(1, Math.min(N, PFIX)); if (!/nobigpack/.test(self.location.hash) && Math.ceil(n / BATCH) >= 4 * N) return N; const half = Math.max(2, (N + 1) >> 1); return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), half)))); }
+  function packersFor(n, N) { if (PFIX) return Math.max(1, Math.min(N, PFIX)); if (!/nobigpack/.test(self.location.hash) && Math.ceil(n / BATCH) >= 4 * N) return N; if (PACKQ && !/oldpack/.test(self.location.hash) && n <= QUICK_PACK_MAX) return Math.max(1, Math.min(N, Math.max(2, Math.ceil(n / PACK_ROWS))));   /* quick tier, small views: one packing helper per 32,768 rows, up to every helper (Dec 10, 4 cores, quick Save + date change: e-com Save WebKitGTK 116 vs 164/140, Chromium 182 vs 198/198, Firefox 110 vs 116/130 ms; no gain with the default tier or at 10x) */
+    const half = Math.max(2, (N + 1) >> 1); return Math.max(1, Math.min(N, Math.max(2, Math.min(Math.ceil(n / MIN_PACK), half)))); }
+  let PACKQ = false; const PACK_ROWS = /packrows2=(\d+)/.test(self.location.hash) ? +/packrows2=(\d+)/.exec(self.location.hash)[1] : 32768, QUICK_PACK_MAX = 1 << 20;
   // each packer's first batch of a big view is small (Firefox 158, 10x taxi: the first packBlock call on a 131K-row batch took 0.65-1.4 s, Save 3.1 -> 2.7 s; Chromium and WebKitGTK level)
   const FS = /nofirstsmall/.test(self.location.hash) ? 0 : /firstsmall=(\d+)/.test(self.location.hash) ? +/firstsmall=(\d+)/.exec(self.location.hash)[1] : 16384;
   function plans(order, n, N) { const NP = packersFor(n, N); let bnd;
@@ -264,7 +266,7 @@ const RbSave = (() => {
     return { nb, P };
   }
   // owners: Worker[]; ports must already be wired (wirePorts); colInfo: { names, kinds, ts } from the shard plan
-  function saveView(owners, order, n, colInfo, opts, onBlock, packers) { const sid = Math.random(), { nb, P } = plans(order, n, owners.length), np = packersFor(n, owners.length); let left = nb;
+  function saveView(owners, order, n, colInfo, opts, onBlock, packers) { PACKQ = !!(opts && opts.tier === 'quick'); const sid = Math.random(), { nb, P } = plans(order, n, owners.length), np = packersFor(n, owners.length); let left = nb;
     return new Promise((res, rej) => { if (!nb) return res(0);
       if (packers) packers.slice(0, np).forEach((w) => { w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); }; w.postMessage({ t: 'pkJob', sid, nb, np, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }); });
       owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); else if (prev) prev(e); }; w.__prevOn = prev;
