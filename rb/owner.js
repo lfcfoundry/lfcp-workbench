@@ -913,16 +913,16 @@ function countTextAll(kc, filters, W) {
   const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
   let tot = 0; for (const r of list) tot += r.n; if (tot > 2097152) return null;
   let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
-  const fS = new Int32Array(tot), fR = new Int32Array(tot), cnt = new Float64Array(tot), BS = [], SS = [], ES = []; let G = 0, hi = 0; const firstIn = new Int32Array(list.length);
+  const fS = new Int32Array(tot), fR = new Int32Array(tot), fA = new Int32Array(tot), fL = new Int32Array(tot), fH = new Int32Array(tot), cnt = new Float64Array(tot), BS = [], SS = [], ES = []; let G = 0, hi = 0; const firstIn = new Int32Array(list.length);
   for (let si = 0; si < list.length; si++) { const raw = list[si], m = raw.n, rx = raw.cols[kc], B = rx.bytes, st = rx.start, en = rx.end; BS.push(B); SS.push(st); ES.push(en); const g0 = G;
     let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const a = st[r], b = en[r]; let h = 2166136261; for (let i = a; i < b; i++) { const y = B[i]; hi |= y; h = Math.imul(h ^ y, 16777619); } let slot = h & msk;
-      for (;;) { const g = tab[slot]; if (g < 0) { tab[slot] = G; fS[G] = si; fR[G] = r; cnt[G] = 1; G++; break; }
-        const B2 = BS[fS[g]], a2 = SS[fS[g]][fR[g]], l2 = ES[fS[g]][fR[g]] - a2; let same = l2 === b - a; if (same) for (let i = 0; i < l2; i++) if (B2[a2 + i] !== B[a + i]) { same = false; break; } if (same) { cnt[g]++; break; } slot = (slot + 1) & msk; } }
+      for (;;) { const g = tab[slot]; if (g < 0) { tab[slot] = G; fS[G] = si; fR[G] = r; fA[G] = a; fL[G] = b - a; fH[G] = h; cnt[G] = 1; G++; break; }
+        if (fH[g] !== h) { slot = (slot + 1) & msk; continue; } const B2 = BS[fS[g]], a2 = fA[g], l2 = fL[g]; let same = l2 === b - a; if (same) for (let i = 0; i < l2; i++) if (B2[a2 + i] !== B[a + i]) { same = false; break; } if (same) { cnt[g]++; break; } slot = (slot + 1) & msk; } }
     firstIn[si] = G - g0; }
   if (KBYTES && !(hi & 0x80)) {   /* plain ASCII keys go back as bytes (one buffer, moved not copied) with their hashes: no string per group here (#kbytes off: #nokbytes) */
-    let L = 0; for (let g = 0; g < G; g++) L += ES[fS[g]][fR[g]] - SS[fS[g]][fR[g]]; const kb = new Uint8Array(L), ko = new Int32Array(G + 1), kh = new Int32Array(G), flat = new Float64Array(G * W); let o = 0;
-    for (let g = 0; g < G; g++) { const si = fS[g], a = SS[si][fR[g]], b = ES[si][fR[g]], B = BS[si]; ko[g] = o; let h = 2166136261; for (let i = a; i < b; i++) { const y = B[i]; kb[o++] = y; h = Math.imul(h ^ y, 16777619); } kh[g] = h; flat[g * W] = cnt[g]; } ko[G] = o;
+    let L = 0; for (let g = 0; g < G; g++) L += fL[g]; const kb = new Uint8Array(L), ko = new Int32Array(G + 1), flat = new Float64Array(G * W); let o = 0;
+    for (let g = 0; g < G; g++) { const B = BS[fS[g]], a = fA[g], e = a + fL[g]; ko[g] = o; for (let i = a; i < e; i++) kb[o++] = B[i]; flat[g * W] = cnt[g]; } ko[G] = o; const kh = fH.slice(0, G);
     return { kb, ko, kh, flat, W, n: G }; }
   const whole = list.map((raw, si) => { const m = raw.n; if (firstIn[si] * 4 < m || hi & 0x80) return null; const B = BS[si]; if (B.length >= 268435456) return null; const s = utf.decode(B); return s.length === B.length ? s : null; });
   const keys = new Array(G); for (let g = 0; g < G; g++) { const si = fS[g], r = fR[g], s = whole[si]; keys[g] = s ? s.substring(SS[si][r], ES[si][r]) : cellText(list[si].cols[kc], r); }
