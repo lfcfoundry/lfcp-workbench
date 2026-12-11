@@ -904,10 +904,32 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
   if (one && /onekeytext/.test(location.hash)) return { keys: Array.from(a1, (i) => n1[i]), flat: acc.slice(0, gk.length * W), W };   /* one label key: label list and numbers like two keys (n2 = ['']), so the coordinator numbers labels as each answer arrives and joins in WebAssembly; #onekeytext = old text keys */
   return { two: 1, n1, n2, a1, a2, flat: acc.slice(0, gk.length * W), W };
 }
+/* Count by one text column (Dec 11, part 3): all of this helper's pieces go through one byte-hash table, so each distinct value is found once for the
+   whole helper, made into a string once (a slice of the piece's text when most values are distinct), and no group gets its own array or map entry by string.
+   Keys that are not plain ASCII are merged once more by their text at the end (so bytes that decode the same still make one group). null = old path
+   (other kinds, or more than 2 million rows here). #oldcount = old path. */
+function countTextAll(kc, filters, W) {
+  const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
+  let tot = 0; for (const r of list) tot += r.n; if (tot > 2097152) return null;
+  let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
+  const fS = new Int32Array(tot), fR = new Int32Array(tot), cnt = new Float64Array(tot), BS = [], SS = [], ES = []; let G = 0, hi = 0; const firstIn = new Int32Array(list.length);
+  for (let si = 0; si < list.length; si++) { const raw = list[si], m = raw.n, rx = raw.cols[kc], B = rx.bytes, st = rx.start, en = rx.end; BS.push(B); SS.push(st); ES.push(en); const g0 = G;
+    let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const a = st[r], b = en[r]; let h = 2166136261; for (let i = a; i < b; i++) { const y = B[i]; hi |= y; h = Math.imul(h ^ y, 16777619); } let slot = h & msk;
+      for (;;) { const g = tab[slot]; if (g < 0) { tab[slot] = G; fS[G] = si; fR[G] = r; cnt[G] = 1; G++; break; }
+        const B2 = BS[fS[g]], a2 = SS[fS[g]][fR[g]], l2 = ES[fS[g]][fR[g]] - a2; let same = l2 === b - a; if (same) for (let i = 0; i < l2; i++) if (B2[a2 + i] !== B[a + i]) { same = false; break; } if (same) { cnt[g]++; break; } slot = (slot + 1) & msk; } }
+    firstIn[si] = G - g0; }
+  const whole = list.map((raw, si) => { const m = raw.n; if (firstIn[si] * 4 < m || hi & 0x80) return null; const B = BS[si]; if (B.length >= 268435456) return null; const s = utf.decode(B); return s.length === B.length ? s : null; });
+  const keys = new Array(G); for (let g = 0; g < G; g++) { const si = fS[g], r = fR[g], s = whole[si]; keys[g] = s ? s.substring(SS[si][r], ES[si][r]) : cellText(list[si].cols[kc], r); }
+  if (hi & 0x80) { const at = new Map(), K = [], C = []; for (let g = 0; g < G; g++) { const k = keys[g], j = at.get(k); if (j === undefined) { at.set(k, K.length); K.push(k); C.push(cnt[g]); } else C[j] += cnt[g]; }
+    const flat = new Float64Array(K.length * W); for (let g = 0; g < K.length; g++) flat[g * W] = C[g]; return { keys: K, flat, W }; }
+  const flat = new Float64Array(G * W); for (let g = 0; g < G; g++) flat[g * W] = cnt[g]; return { keys, flat, W };
+}
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
   const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
+  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
