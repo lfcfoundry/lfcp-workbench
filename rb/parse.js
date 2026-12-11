@@ -26,13 +26,13 @@ function makeParser(mod) {
     }
     const base = X.finish(), len = X.image_len(); if (!base && len) throw new Error('rbparse: out of memory');
     const buf = X.memory.buffer.slice(base, base + len);   // the ONE copy out of the reader: one ArrayBuffer per shard
-    const R = X.rows(), D = new Uint32Array(X.memory.buffer, X.desc(), n * 8), S = new Float64Array(X.memory.buffer, X.stat(), n * 2);
+    const CN = X.cnto ? new Uint32Array(X.memory.buffer, X.cnto(), n) : null; const R = X.rows(), D = new Uint32Array(X.memory.buffer, X.desc(), n * 8), S = new Float64Array(X.memory.buffer, X.stat(), n * 2);
     const cols = [], meta = [];
     for (let c = 0; c < n; c++) {
       const d = D.subarray(c * 8, c * 8 + 8), k = d[0];
       if (k === 3 || k === 4) cols.push(new Float64Array(buf, d[1], R));
       else if (k === 2) cols.push({ v: new Int32Array(buf, d[1], R), nullBits: d[4] ? new Uint8Array(buf, d[3], d[4]) : null });
-      else if (k === 1) cols.push({ codes: d[2] === R * 2 ? new Uint16Array(buf, d[1], R) : new Uint32Array(buf, d[1], R), dict: { bytes: new Uint8Array(buf, d[3], d[4]), off: new Int32Array(buf, d[5], d[7] + 1) } });
+      else if (k === 1) cols.push({ codes: d[2] === R * 2 ? new Uint16Array(buf, d[1], R) : new Uint32Array(buf, d[1], R), dict: { bytes: new Uint8Array(buf, d[3], d[4]), off: new Int32Array(buf, d[5], d[7] + 1) }, cnt: CN ? new Int32Array(buf, CN[c], d[7]) : null });
       else cols.push({ bytes: new Uint8Array(buf, d[1], d[2]), off: new Int32Array(buf, d[3], R + 1) });
       let empty = d[7] > 0; if (k === 1) { const o = cols[c].dict.off; empty = false; for (let j = 0; j < d[7]; j++) if (o[j + 1] === o[j]) { empty = true; break; } }   // empty: this range has an empty cell in the column (the column table's empty_cells)
       meta.push(k === 1 ? { nulls: -1, distinct: d[7], empty } : k === 0 ? { nulls: d[7], empty } : { nulls: d[7], min: S[c * 2], max: S[c * 2 + 1], empty });

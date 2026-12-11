@@ -468,7 +468,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       }
       tp += performance.now() - p1;
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
     if (!/nogrow/.test(location.hash)) setTimeout(preGrow, 0);   /* a lazy open: room for the first summary is made now, while the first page shows (WebKitGTK spends 10-17 ms on each WebAssembly memory grow) */
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); const t0 = performance.now(); let tr = 0, tp = 0;
@@ -480,7 +480,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
         self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
       }
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
@@ -493,7 +493,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
         self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
       }
     } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
     self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
@@ -527,7 +527,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0 });
       if (!ST.noPrepack) packQ.push(id); }
   } else if (m.t === 'end') {
-    self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
@@ -540,14 +540,15 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
     }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     LAB.clear();
     plan = m.plan; enc = m.enc || enc;
     for (const sh of shards.values()) {
-      if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
+      if (sh.enc !== enc && sh.hasHigh) { lcDrop(sh.id); await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       if (!diff.length) continue;
+      lcDrop(sh.id);
       if (sh.cold) uncold(sh);   /* only a shard whose plan changes is unpacked (it is packed again below once over the budget) */
       if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
       else { await reparse(sh); }
@@ -559,10 +560,10 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'lzpre') {   // a save kept in this tab: its footer is read now, while idle; the open of that file uses it once (its later reads go through the open's own reader)
     const F = m.file, foot = m.foot, box = { rd: null }; const rdp = (o, n) => { if (box.rd) return box.rd(o, n); for (const [o0, u] of foot) if (o >= o0 && o + n <= o0 + u.length) return Promise.resolve(u.subarray(o - o0, o - o0 + n)); return F.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); }; rdp.size = F.size;
     LZPRE = { name: F.name, size: F.size, box, R: LfcPack.init().then(() => LfcPack.open(rdp)) }; LZPRE.R.catch(() => { LZPRE = null; });
-  } else if (m.t === 'warm') { loadQ().catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => { if (plan || /nospairs/.test(location.hash)) return; spareW = idle = true; return warmPairs().finally(() => { if (spareW) idle = false; spareW = false; }); }).then(   /* a spare also compiles and runs the summary loops now (first summary in WebKitGTK paid 5-19 ms per helper for it) */() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
+  } else if (m.t === 'warm') { loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => { if (plan || /nospairs/.test(location.hash)) return; spareW = idle = true; return warmPairs().finally(() => { if (spareW) idle = false; spareW = false; }); }).then(   /* a spare also compiles and runs the summary loops now (first summary in WebKitGTK paid 5-19 ms per helper for it) */() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
   } else if (m.t === 'tsNeg') { TSNEG = new Set(m.cols); tsGen++; packErr.clear(); for (const sh of shards.values()) sh.pc = null; for (const id of [...packed.keys()]) { packed.delete(id); if (!packQ.includes(id)) packQ.push(id); } pump();   /* a date-time column has a value before 1970: pieces already packed are packed again, so every block keeps one kind per column */
   } else if (m.t === 'nostore') { noStore = true; packed.clear();
-  } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground(); }
+  } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground();  }
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init(); if (anyLazy()) await ensure([...shards.keys()], allCols());
@@ -626,6 +627,32 @@ function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
   const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { sel.set(sh.id, iotaRows(zv ? sh.n : 0)); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); sel.set(sh.id, rowsFromMask(mask, sh.n)); }
 }
+/* label counts (owner tap Dec 11): the kept rows of one shard for a filter, as the one-loop helpers below make them */
+function keptRows(sh, filters) { const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); return rowsFromMask(mask, sh.n); }
+/* Right after a helper finishes its part of an import: the shard views and label texts are made now and the filter loops run once on practice rows, so the first text filter is not
+   the first run of this code (grants "state = CA" on a fresh import: 9-12 ms, mostly first-run costs; Arrow 1 ms). Nothing is kept from the practice. #nofwarm = off */
+let fWarm = false;
+/* Label counts: right after a helper's part of an import, each shard's label columns (up to 256 labels) send their labels and how many rows carry each one.
+   The coordinator then counts a one-column text filter (state = CA) itself and answers at once; the helpers still make their row lists, in order, before the next step
+   (grants fresh import: the filter step was 2 trips to the helpers and back, 8-14 ms; Arrow 1 ms). A shard whose column changes at the final plan sends the column again. #nolabcount = off */
+let lcSent = false;
+function labelCounts() { if (lcSent || !plan || /nolabcount/.test(location.hash)) return; lcSent = true;
+  const E = []; let nb = 0, no = 0, nc = 0;   /* all in 4 arrays: index (shard, column, where its labels, offsets and counts start, labels), label bytes, offsets, counts */
+  for (const sh of shards.values()) { if (sh.lz || sh.cold) continue; for (let c = 0; c < plan.length; c++) { const x = sh.cols[c], L = sh.kind[c] === 'dict' ? x.dict.off.length - 1 : 0;
+    if (sh.kind[c] !== 'dict' || L > 256 || !x.cnt || x.cnt.length !== L) continue;   /* only counts the reader made while parsing (no extra pass here) */ E.push(sh, c, x, L); const o = x.dict.off; nb += o[L] - o[0]; no += L + 1; nc += L; } }
+  if (!E.length) return; const ix = new Int32Array(E.length / 4 * 5), B = new Uint8Array(nb), O = new Int32Array(no), C = new Int32Array(nc); let ib = 0, io = 0, ic = 0;
+  for (let e = 0, w = 0; e < E.length; e += 4, w += 5) { const sh = E[e], c = E[e + 1], x = E[e + 2], L = E[e + 3], o = x.dict.off, o0 = o[0];
+    ix[w] = sh.id; ix[w + 1] = c; ix[w + 2] = io; ix[w + 3] = L; ix[w + 4] = ic;
+    B.set(x.dict.bytes.subarray(o0, o[L]), ib); for (let k = 0; k <= L; k++) O[io + k] = ib + o[k] - o0; ib += o[L] - o0; io += L + 1;
+    C.set(x.cnt, ic); ic += L; }
+  self.postMessage({ t: 'labcount', ix, B, O, C, drop: [] }, [ix.buffer, B.buffer, O.buffer, C.buffer]);
+}
+const lcDrop = (id) => { if (lcSent) self.postMessage({ t: 'labcount', ix: new Int32Array(0), B: null, O: null, C: null, drop: [id] }); };   /* a shard parsed again or widened at the final plan: its counts are dropped (the coordinator then asks the helpers) */
+function warmFilter() { if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
+  const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
+  for (const sh of qshards.values()) { if (busy) { fWarm = false; return; } const raw = shards.get(sh.id); if (raw.lz) continue; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); }
+}
+
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
 const csvQ = (v, d) => (v.includes(d) || /["\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v), csvDates = new Map();
