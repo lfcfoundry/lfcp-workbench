@@ -439,7 +439,7 @@ async function saveWarmFake(mod) { if (headers) return; const R = 4096, W = ['RE
     const sh2 = { id: 0, r0: 0, n: n2, cols: s2.cols, kind: r2.plan.map((p) => QKIND[p.kind]), plan: r2.plan, meta: r2.meta, buf: s2.buf, range: null, widened: [], q: null, enc: S2.enc, hasHigh: false, bad: 0 }, keep2 = new Int32Array(n2 >> 2); for (let k = 0; k < keep2.length; k++) keep2[k] = k * 4;
     headers = S2.headers; shards.set(0, sh2); sel.set(0, keep2); try { for (let k = 0; k < SWN; k++) for (const dir of ['asc', 'desc']) { sortPart(S2.headers[1], dir); SORTUQ = null; } for (let k = 0; k < SWN; k++) groupPart(S2.headers[1], [{ fn: 'count' }], []);   /* count by a mostly distinct text column too (Dec 11) */ if (/swlog/.test(location.hash)) console.log('sortwarm text kinds ' + sh2.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm text fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); SORTUQ = null; } }
     headers = H; shards.set(0, sh); sel.set(0, keep); try { for (let k = 0; k < SWN; k++) for (const c of [1, 7, 4].filter((c) => SWK & (c === 1 ? 2 : c === 7 ? 4 : 8))) for (const dir of ['asc', 'desc']) { sortPart(H[c], dir); SORTUQ = null; }
-      const GW = +((/gw(\d+)/.exec(location.hash) || [])[1] || 3); if (!/nogwarm/.test(location.hash)) for (let k = 0; k < SWN; k++) { if (GW & 1) { groupPart(H[1], [{ fn: 'count' }], [], H[7]); groupPart(H[7], [{ fn: 'count' }], [], H[1]); } if (GW & 2) { groupPart(H[7], [{ fn: 'count' }], [], H[2]); groupPart(H[2], [{ fn: 'count' }], [], H[7]); } }   /* Dec 10: the two-column count code too (label codes, label numbers, row pass), label by label and label by whole number (WebKitGTK 8 rounds: SEC count 40 vs 46.5-47 ms with both, 50 with label by label alone); #nogwarm = off, #gw1 / #gw2 one kind only */
+      const GW = +((/gw(\d+)/.exec(location.hash) || [])[1] || 3); if (!/nogwarm/.test(location.hash)) for (let k = 0; k < SWN; k++) { if (GW & 1) { groupPart(H[1], [{ fn: 'count' }], [], H[7]); groupPart(H[7], [{ fn: 'count' }], [], H[1]); } if (GW & 2) { groupPart(H[7], [{ fn: 'count' }], [], H[2]); groupPart(H[2], [{ fn: 'count' }], [], H[7]); } groupPart(H[0], [{ fn: 'count' }], []); }   /* count by one whole-number column too (Dec 11) */   /* Dec 10: the two-column count code too (label codes, label numbers, row pass), label by label and label by whole number (WebKitGTK 8 rounds: SEC count 40 vs 46.5-47 ms with both, 50 with label by label alone); #nogwarm = off, #gw1 / #gw2 one kind only */
       if (/swlog/.test(location.hash)) console.log('sortwarm ok ' + H.join('|') + ' kinds ' + sh.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); sh.q = null; SORTUQ = null; LAB.clear(); } }
   }
 }
@@ -908,6 +908,19 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
    whole helper, made into a string once (a slice of the piece's text when most values are distinct), and no group gets its own array or map entry by string.
    Keys that are not plain ASCII are merged once more by their text at the end (so bytes that decode the same still make one group). null = old path
    (other kinds, or more than 2 million rows here). #oldcount = old path. */
+/* Count by one whole-number column (Dec 11, part 3): one count array over the helper's whole range, then the distinct numbers go back as one number array
+   (moved, not copied) with their counts; no text and no map entry per group. null = old path (other kinds, or a range over 4 million). */
+function countWholeAll(kc, filters, W) {
+  const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'whole')) return null;
+  let lo = Infinity, hi = -Infinity; for (const raw of list) { const v = raw.cols[kc].v, m = raw.n; for (let r = 0; r < m; r++) { const y = v[r]; if (y < lo) lo = y; if (y > hi) hi = y; } }
+  if (!(hi - lo < 4194304)) { if (lo !== Infinity) return null; lo = hi = 0; }
+  const cnt = new Float64Array(hi - lo + 1); let nn = 0;
+  for (const raw of list) { const rx = raw.cols[kc], v = rx.v, nb = rx.nullBits, m = raw.n; let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; if (nb && isNull(nb, r)) { nn++; continue; } cnt[v[r] - lo]++; } }
+  let G = nn ? 1 : 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) G++;
+  const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) { nk[g] = k + lo; flat[g * W] = cnt[k]; g++; } if (nn) { nk[g] = NaN; flat[g * W] = nn; }
+  return { nk, flat, W, n: G };
+}
 const KBYTES = !/nokbytes/.test(location.hash);
 function countTextAll(kc, filters, W) {
   const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
@@ -934,7 +947,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
   const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
-  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4); if (f) return f; }
+  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
@@ -1171,7 +1184,7 @@ async function runOp(m) {
     if (!self.__matches) await loadQ();
     const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; }
-    else if (m.op === 'group') { part = groupPart(m.key, m.aggs, m.filters, m.key2); if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } }
+    else if (m.op === 'group') { part = groupPart(m.key, m.aggs, m.filters, m.key2); if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } if (part && part.nk) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.nk.buffer, part.flat.buffer]); return; } }
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
     else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
       for (let c = 0; c < headers.length; c++) { const per = []; for (const raw of sh0) { const k = raw.kind[c], x = raw.cols[c]; if (k === 'dict') { const codes = Int32Array.from(x.codes); tr.push(codes.buffer); per.push({ codes, labels: dictStr(x) }); continue; }
