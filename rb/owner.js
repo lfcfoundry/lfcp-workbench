@@ -908,6 +908,7 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
    whole helper, made into a string once (a slice of the piece's text when most values are distinct), and no group gets its own array or map entry by string.
    Keys that are not plain ASCII are merged once more by their text at the end (so bytes that decode the same still make one group). null = old path
    (other kinds, or more than 2 million rows here). #oldcount = old path. */
+const KBYTES = !/nokbytes/.test(location.hash);
 function countTextAll(kc, filters, W) {
   const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
   let tot = 0; for (const r of list) tot += r.n; if (tot > 2097152) return null;
@@ -919,6 +920,10 @@ function countTextAll(kc, filters, W) {
       for (;;) { const g = tab[slot]; if (g < 0) { tab[slot] = G; fS[G] = si; fR[G] = r; cnt[G] = 1; G++; break; }
         const B2 = BS[fS[g]], a2 = SS[fS[g]][fR[g]], l2 = ES[fS[g]][fR[g]] - a2; let same = l2 === b - a; if (same) for (let i = 0; i < l2; i++) if (B2[a2 + i] !== B[a + i]) { same = false; break; } if (same) { cnt[g]++; break; } slot = (slot + 1) & msk; } }
     firstIn[si] = G - g0; }
+  if (KBYTES && !(hi & 0x80)) {   /* plain ASCII keys go back as bytes (one buffer, moved not copied) with their hashes: no string per group here (#kbytes off: #nokbytes) */
+    let L = 0; for (let g = 0; g < G; g++) L += ES[fS[g]][fR[g]] - SS[fS[g]][fR[g]]; const kb = new Uint8Array(L), ko = new Int32Array(G + 1), kh = new Int32Array(G), flat = new Float64Array(G * W); let o = 0;
+    for (let g = 0; g < G; g++) { const si = fS[g], a = SS[si][fR[g]], b = ES[si][fR[g]], B = BS[si]; ko[g] = o; let h = 2166136261; for (let i = a; i < b; i++) { const y = B[i]; kb[o++] = y; h = Math.imul(h ^ y, 16777619); } kh[g] = h; flat[g * W] = cnt[g]; } ko[G] = o;
+    return { kb, ko, kh, flat, W, n: G }; }
   const whole = list.map((raw, si) => { const m = raw.n; if (firstIn[si] * 4 < m || hi & 0x80) return null; const B = BS[si]; if (B.length >= 268435456) return null; const s = utf.decode(B); return s.length === B.length ? s : null; });
   const keys = new Array(G); for (let g = 0; g < G; g++) { const si = fS[g], r = fR[g], s = whole[si]; keys[g] = s ? s.substring(SS[si][r], ES[si][r]) : cellText(list[si].cols[kc], r); }
   if (hi & 0x80) { const at = new Map(), K = [], C = []; for (let g = 0; g < G; g++) { const k = keys[g], j = at.get(k); if (j === undefined) { at.set(k, K.length); K.push(k); C.push(cnt[g]); } else C[j] += cnt[g]; }
@@ -1166,7 +1171,7 @@ async function runOp(m) {
     if (!self.__matches) await loadQ();
     const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; }
-    else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters, m.key2);
+    else if (m.op === 'group') { part = groupPart(m.key, m.aggs, m.filters, m.key2); if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } }
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
     else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
       for (let c = 0; c < headers.length; c++) { const per = []; for (const raw of sh0) { const k = raw.kind[c], x = raw.cols[c]; if (k === 'dict') { const codes = Int32Array.from(x.codes); tr.push(codes.buffer); per.push({ codes, labels: dictStr(x) }); continue; }

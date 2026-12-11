@@ -430,6 +430,20 @@ function topN(a, cmp, k) {   // the first k of a in cmp order, sorted: a bounded
   const down = () => { let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let w = i; if (l < k && cmp(h[l], h[w]) > 0) w = l; if (r < k && cmp(h[r], h[w]) > 0) w = r; if (w === i) return; const t = h[i]; h[i] = h[w]; h[w] = t; i = w; } };
   for (let i = k; i < a.length; i++) { const x = a[i]; if (cmp(x, h[0]) < 0) { h[0] = x; down(); } }
   return h.sort(cmp); }
+/* Count by one plain-text column (Dec 11, part 3): each helper sends its distinct keys as one byte buffer with offsets and hashes; they join here in one
+   hash table (bytes compared only on equal hashes). Key texts are made only when asked (the rows shown, a summary Save); ASCII byte order is text order. */
+function byteKeysMerge(ps) {
+  const W = ps[0].W; let tot = 0; for (const p of ps) tot += p.n; let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
+  const gp = new Int32Array(tot), gg = new Int32Array(tot), F = new Float64Array(tot * W); let n = 0;
+  for (let pi = 0; pi < ps.length; pi++) { const p = ps[pi], kb = p.kb, ko = p.ko, kh = p.kh, fl = p.flat;
+    for (let g = 0; g < p.n; g++) { const h = kh[g], a = ko[g], L = ko[g + 1] - a; let s = h & msk;
+      for (;;) { const t = tab[s]; if (t < 0) { tab[s] = n; gp[n] = pi; gg[n] = g; for (let k = 0; k < W; k++) F[n * W + k] = fl[g * W + k]; n++; break; }
+        const q = ps[gp[t]], g2 = gg[t]; if (q.kh[g2] === h) { const a2 = q.ko[g2]; if (q.ko[g2 + 1] - a2 === L) { const K = q.kb; let same = true; for (let i = 0; i < L; i++) if (K[a2 + i] !== kb[a + i]) { same = false; break; } if (same) { for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; break; } } }
+        s = (s + 1) & msk; } } }
+  const dec = new TextDecoder(), cache = new Array(n), keyAt = (i) => { let t = cache[i]; if (t === undefined) { const q = ps[gp[i]], g = gg[i]; t = cache[i] = dec.decode(q.kb.subarray(q.ko[g], q.ko[g + 1])); } return t; };
+  const bc = (x, y) => { const p = ps[gp[x]], q = ps[gp[y]], A = p.kb, B = q.kb, a = p.ko[gg[x]], la = p.ko[gg[x] + 1] - a, b = q.ko[gg[y]], lb = q.ko[gg[y] + 1] - b, m = la < lb ? la : lb; for (let i = 0; i < m; i++) { const d = A[a + i] - B[b + i]; if (d) return d; } return la - lb; };
+  return { F: F.subarray(0, n * W), n, keyAt, bc };
+}
 async function doGroup(m) {
   const t0 = performance.now(); const usesDerived = [m.key, ...(m.key2 ? [m.key2] : []), ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.key2 || null, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = /nogcache/.test(location.hash) || m.practice ? null : groupCache.get(ck); if (hit) { lastGroup = hit.lg; return send('grouped', m.id, Object.assign({}, hit.res, { ms: Math.round(performance.now() - t0) })); } const aggs = m.aggs || [{ fn: 'count' }];
   const { out } = await filtersOf(m.filters || {});
@@ -441,7 +455,10 @@ async function doGroup(m) {
   const at2 = new Map(), at1 = new Map(), K2 = []; let F2 = null; const PDc = aggs.map((a) => (a.fn === 'sum' || a.fn === 'avg' ? decP(plan[headers.indexOf(a.col)]) : 0));   // two keys: owners send label lists and pair numbers; texts are joined once per group here
   const NC2 = C2.size, tab = !lp && ps.some((p) => p.two) && C1.size * NC2 <= 1 << 22 ? new Int32Array(C1.size * NC2).fill(-1) : null;   // labels first: then pairs merge through one table
   let K1 = null, K2b = null, NK = 0;   // two keys through the table: the join runs in WebAssembly (rb/pairs.c merge), and the joined key texts are made only for rows that are shown or saved
-  if (lp) { K1 = lp.a1; K2b = lp.a2; F2 = lp.flat; NK = lp.a1.length; }
+  if (ps.some((p) => p.kb) && !ps.every((p) => p.kb)) { const d = new TextDecoder(); for (const p of ps) if (p.kb) { p.keys = Array.from({ length: p.n }, (_, g) => d.decode(p.kb.subarray(p.ko[g], p.ko[g + 1]))); p.kb = null; } }   /* some helper sent texts (not plain ASCII): all go the text way */
+  const BK = !lp && !m.key2 && ps.length && ps.every((p) => p.kb) ? byteKeysMerge(ps) : null;   /* count by one plain-text column (Dec 11): the helpers' key bytes join here by hash; texts only for rows shown or saved */
+  if (BK) { F2 = BK.F; NK = BK.n; }
+  else if (lp) { K1 = lp.a1; K2b = lp.a2; F2 = lp.flat; NK = lp.a1.length; }
   else if (tab) { const W = 1 + aggs.length * 4, X = pairsWasm(), hb = X.base(), cells = tab.length, nIn = ps.reduce((a, p) => a + (p.two ? p.a1.length : 0), 0), maxG = Math.min(cells, nIn);
     const lab0 = ps.reduce((a, p, pi) => a + (p.two ? GL[pi][0].length + GL[pi][1].length : 0), 0), need = hb + cells * 4 + maxG * (W * 8 + 8) + nIn * (8 + W * 8) + lab0 * 4 + 4096;
     if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536));
@@ -464,11 +481,11 @@ async function doGroup(m) {
       for (let i = 0; i < K.length; i++) { const k = K[i], v = fl ? fl.subarray(i * PW, i * PW + PW) : p.vals[i], g = map.get(k); if (g === undefined) { map.set(k, Float64Array.from(v)); continue; } g[0] += v[0];
         for (let q = 0; q < NA; q++) { const s = 1 + q * 4, op = OP[q]; if (PDc[q]) { mergeDec(g, s, v, s, PDc[q]); continue; } if (op === 1) { if (v[s] < g[s]) g[s] = v[s]; } else if (op === 2) { if (v[s] > g[s]) g[s] = v[s]; } else { g[s] += v[s]; g[s + 1] += v[s + 1]; } } } } }
   if (op1) { for (const k of op1.keys) K2.push(k); F2 = op1.F; }
-  const N1s = [...C1.keys()], N2s = [...C2.keys()], KS = K1 ? new Array(NK) : null, keyAt0 = K1 ? (m.key2 ? (i) => KS[i] ??= N1s[K1[i]] + '\u0000' + N2s[K2b[i]] : (i) => N1s[K1[i]]) : null;   // C1/C2 keep insertion order: index = label number
-  const W0 = 1 + aggs.length * 4, two0 = K2.length > 0 || NK > 0, keys0 = K1 ? { length: NK } : two0 ? K2 : [...map.keys()], gs0 = two0 ? null : [...map.values()], G = two0 ? (i) => F2.subarray(i * W0, i * W0 + W0) : (i) => gs0[i];   // two keys stay in one flat array
+  const N1s = [...C1.keys()], N2s = [...C2.keys()], KS = K1 ? new Array(NK) : null, keyAt0 = BK ? BK.keyAt : K1 ? (m.key2 ? (i) => KS[i] ??= N1s[K1[i]] + '\u0000' + N2s[K2b[i]] : (i) => N1s[K1[i]]) : null;   // C1/C2 keep insertion order: index = label number
+  const W0 = 1 + aggs.length * 4, two0 = K2.length > 0 || NK > 0, keys0 = BK || K1 ? { length: NK } : two0 ? K2 : [...map.keys()], gs0 = two0 ? null : [...map.values()], G = two0 ? (i) => F2.subarray(i * W0, i * W0 + W0) : (i) => gs0[i];   // two keys stay in one flat array
   const keyAt = keyAt0 || ((i) => keys0[i]);
   const cnt = two0 ? Float64Array.from({ length: keys0.length }, (_, i) => F2[i * W0]) : Float64Array.from(gs0, (g) => g[0]), idx = Uint32Array.from(keys0, (_, i) => i);   // sort by count, then text: no lookups inside the sort
-  const cmp = K1 ? (a, b) => cnt[b] - cnt[a] || (K1[a] !== K1[b] ? (N1s[K1[a]] < N1s[K1[b]] ? -1 : 1) : K2b[a] === K2b[b] ? 0 : N2s[K2b[a]] < N2s[K2b[b]] ? -1 : 1) : (a, b) => cnt[b] - cnt[a] || (keys0[a] < keys0[b] ? -1 : keys0[a] > keys0[b] ? 1 : 0), TOP = 1000;   // two keys: label by label (the same order as the joined text: no label holds U+0000)
+  const cmp = BK ? (a, b) => cnt[b] - cnt[a] || BK.bc(a, b) : K1 ? (a, b) => cnt[b] - cnt[a] || (K1[a] !== K1[b] ? (N1s[K1[a]] < N1s[K1[b]] ? -1 : 1) : K2b[a] === K2b[b] ? 0 : N2s[K2b[a]] < N2s[K2b[b]] ? -1 : 1) : (a, b) => cnt[b] - cnt[a] || (keys0[a] < keys0[b] ? -1 : keys0[a] > keys0[b] ? 1 : 0), TOP = 1000;   // two keys: label by label (the same order as the joined text: no label holds U+0000)
   let cand = null; if (keys0.length > TOP * 4) { let mx = 0; for (let i = 0; i < cnt.length; i++) if (cnt[i] > mx) mx = cnt[i]; if (mx <= 1048576) { const h = new Uint32Array(mx + 2); for (let i = 0; i < cnt.length; i++) h[cnt[i]]++; let thr = mx, acc = 0; for (; thr > 0; thr--) { acc += h[thr]; if (acc >= TOP) break; } cand = []; for (let i = 0; i < cnt.length; i++) if (cnt[i] >= thr) cand.push(i); } }   // only the groups that can be in the first 1,000 are sorted now (as the current engine does); a summary Save sorts all
   const top = topN(cand || Array.from(idx), cmp, TOP), allIdx = () => Array.from(idx).sort(cmp);
   const two = !!m.key2, head = (two ? [m.key, m.key2] : [m.key]).concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
