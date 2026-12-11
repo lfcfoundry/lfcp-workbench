@@ -1,4 +1,4 @@
-/* build 2026.12.11.1305 rebuild 7810b8c */
+/* build 2026.12.11.1809 rebuild 4b4be1f */
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 const PWS = !/nopwshare/.test(location.hash);   /* page-load warm-up of the count module, shared with the helpers (WebKitGTK grants count 34.5 -> 23 ms, Arrow 27) */
 'use strict';
@@ -7,7 +7,7 @@ const FFX = /Firefox\//.test((self.navigator || {}).userAgent || '') && !/nohost
 self.addEventListener('message', (e) => { if (e.data && e.data.type === 'rbHost') { HOST = true; e.stopImmediatePropagation(); } });
 function mkW(url) { if (!(HOST && FFX)) return new Worker(url); const ch = new MessageChannel(), hid = ++hostId, p = ch.port1; let om = null; self.postMessage({ type: 'rbSpawn', hid, url: new URL(url, self.location.href).href, port: ch.port2 }, [ch.port2]);
   return { postMessage: (m, t) => p.postMessage(m, t), get onmessage() { return om; }, set onmessage(f) { om = f; p.onmessage = f; }, addEventListener: (k, f, o) => { if (k === 'message') { p.addEventListener(k, f, o); p.start(); } }, removeEventListener: (k, f, o) => { if (k === 'message') p.removeEventListener(k, f, o); }, terminate: () => { p.onmessage = null; p.close(); self.postMessage({ type: 'rbKill', hid }); } }; }
-importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
+importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.3') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
 // lfc-pack's WebAssembly compiled once here at page load and shared with every owner (LfcPack.modules; #noshmod turns it off). LfcPack.warmShared then warms it
 // once here (about 50 ms of this thread). It was off in Firefox (12.5: whole job 789 vs 650 ms e-commerce); Dec 10, Firefox 158, 6 rounds with copies: whole job now 11-22% faster with it
 // (e-commerce 362 vs 469 ms, taxi 744 vs 831, SEC 302 vs 383, grants 495 vs 575), so it is on everywhere. #noswarm turns it off
@@ -57,7 +57,8 @@ async function doImport(m, src, qs) { tsNeg = null; B0 = null; B0tok++; IMP0 = t
   shardRows = new Array(id).fill(0); let left = N, qnl = false; const qpar = []; const stats = [], shardPlans = [], rcrc = [], badBy = []; let headCrc = 0, zipDone = false; const zd = new Map(), ZD = (k) => { let d = zd.get(k); if (!d) { d = {}; d.p = new Promise((r) => { d.res = r; }); zd.set(k, d); } return d; };
   const done = new Promise((res, rej) => {
     let progDone = 0, progAt = performance.now();   // progress for the page's bar and status line, at most every 100 ms
-    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'meta') { if (x.meta) noteTsNeg(x.meta, x.plan); if (x.meta && colEmpty) { for (let c = 0; c < x.meta.length; c++) if (!x.meta[c] || x.meta[c].empty === undefined) { colEmpty = null; break; } else if (x.meta[c].empty) colEmpty[c] = 1; } else colEmpty = null; shardRows[x.id] = x.n; if (x.qh != null) qpar[x.id] = [x.qh, x.qb]; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.bad != null) badBy[x.id] = x.bad; if (x.enc && x.enc !== enc) enc = 'windows-1252'; if (x.crc != null) rcrc[x.id] = [x.crc, x.len]; } else if (x.t && x.t[0] === 'z') ZD(x.t + x.i).res(x); else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } else if (x.t === 'pqerr') rej(Object.assign(new Error(x.message), { pqFallback: x.message === 'pqfallback' })); };
+    LC = new Map();
+    owners.forEach((w, o) => { w.onmessage = (e) => { const x = e.data; if (x.t === 'labcount') return labIn(x); if (x.t === 'meta') { if (x.meta) noteTsNeg(x.meta, x.plan); if (x.meta && colEmpty) { for (let c = 0; c < x.meta.length; c++) if (!x.meta[c] || x.meta[c].empty === undefined) { colEmpty = null; break; } else if (x.meta[c].empty) colEmpty[c] = 1; } else colEmpty = null; shardRows[x.id] = x.n; if (x.qh != null) qpar[x.id] = [x.qh, x.qb]; progDone++; const now = performance.now(); if (now - progAt > 100) { progAt = now; let rr = 0; for (const v of shardRows) rr += v || 0; send('progress', m.id, { rows: rr, bytes: Math.min(body, progDone * RANGE), total: body }); } if (x.plan) shardPlans.push(x.plan); if (x.bad != null) badBy[x.id] = x.bad; if (x.enc && x.enc !== enc) enc = 'windows-1252'; if (x.crc != null) rcrc[x.id] = [x.crc, x.len]; } else if (x.t && x.t[0] === 'z') ZD(x.t + x.i).res(x); else if (x.t === 'parsed') { stats.push(x); if (--left === 0) res(); } else if (x.t === 'pqerr') rej(Object.assign(new Error(x.message), { pqFallback: x.message === 'pqfallback' })); };
       w.postMessage({ t: 'parse', nOwners: N, giant: GIANT, stream: !!src, pq: !!pq && !lfc, lfc, lazy, foot: lazy ? pq.foot : null, cols: pq ? pq.cols : null, groups: pq ? per[o] : null, file, ranges: pq ? [] : per[o], noPrepack: lfc || /noprepack/.test(location.hash), mod, headers, plan, delim: d, enc, dataStart, popts: { level: 3, blockBytes: 2097152, share: false } }); });
   });
   if (lazy) { let plan0; try { const b0 = await (lzEarly ? lzEarly.pre0 : pq.R.columns(0, { text: 'bytes' })); await new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });   /* a first page waiting on block 0 is answered before the plan is worked out */ const pl0 = performance.now(); plan0 = RbParse.lfcPlan(b0, pq.cols, pq.R); if (/lzlog/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ planMs: Math.round(performance.now() - pl0) }) }); } catch (e) { plan0 = null; }   /* the plan from block 0, made once here while the owners open the file, then handed to all of them */
@@ -161,7 +162,7 @@ function earlyFromCols(b, cols, lo, hi) {   /* rows lo..hi of block 0 from its c
     if (v == null) x = null; else if (ArrayBuffer.isView(v) || Array.isArray(v)) x = v[r]; else if (v.ids && v.labels) { const k = v.ids[r], L = v.labels; x = earlyDec.decode(L.bytes.subarray(L.start[k], L.end[k])); } else if (v.bytes) x = v.end[r] > v.start[r] || !v.nulls ? earlyDec.decode(v.bytes.subarray(v.start[r], v.end[r])) : null;
     o[c.name] = x; } out.push(o); } return out; }
 function earlyCell(c, v) { if (v == null) return ''; if (typeof v === 'number') { if (v !== v) return ''; const x = c.decimals ? v / 10 ** c.decimals : v, show = c.decimals || c.fmt || 0; return show && c.type === 'number' ? x.toFixed(show) : String(x); } return String(v); }
-const LAZY = () => /lazyopen/.test(location.hash);
+const LAZY = () => !/nolazyopen/.test(location.hash);   /* saved files open lazily by default (Dec 11; was #lazyopen): #nolazyopen = read every block at open */
 /* A lazily opened file whose later blocks do not fit the plan made from block 0 (dates written another way): the file is read again whole (each block its own plan, as before), then the step runs again */
 async function lzRedo(m, f) { lzOpen = false; const name = srcName; owners.forEach((w) => w.terminate()); owners = []; await openSaved({ id: m.id, name, eager: true, quiet: true }); return f(m); }
 async function openSaved(m) {
@@ -266,7 +267,21 @@ function noteTsNeg(meta, pl) { let add = false; for (let c = 0; c < meta.length;
 let tsNeg = null;   // date-time columns with a value before 1970 in this table (owners' read-in lowest values): saved as dates in text (lfc-pack time columns start at 1970)
 const tsDesc = (c) => { const p = plan[c], fw = (p.fmt >> 8) & 15; if (tsNeg && tsNeg.has(c)) return { text: 1, pfmt: p.fmt }; return { kind: 'ts', unit: 'ms', fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; };
 const colType = (c) => (qk(c) === 'num' ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');
-const pfP = import('../src/query/query.mjs').then((q) => { parseFilter = q.parseFilter; }, () => {});
+const pfP = import('../src/query/query.mjs').then((q) => { parseFilter = q.parseFilter; matchF = q.matches; }, () => {});
+/* Label counts from the helpers (fresh imports): column -> per shard { labels (bytes, offsets), rows per label }. A filter on one such column is counted here, without
+   asking the helpers and waiting; they are still asked, and make their row lists before any later step reaches them (they answer in order). */
+let LC = new Map(), matchF = null; const lcDec = new TextDecoder(), lcEnc = new TextEncoder();
+function labIn(x) { const { ix, B, O, C, drop } = x; for (const id of drop) for (const m of LC.values()) m.delete(id);
+  for (let w = 0; w < ix.length; w += 5) { const c = ix[w + 1]; let m = LC.get(c); if (!m) LC.set(c, (m = new Map())); m.set(ix[w], { B, O, C, o: ix[w + 2], L: ix[w + 3], k: ix[w + 4], s: null }); } }
+function quickCount(out) {
+  if (/nolabcount/.test(location.hash) || lzOpen || out.length !== 1 || !matchF) return -1; const [c, f] = out[0], m = LC.get(c); if (!m || m.size !== shardRows.length) return -1; let k = 0;
+  if ((f.op === 'eq' || f.op === 'ne') && typeof f.value === 'string' && !/[\uD800-\uDFFF]/.test(f.value)) {   /* equal / not equal: label bytes compared with the value's bytes, no texts made */
+    const v = lcEnc.encode(f.value), n = v.length, eq = f.op === 'eq';
+    for (const [, e] of m) { const B = e.B, O = e.O, o = e.o, C = e.C, k0 = e.k; for (let j = 0; j < e.L; j++) { const a = O[o + j]; let same = O[o + j + 1] - a === n; for (let q = 0; same && q < n; q++) same = B[a + q] === v[q]; if (same === eq) k += C[k0 + j]; } }
+    return k; }
+  for (const [, e] of m) { const L = e.L, O = e.O, o = e.o, C = e.C, k0 = e.k; if (!e.s) { e.s = new Array(L); for (let j = 0; j < L; j++) e.s[j] = lcDec.decode(e.B.subarray(O[o + j], O[o + j + 1])); } for (let j = 0; j < L; j++) if (C[k0 + j] && matchF(f, e.s[j], 0)) k += C[k0 + j]; }
+  return k;
+}
 async function filtersOf(f) { if (!parseFilter) await pfP; const out = [], errors = {}; for (const [name, text] of Object.entries(f || {})) { const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, colType(c)); if (r.error) errors[name] = r.error; else if (r.filter) out.push([c, r.filter]); } return { out, errors }; }
 /* Label columns sorted by the helpers come back as each helper's sorted entries (uq) and a rank per row (K): one global order of the entries turns the
    ranks into numbers that compare the same as the strings (empty = NaN, last), so the merge compares numbers and no string per row is copied (Dec 10).
@@ -278,7 +293,7 @@ function uqRanks(ps) {
   for (const p of ps) { if (!p.uq) continue; const map = Float64Array.from(p.uq, (t) => gi.get(t)), K = p.K; for (let i = 0; i < K.length; i++) { const k = K[i]; K[i] = k !== k ? NaN : map[k]; } p.uq = null; p.text = null; } }
 async function doQuery(m) {
   const t0 = performance.now(); const { out, errors } = await filtersOf(m.filters);
-  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out, per: lzOpen }); viewCount = parts.reduce((a, p) => a + p.count, 0); selCnt = null; if (lzOpen) { selCnt = new Int32Array(shardRows.length); for (const p of parts) if (p.per) for (const [id, c] of p.per) selCnt[id] = c; else selCnt = null; } lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();
+  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const qc = quickCount(out); if (qc >= 0) { askAll({ op: 'filter', filters: out, per: false }).catch(() => { lastFk = null; }); viewCount = qc; selCnt = null; lastFk = fk; } } if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out, per: lzOpen }); viewCount = parts.reduce((a, p) => a + p.count, 0); selCnt = null; if (lzOpen) { selCnt = new Int32Array(shardRows.length); for (const p of parts) if (p.per) for (const [id, c] of p.per) selCnt[id] = c; else selCnt = null; } lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();
   if (m.sort && m.sort.col != null) {
     const ps = await askAll({ op: 'sort', col: m.sort.col, dir: m.sort.dir });   // k-way merge of the owners' sorted lists
     const n = viewCount, at = ps.map(() => 0), sign = m.sort.dir === 'desc' ? -1 : 1;
@@ -416,6 +431,50 @@ function topN(a, cmp, k) {   // the first k of a in cmp order, sorted: a bounded
   const down = () => { let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let w = i; if (l < k && cmp(h[l], h[w]) > 0) w = l; if (r < k && cmp(h[r], h[w]) > 0) w = r; if (w === i) return; const t = h[i]; h[i] = h[w]; h[w] = t; i = w; } };
   for (let i = k; i < a.length; i++) { const x = a[i]; if (cmp(x, h[0]) < 0) { h[0] = x; down(); } }
   return h.sort(cmp); }
+/* Count by one plain-text column (Dec 11, part 3): each helper sends its distinct keys as one byte buffer with offsets and hashes; they join here in one
+   hash table (bytes compared only on equal hashes). Key texts are made only when asked (the rows shown, a summary Save); ASCII byte order is text order. */
+/* page load, no file yet (Dec 11): the byte-key join of a count by one text column runs once on made-up keys, so the first real one runs compiled code */
+function warmByteKeys() { try { const mk = (seed) => { const n = 2048, W = 5, kb = new Uint8Array(n * 12), ko = new Int32Array(n + 1), kh = new Int32Array(n), flat = new Float64Array(n * W); let o = 0;
+    for (let g = 0; g < n; g++) { ko[g] = o; let h = 2166136261; const v = (Math.imul(g + seed, 2654435761) >>> 0).toString(16).padStart(12, '0'); for (let i = 0; i < 12; i++) { const y = v.charCodeAt(i); kb[o++] = y; h = Math.imul(h ^ y, 16777619); } kh[g] = h; flat[g * W] = 1; } ko[n] = o; return { kb, ko, kh, flat, W, n }; };
+  for (let k = 0; k < 2; k++) { const B = byteKeysMerge([mk(1), mk(1000), mk(3000)]), c = new Float64Array(B.n).fill(1); bkTop(B, c, 1000).forEach((i) => B.keyAt(i)); } for (let k = 0; k < 2; k++) { const mkn = (s) => { const n = 2048, W = 5, nk = new Float64Array(n), flat = new Float64Array(n * W); for (let g = 0; g < n; g++) { nk[g] = s + g * 3; flat[g * W] = 1; } return { nk, flat, W, n }; }, B = numKeysMerge([mkn(1), mkn(2000), mkn(5000)]), c = new Float64Array(B.n).fill(1); bnTop(B, c, 1000).forEach((i) => B.keyAt(i)); } } catch (e) {} }
+/* Count by one whole-number column (Dec 11, part 3): the helpers' distinct numbers join here through one index array over their range (a map past 8 million);
+   key texts (as String(n), the order the text way used) are made only when compared or shown. */
+function numKeysMerge(ps) {
+  const W = ps[0].W; let tot = 0, lo = Infinity, hi = -Infinity; for (const p of ps) { tot += p.n; const a = p.nk; for (let g = 0; g < p.n; g++) { const v = a[g]; if (v < lo) lo = v; if (v > hi) hi = v; } }
+  const vals = new Float64Array(tot), F = new Float64Array(tot * W); let n = 0, nanAt = -1; const small = hi - lo < 8388608, ix = small ? new Int32Array(Math.max(1, hi - lo + 1)).fill(-1) : null, mp = small ? null : new Map();
+  for (const p of ps) { const a = p.nk, fl = p.flat; for (let g = 0; g < p.n; g++) { const v = a[g]; let t;
+      if (v !== v) { if (nanAt < 0) { nanAt = n; vals[n] = NaN; for (let k = 0; k < W; k++) F[n * W + k] = fl[g * W + k]; n++; continue; } t = nanAt; }
+      else { t = small ? ix[v - lo] : mp.get(v); if (t === undefined || t < 0) { if (small) ix[v - lo] = n; else mp.set(v, n); vals[n] = v; for (let k = 0; k < W; k++) F[n * W + k] = fl[g * W + k]; n++; continue; } }
+      for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; } }
+  const S = { vals, n, txt: new Array(n), F: F.subarray(0, n * W) }; S.keyAt = (i) => nkText(S, i); return S;
+}
+function nkText(S, i) { let t = S.txt[i]; if (t === undefined) { const v = S.vals[i]; t = S.txt[i] = v !== v ? '' : String(v); } return t; }
+function bnCmp(S, cnt, x, y) { const d = cnt[y] - cnt[x]; if (d) return d; const a = nkText(S, x), b = nkText(S, y); return a < b ? -1 : a > b ? 1 : 0; }
+function bnTop(S, cnt, k) { const n = S.n, H = new Int32Array(Math.min(k, n)); let h = 0;
+  const down = (i) => { for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h && bnCmp(S, cnt, H[l], H[m]) > 0) m = l; if (r < h && bnCmp(S, cnt, H[r], H[m]) > 0) m = r; if (m === i) return; const t = H[i]; H[i] = H[m]; H[m] = t; i = m; } };
+  for (let i = 0; i < n; i++) { if (h < H.length) { let j = h++; H[j] = i; while (j > 0) { const p = (j - 1) >> 1; if (bnCmp(S, cnt, H[j], H[p]) <= 0) break; const t = H[j]; H[j] = H[p]; H[p] = t; j = p; } continue; }
+    if (bnCmp(S, cnt, i, H[0]) >= 0) continue; H[0] = i; down(0); }
+  return Array.from(H.subarray(0, h)).sort((x, y) => bnCmp(S, cnt, x, y)); }
+function byteKeysMerge(ps) {
+  const W = ps[0].W; let tot = 0; for (const p of ps) tot += p.n; let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
+  const gp = new Int32Array(tot), gg = new Int32Array(tot), F = new Float64Array(tot * W); let n = 0;
+  for (let pi = 0; pi < ps.length; pi++) { const p = ps[pi], kb = p.kb, ko = p.ko, kh = p.kh, fl = p.flat;
+    for (let g = 0; g < p.n; g++) { const h = kh[g], a = ko[g], L = ko[g + 1] - a; let s = h & msk;
+      for (;;) { const t = tab[s]; if (t < 0) { tab[s] = n; gp[n] = pi; gg[n] = g; for (let k = 0; k < W; k++) F[n * W + k] = fl[g * W + k]; n++; break; }
+        const q = ps[gp[t]], g2 = gg[t]; if (q.kh[g2] === h) { const a2 = q.ko[g2]; if (q.ko[g2 + 1] - a2 === L) { const K = q.kb; let same = true; for (let i = 0; i < L; i++) if (K[a2 + i] !== kb[a + i]) { same = false; break; } if (same) { for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; break; } } }
+        s = (s + 1) & msk; } } }
+  const dec = new TextDecoder(), cache = new Array(n), keyAt = (i) => { let t = cache[i]; if (t === undefined) { const q = ps[gp[i]], g = gg[i]; t = cache[i] = dec.decode(q.kb.subarray(q.ko[g], q.ko[g + 1])); } return t; };
+  const bc = (x, y) => { const p = ps[gp[x]], q = ps[gp[y]], A = p.kb, B = q.kb, a = p.ko[gg[x]], la = p.ko[gg[x] + 1] - a, b = q.ko[gg[y]], lb = q.ko[gg[y] + 1] - b, m = la < lb ? la : lb; for (let i = 0; i < m; i++) { const d = A[a + i] - B[b + i]; if (d) return d; } return la - lb; };
+  return { F: F.subarray(0, n * W), n, keyAt, bc, ps, gp, gg };
+}
+/* count first, then key bytes (ASCII: same order as the text); plain functions, so the page-load practice compiles the very code the real count runs */
+function bkCmp(S, cnt, x, y) { const d = cnt[y] - cnt[x]; if (d) return d; const p = S.ps[S.gp[x]], q = S.ps[S.gp[y]], A = p.kb, B = q.kb, gx = S.gg[x], gy = S.gg[y], a = p.ko[gx], la = p.ko[gx + 1] - a, b = q.ko[gy], lb = q.ko[gy + 1] - b, m = la < lb ? la : lb;
+  for (let i = 0; i < m; i++) { const e = A[a + i] - B[b + i]; if (e) return e; } return la - lb; }
+function bkTop(S, cnt, k) { const n = S.n, H = new Int32Array(Math.min(k, n)); let h = 0;
+  const down = (i) => { for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h && bkCmp(S, cnt, H[l], H[m]) > 0) m = l; if (r < h && bkCmp(S, cnt, H[r], H[m]) > 0) m = r; if (m === i) return; const t = H[i]; H[i] = H[m]; H[m] = t; i = m; } };
+  for (let i = 0; i < n; i++) { if (h < H.length) { let j = h++; H[j] = i; while (j > 0) { const p = (j - 1) >> 1; if (bkCmp(S, cnt, H[j], H[p]) <= 0) break; const t = H[j]; H[j] = H[p]; H[p] = t; j = p; } continue; }
+    if (bkCmp(S, cnt, i, H[0]) >= 0) continue; H[0] = i; down(0); }
+  return Array.from(H.subarray(0, h)).sort((x, y) => bkCmp(S, cnt, x, y)); }
 async function doGroup(m) {
   const t0 = performance.now(); const usesDerived = [m.key, ...(m.key2 ? [m.key2] : []), ...(m.aggs || []).map((x) => x.col), ...Object.keys(m.filters || {})].some((n) => { const c = headers.indexOf(n); return c >= 0 && plan[c].derived; }); const ck = importGen + '|' + (usesDerived ? derivedN : '') + '|' + JSON.stringify([m.key, m.key2 || null, m.aggs, m.filters || {}]);  /* an added column changes no existing summary */ const hit = /nogcache/.test(location.hash) || m.practice ? null : groupCache.get(ck); if (hit) { lastGroup = hit.lg; return send('grouped', m.id, Object.assign({}, hit.res, { ms: Math.round(performance.now() - t0) })); } const aggs = m.aggs || [{ fn: 'count' }];
   const { out } = await filtersOf(m.filters || {});
@@ -427,7 +486,12 @@ async function doGroup(m) {
   const at2 = new Map(), at1 = new Map(), K2 = []; let F2 = null; const PDc = aggs.map((a) => (a.fn === 'sum' || a.fn === 'avg' ? decP(plan[headers.indexOf(a.col)]) : 0));   // two keys: owners send label lists and pair numbers; texts are joined once per group here
   const NC2 = C2.size, tab = !lp && ps.some((p) => p.two) && C1.size * NC2 <= 1 << 22 ? new Int32Array(C1.size * NC2).fill(-1) : null;   // labels first: then pairs merge through one table
   let K1 = null, K2b = null, NK = 0;   // two keys through the table: the join runs in WebAssembly (rb/pairs.c merge), and the joined key texts are made only for rows that are shown or saved
-  if (lp) { K1 = lp.a1; K2b = lp.a2; F2 = lp.flat; NK = lp.a1.length; }
+  if (ps.some((p) => p.nk) && !ps.every((p) => p.nk)) for (const p of ps) if (p.nk) { p.keys = Array.from(p.nk, (v) => (v !== v ? '' : String(v))); p.nk = null; }   /* whole numbers in some helpers only: all go the text way */
+  const BN = !lp && !m.key2 && ps.length && ps.every((p) => p.nk) ? numKeysMerge(ps) : null;
+  if (ps.some((p) => p.kb) && !ps.every((p) => p.kb)) { const d = new TextDecoder(); for (const p of ps) if (p.kb) { p.keys = Array.from({ length: p.n }, (_, g) => d.decode(p.kb.subarray(p.ko[g], p.ko[g + 1]))); p.kb = null; } }   /* some helper sent texts (not plain ASCII): all go the text way */
+  const BK = BN || (!lp && !m.key2 && ps.length && ps.every((p) => p.kb) ? byteKeysMerge(ps) : null);   /* count by one plain-text column (Dec 11): the helpers' key bytes join here by hash; texts only for rows shown or saved */
+  if (BK) { F2 = BK.F; NK = BK.n; }
+  else if (lp) { K1 = lp.a1; K2b = lp.a2; F2 = lp.flat; NK = lp.a1.length; }
   else if (tab) { const W = 1 + aggs.length * 4, X = pairsWasm(), hb = X.base(), cells = tab.length, nIn = ps.reduce((a, p) => a + (p.two ? p.a1.length : 0), 0), maxG = Math.min(cells, nIn);
     const lab0 = ps.reduce((a, p, pi) => a + (p.two ? GL[pi][0].length + GL[pi][1].length : 0), 0), need = hb + cells * 4 + maxG * (W * 8 + 8) + nIn * (8 + W * 8) + lab0 * 4 + 4096;
     if (need > X.memory.buffer.byteLength) X.memory.grow(Math.ceil((need - X.memory.buffer.byteLength) / 65536));
@@ -450,13 +514,13 @@ async function doGroup(m) {
       for (let i = 0; i < K.length; i++) { const k = K[i], v = fl ? fl.subarray(i * PW, i * PW + PW) : p.vals[i], g = map.get(k); if (g === undefined) { map.set(k, Float64Array.from(v)); continue; } g[0] += v[0];
         for (let q = 0; q < NA; q++) { const s = 1 + q * 4, op = OP[q]; if (PDc[q]) { mergeDec(g, s, v, s, PDc[q]); continue; } if (op === 1) { if (v[s] < g[s]) g[s] = v[s]; } else if (op === 2) { if (v[s] > g[s]) g[s] = v[s]; } else { g[s] += v[s]; g[s + 1] += v[s + 1]; } } } } }
   if (op1) { for (const k of op1.keys) K2.push(k); F2 = op1.F; }
-  const N1s = [...C1.keys()], N2s = [...C2.keys()], KS = K1 ? new Array(NK) : null, keyAt0 = K1 ? (m.key2 ? (i) => KS[i] ??= N1s[K1[i]] + '\u0000' + N2s[K2b[i]] : (i) => N1s[K1[i]]) : null;   // C1/C2 keep insertion order: index = label number
-  const W0 = 1 + aggs.length * 4, two0 = K2.length > 0 || NK > 0, keys0 = K1 ? { length: NK } : two0 ? K2 : [...map.keys()], gs0 = two0 ? null : [...map.values()], G = two0 ? (i) => F2.subarray(i * W0, i * W0 + W0) : (i) => gs0[i];   // two keys stay in one flat array
+  const N1s = [...C1.keys()], N2s = [...C2.keys()], KS = K1 ? new Array(NK) : null, keyAt0 = BK ? BK.keyAt : K1 ? (m.key2 ? (i) => KS[i] ??= N1s[K1[i]] + '\u0000' + N2s[K2b[i]] : (i) => N1s[K1[i]]) : null;   // C1/C2 keep insertion order: index = label number
+  const W0 = 1 + aggs.length * 4, two0 = K2.length > 0 || NK > 0, keys0 = BK || K1 ? { length: NK } : two0 ? K2 : [...map.keys()], gs0 = two0 ? null : [...map.values()], G = two0 ? (i) => F2.subarray(i * W0, i * W0 + W0) : (i) => gs0[i];   // two keys stay in one flat array
   const keyAt = keyAt0 || ((i) => keys0[i]);
   const cnt = two0 ? Float64Array.from({ length: keys0.length }, (_, i) => F2[i * W0]) : Float64Array.from(gs0, (g) => g[0]), idx = Uint32Array.from(keys0, (_, i) => i);   // sort by count, then text: no lookups inside the sort
-  const cmp = K1 ? (a, b) => cnt[b] - cnt[a] || (K1[a] !== K1[b] ? (N1s[K1[a]] < N1s[K1[b]] ? -1 : 1) : K2b[a] === K2b[b] ? 0 : N2s[K2b[a]] < N2s[K2b[b]] ? -1 : 1) : (a, b) => cnt[b] - cnt[a] || (keys0[a] < keys0[b] ? -1 : keys0[a] > keys0[b] ? 1 : 0), TOP = 1000;   // two keys: label by label (the same order as the joined text: no label holds U+0000)
-  let cand = null; if (keys0.length > TOP * 4) { let mx = 0; for (let i = 0; i < cnt.length; i++) if (cnt[i] > mx) mx = cnt[i]; if (mx <= 1048576) { const h = new Uint32Array(mx + 2); for (let i = 0; i < cnt.length; i++) h[cnt[i]]++; let thr = mx, acc = 0; for (; thr > 0; thr--) { acc += h[thr]; if (acc >= TOP) break; } cand = []; for (let i = 0; i < cnt.length; i++) if (cnt[i] >= thr) cand.push(i); } }   // only the groups that can be in the first 1,000 are sorted now (as the current engine does); a summary Save sorts all
-  const top = topN(cand || Array.from(idx), cmp, TOP), allIdx = () => Array.from(idx).sort(cmp);
+  const cmp = BN ? (a, b) => bnCmp(BN, cnt, a, b) : BK ? (a, b) => bkCmp(BK, cnt, a, b) : K1 ? (a, b) => cnt[b] - cnt[a] || (K1[a] !== K1[b] ? (N1s[K1[a]] < N1s[K1[b]] ? -1 : 1) : K2b[a] === K2b[b] ? 0 : N2s[K2b[a]] < N2s[K2b[b]] ? -1 : 1) : (a, b) => cnt[b] - cnt[a] || (keys0[a] < keys0[b] ? -1 : keys0[a] > keys0[b] ? 1 : 0), TOP = 1000;   // two keys: label by label (the same order as the joined text: no label holds U+0000)
+  let cand = null; if (!BK && keys0.length > TOP * 4) { let mx = 0; for (let i = 0; i < cnt.length; i++) if (cnt[i] > mx) mx = cnt[i]; if (mx <= 1048576) { const h = new Uint32Array(mx + 2); for (let i = 0; i < cnt.length; i++) h[cnt[i]]++; let thr = mx, acc = 0; for (; thr > 0; thr--) { acc += h[thr]; if (acc >= TOP) break; } cand = []; for (let i = 0; i < cnt.length; i++) if (cnt[i] >= thr) cand.push(i); } }   // only the groups that can be in the first 1,000 are sorted now (as the current engine does); a summary Save sorts all
+  const top = BN ? bnTop(BN, cnt, TOP) : BK ? bkTop(BK, cnt, TOP) : topN(cand || Array.from(idx), cmp, TOP), allIdx = () => Array.from(idx).sort(cmp);
   const two = !!m.key2, head = (two ? [m.key, m.key2] : [m.key]).concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
   const valOf = (g, a, q) => { const s = 1 + q * 4; if (a.fn === 'count') return g[0]; if (PDc[q]) return g[s + 1] ? exactDec(g, s, PDc[q], a.fn === 'avg') : NaN; if (a.fn === 'rate') return g[s] / g[0]; if (a.fn === 'avg' || a.fn === 'sum') return g[s + 1] ? (a.fn === 'avg' ? g[s] / g[s + 1] : g[s]) : NaN; return isFinite(g[s]) ? g[s] : NaN; };
   const keyCells = (k) => (two ? k.split('\u0000') : [k]);
@@ -626,7 +690,7 @@ const SPARE = []; function ownWarm() {   /* No file picked in the first 0.4 s: t
    the shared modules only share WebAssembly). Same rule as the page-load warm-up above (now on in Firefox too). #noownwarm turns it off.
    Race 12.10 (4 cores, file picked 1.5 s after load, whole job): WebKitGTK e-commerce 0.69 vs 0.92 s, taxi 1.14 vs 1.21; Chromium 0.66-0.69 vs 0.78-0.84, taxi 1.05 vs 1.28; Save step not slower. */
   const n = ownerCap(); while (SPARE.length < n) { const w = mkW('owner.js' + location.hash); Promise.all([LMODS, modP.catch(() => null)]).then(([mods, mod]) => { if (mods) w.postMessage({ t: 'lfcmods', mods }); w.postMessage({ t: 'pwarmEarly', mod }); }); SPARE.push(w); } }
-function fillSpare() { warmEarly(); if (!/lazyopen/.test(location.hash) || /nospare/.test(location.hash)) return; const n = ownerCap(); while (SPARE.length < n) { const w = mkW('owner.js' + location.hash); if (LMODS) LMODS.then((mods) => w.postMessage({ t: 'lfcmods', mods })); w.postMessage({ t: 'warm' }); SPARE.push(w);   /* spare owners get the shared modules now, or their idle warm-ups wait until the file opens and land on top of the first steps (WebKitGTK open flow 0.29 s -> 0.9 s) */ } }
+function fillSpare() { warmEarly(); if (!LAZY() || /nospare/.test(location.hash)) return; const n = ownerCap(); while (SPARE.length < n) { const w = mkW('owner.js' + location.hash); if (LMODS) LMODS.then((mods) => w.postMessage({ t: 'lfcmods', mods })); w.postMessage({ t: 'warm' }); SPARE.push(w);   /* spare owners get the shared modules now, or their idle warm-ups wait until the file opens and land on top of the first steps (WebKitGTK open flow 0.29 s -> 0.9 s) */ } }
 // The summary Save packs in this thread, which packs nothing else: at the first idle the packer is started and run on small made-up summaries (text key + count + average),
 // so the user's first summary Save does not pay for it (WebKitGTK: packer start 9-23 ms + first pack 14-31 ms, live 8-27 ms for the whole step).
 let summaryWarm = null;
@@ -638,7 +702,7 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   if (m.type === 'cancel') { if (m.id != null && m.id === impId) { impTok = null; impId = null; owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; importGen++; storeP = null; send('cancelled', m.id, {}); } else if (legacy && legacyWait.has(m.id)) legacy.postMessage(m); return; } clearTimeout(idleT); setIdle(false);
   if (m.type === 'open' && m.name && (m.name !== srcName || !headers)) {   /* !headers: the table was dropped since (another file went to the current engine) */   // a saved dataset. The rebuild reads the saves it keeps in this tab (no browser storage, as in WebKitGTK here, where the current engine never saw them), and with #rbopen every saved file;
     // otherwise the current engine opens it: it reads only the blocks a step needs, so the table shows at once (measured Dec 5: reading every block first is 0.3-0.8 s before the first rows, and open + filter + sort + summary takes longer in total)
-    if (legacyOpen === '(import)' || /oldopen/.test(location.hash) || (!MEMF.has(m.name) && !/rbopen/.test(location.hash))) return toLegacy(m);
+    if (legacyOpen === '(import)' || /oldopen/.test(location.hash) || (!MEMF.has(m.name) && /norbopen/.test(location.hash))) return toLegacy(m);
     clearTimeout(idleT); setIdle(false); legacyOpen = null; const op = openSaved(m); if (LAZY()) { lzWait = op.catch(() => {}).finally(() => { lzWait = null; lzEarly = null; }); } op.catch(() => { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; srcName = null; toLegacy(m); }).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }
   if (lzWait && m.type !== 'import' && m.type !== 'open') { if (earlyOk(m)) { earlyDo(m).catch((err) => send('error', m.id, { message: String(err && err.message || err) })); return; } lzQueued++; lzWait.then(() => { lzQueued--; self.onmessage(e); }); return; }   /* other steps wait until the owners are ready */
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
@@ -675,4 +739,4 @@ self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'delete' && m.name && MEMF.has(m.name)) { MEMF.delete(m.name); send('deleted', m.id, { name: m.name }); return; }   /* a table kept in this tab (no browser storage) */
   return rbMain(e); };
 /* PWS (default on Dec 10; #nopwshare = off): the summary module is compiled and every loop run once at page load, before a file is picked (stops when an import starts): the helpers get it already compiled */
-if (PWS) setTimeout(() => { if (impId != null || headers) return; warmPairsCoord().catch(() => {}).then(() => warmMerge()).catch(() => {}); }, 400);   /* Dec 10 (part 3): only when no file was picked in the first 0.4 s, as the other page-load warm-ups (a file picked at once: Firefox taxi sort 22.5 vs 20.5 ms with it, lead 3) */
+if (PWS) setTimeout(() => { if (impId != null || headers) return; warmPairsCoord().catch(() => {}).then(() => warmMerge()).catch(() => {}).then(() => { if (impId == null && !headers && /(^|[^a-z])cw([^a-z]|$)/.test(location.hash)) warmByteKeys(); }); }, 400);   /* Dec 10 (part 3): only when no file was picked in the first 0.4 s, as the other page-load warm-ups (a file picked at once: Firefox taxi sort 22.5 vs 20.5 ms with it, lead 3) */
