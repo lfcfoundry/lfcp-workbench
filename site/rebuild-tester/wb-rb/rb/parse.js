@@ -106,7 +106,7 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
     if (!ne.length) { plan.push({ kind: 'text', fmt: 0 }); continue; }
     if (ne.every((v) => RE_WHOLE.test(v) && Math.abs(+v) <= 2147483647)) { plan.push({ kind: 'whole', fmt: 0 }); continue; }
     if (ne.every((v) => RE_FREE.test(v) && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: 0 }); continue; }
-    const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
+    const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/0+$/, '').replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
     const df = guessDate(ne); if (df) { plan.push({ kind: 'date', fmt: df }); continue; }
     const dist = new Set(vals).size; plan.push(dist <= 4096 && dist * 4 <= vals.length ? { kind: 'dict', fmt: 0 } : dist * 5 <= vals.length * 4 ? { kind: 'dict', fmt: 0, tryDict: 1 } : { kind: 'text', fmt: 0 });   // some repetition in the sample: try labels per range (a 64 KB sample is too small to judge a few thousand distinct values); a range with too many distinct values turns the column back to text
   }
@@ -115,14 +115,14 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
 }
 
 // Columns for LfcPack.packBlock (no copies for text, dict, numbers; date columns in ISO form go as typed timestamps, other date forms as text).
-function packCols(sh, plan, headers) {
+function packCols(sh, plan, headers, tsNeg) {   // tsNeg: column numbers saved as dates in text even when ISO (a value before 1970 somewhere in the table: lfc-pack's time columns start at 1970)
   const o = Object.create(null), n = sh.n, enc = new TextEncoder();
   for (let c = 0; c < plan.length; c++) {
     const x = sh.cols[c], p = plan[c]; let v;
     if (p.kind === 'number') v = x;
     else if (p.kind === 'whole') { if (!x.nullBits) v = x.v; else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } }
     else if (p.kind === 'dict') { const k = x.dict.off.length - 1; v = { kind: 'dict', labels: { bytes: x.dict.bytes, start: x.dict.off.subarray(0, k), end: x.dict.off.subarray(1) }, ids: x.codes }; }
-    else if (p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15)) { const fw = (p.fmt >> 8) & 15; v = { kind: 'ts', unit: 'ms', values: x, fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; }
+    else if (p.kind === 'date' && !(tsNeg && tsNeg.has(c)) && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15)) { const fw = (p.fmt >> 8) & 15; v = { kind: 'ts', unit: 'ms', values: x, fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; }
     else if (p.kind === 'date') { const parts = [], start = new Int32Array(n), end = new Int32Array(n), seen = new Map(); let len = 0; for (let r = 0; r < n; r++) { const k = x[r]; let at = seen.get(k); if (at === undefined) { const t = cellText(sh, plan, c, r); parts.push(t); at = [len, len + t.length]; len += t.length; seen.set(k, at); } start[r] = at[0]; end[r] = at[1]; } v = { bytes: enc.encode(parts.join('')), start, end }; }   // each distinct date is written once and rows point at it (same file bytes; e-commerce whole-table Save -20%)
     else v = { bytes: x.bytes, start: x.off.subarray(0, n), end: x.off.subarray(1) };
     o[headers[c]] = v;
