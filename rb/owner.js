@@ -600,9 +600,13 @@ function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell pass
   const t = testFor(sh, c, f); for (let r = 0; r < n; r++) if (mask[r] && !t(r)) mask[r] = 0;
 }
 let MSK = null; const maskScratch = (n) => { if (!MSK || MSK.length < n) MSK = new Uint8Array(n); const m = MSK.subarray(0, n); m.fill(1); return m; };   /* one mask per helper, not one per shard */
+/* the per-shard loops of applyFilter as small one-loop functions: inside the shard loop they were compiled for one loop, thrown away when it ended, and compiled again
+   (Chromium 156 taxi: 33 'exit from OSR'd inner loop' restarts in one page). Same rows. */
+function iotaRows(n) { const o = new Int32Array(n); for (let r = 0; r < n; r++) o[r] = r; return o; }
+function rowsFromMask(mask, n) { let m = 0; for (let r = 0; r < n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < n; r++) if (mask[r]) out[m++] = r; return out; }
 function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
-  const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { const o = new Int32Array(zv ? sh.n : 0); for (let r = 0; r < o.length; r++) o[r] = r; sel.set(sh.id, o); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); let m = 0; for (let r = 0; r < sh.n; r++) m += mask[r]; const out = new Int32Array(m); m = 0; for (let r = 0; r < sh.n; r++) if (mask[r]) out[m++] = r; sel.set(sh.id, out); }
+  const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { sel.set(sh.id, iotaRows(zv ? sh.n : 0)); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); sel.set(sh.id, rowsFromMask(mask, sh.n)); }
 }
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
@@ -925,6 +929,12 @@ function deriveText(src, fn, name) {   // a text column from the source cell's t
     sh.kind.push('text'); sh.cols.push(col); raw.kind.push('text'); raw.cols.push(col); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); }
 }
 const derivedText = (raw, c, r) => { const x = raw.cols[c]; if (x && x.bytes) return utf.decode(x.bytes.subarray(x.start[r], x.end[r])); const v = x[r]; return v !== v ? '' : String(v); };   /* a derived column's cell as text */
+/* deriveCol's row loops as small one-loop functions: inside the shard loop they were compiled, thrown away at each loop end and compiled again
+   (Chromium 156 taxi: 11-27 'exit from OSR'd inner loop' restarts in one page). Same values. */
+function hourOf(out, xs, n, per) { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 3600) % 24) + 24) % 24; } }
+function minuteOf(out, xs, n, per) { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 60) % 60) + 60) % 60; } }
+function ymdOf(out, xs, n, per, fn) { let lastDay = NaN, lastY = NaN; for (let r = 0; r < n; r++) { const v = xs[r]; if (v !== v) { out[r] = NaN; continue; } const day = Math.floor(Math.floor(v / per) / 86400); if (day !== lastDay) { const d = new Date(day * 86400000); lastDay = day; lastY = fn === 'year' ? d.getUTCFullYear() : fn === 'month' ? d.getUTCMonth() + 1 : d.getUTCDate(); } out[r] = lastY; } }
+function memoOf(out, memo, cd, n) { for (let r = 0; r < n; r++) out[r] = memo[cd[r]]; }
 function deriveCol(src, fn, name) {
   if (TEXT_DERIVE.includes(fn)) return deriveText(src, fn, name);
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
@@ -933,12 +943,12 @@ function deriveCol(src, fn, name) {
     if ((k === 'ts' || rts) && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) {
       const zr = rts && raw0.cold && raw0.cold.deep ? coldRef(sh.id, c) : null, xs = zr ? zF64(zr, n) : rts ? raw0.cols[c] : x, per = rts ? 1000 : 1000 / unitMs(tsUnit[c]), t = rts ? raw0.plan[c].fmt & 15 : 2, noTime = rts && (t === 1 || (t === 3 && !((raw0.plan[c].fmt >> 6) & 1)));
       if (noTime && (fn === 'hour' || fn === 'minute')) out.fill(NaN);   // a date with no time of day has no hour
-      else if (fn === 'hour') { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 3600) % 24) + 24) % 24; } }
-      else if (fn === 'minute') { for (let r = 0; r < n; r++) { const v = xs[r]; out[r] = v !== v ? NaN : ((Math.floor(Math.floor(v / per) / 60) % 60) + 60) % 60; } }
-      else { let lastDay = NaN, lastY = NaN; for (let r = 0; r < n; r++) { const v = xs[r]; if (v !== v) { out[r] = NaN; continue; } const day = Math.floor(Math.floor(v / per) / 86400); if (day !== lastDay) { const d = new Date(day * 86400000); lastDay = day; lastY = fn === 'year' ? d.getUTCFullYear() : fn === 'month' ? d.getUTCMonth() + 1 : d.getUTCDate(); } out[r] = lastY; } } }
+      else if (fn === 'hour') hourOf(out, xs, n, per);
+      else if (fn === 'minute') minuteOf(out, xs, n, per);
+      else ymdOf(out, xs, n, per, fn); }
     else if (lazy) {   // whole/dict/other dates read directly (same values as their text view; no view copy)
       const f = NF(fn), raw = shards.get(sh.id), rx = raw.cols[c], rk = raw.kind[c], p = raw.plan[c];
-      if (rk === 'dict') { const memo = Float64Array.from(dictStr(rx), (t) => f(t)), cd = rx.codes; for (let r = 0; r < n; r++) out[r] = memo[cd[r]]; }
+      if (rk === 'dict') { const memo = Float64Array.from(dictStr(rx), (t) => f(t)); memoOf(out, memo, rx.codes, n); }
       else if (rk === 'whole') out.fill(NaN);   // the number view gives no text, so these derive to empty, as before
       else { const e = f(''), memo = new Map(); for (let r = 0; r < n; r++) { const v = rx[r]; if (v !== v) { out[r] = e; continue; } let y = memo.get(v); if (y === undefined) memo.set(v, (y = f(RbParse.dateText(v, p.fmt)))); out[r] = y; } } }
     else { const f = NF(fn); for (let r = 0; r < n; r++) { const v = cellAt(sh, c, r); out[r] = typeof v === 'string' ? f(v) : k === 'ts' && v != null ? f(tsText(x[r], c)) : NaN; } }
