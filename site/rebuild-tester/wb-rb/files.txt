@@ -55,3 +55,7 @@ vendor/lfcp/1.8.2/LICENSE-JS-modules.txt
 vendor/lfcp/1.8.2/NOTICE-zstd.txt
 vendor/lfcp/1.8.2/PROVENANCE.md
 vendor/lfcp/1.8.2/lfc-pack-format1.js
+vendor/lfcp/1.8.3/LICENSE-JS-modules.txt
+vendor/lfcp/1.8.3/NOTICE-zstd.txt
+vendor/lfcp/1.8.3/PROVENANCE.md
+vendor/lfcp/1.8.3/lfc-pack-format1.js

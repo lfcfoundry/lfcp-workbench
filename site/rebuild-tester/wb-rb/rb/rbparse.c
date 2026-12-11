@@ -241,6 +241,9 @@ EXPORT("parse") u32 parse(u32 len){
 // ---- the image: every column of the shard in one region, 8-byte aligned parts ----
 // desc per column (u32 x 8): kind, aOff, aLen, bOff, bLen, cOff, cLen, count (nulls; dict: distinct) ; stats per column (f64 x 2): min, max
 static u32 DESC[MAXC * 8]; static f64 STAT[MAXC * 2];
+// label columns: rows per label (u32 x distinct) at CNTO[c] in the image, made while the codes are copied (the coordinator counts a one-column text filter from these)
+static u32 CNTO[MAXC];
+EXPORT("cnto") u32 cnto(void){ return (u32)CNTO; }
 EXPORT("desc") u32 desc(void){ return (u32)DESC; }
 EXPORT("stat") u32 stat(void){ return (u32)STAT; }
 static inline u32 al8(u32 x){ return (x + 7) & ~7u; }
@@ -252,7 +255,7 @@ EXPORT("finish") u32 finish(void){   // returns the image's start; its size is i
     u8 k = kind[c]; u32* d = DESC + c * 8; d[0] = k; d[7] = k == 1 ? DN[c] : nulls[c]; STAT[c * 2] = mn[c]; STAT[c * 2 + 1] = mx[c];
     if (k == 3 || k == 4) { d[1] = sz; d[2] = R * 8; sz = al8(sz + R * 8); d[3] = d[4] = d[5] = d[6] = 0; }
     else if (k == 2) { d[1] = sz; d[2] = R * 4; sz = al8(sz + R * 4); d[3] = sz; d[4] = nulls[c] ? (R + 7) >> 3 : 0; sz = al8(sz + d[4]); d[5] = d[6] = 0; }
-    else if (k == 1) { u32 cw = DN[c] <= 65536 ? 2 : 4, lb = 0; for (u32 e = 0; e < DN[c]; e++) lb += DLL[c][e]; d[1] = sz; d[2] = R * cw; sz = al8(sz + R * cw); d[3] = sz; d[4] = lb; sz = al8(sz + lb); d[5] = sz; d[6] = (DN[c] + 1) * 4; sz = al8(sz + d[6]); }
+    else if (k == 1) { u32 cw = DN[c] <= 65536 ? 2 : 4, lb = 0; for (u32 e = 0; e < DN[c]; e++) lb += DLL[c][e]; d[1] = sz; d[2] = R * cw; sz = al8(sz + R * cw); d[3] = sz; d[4] = lb; sz = al8(sz + lb); d[5] = sz; d[6] = (DN[c] + 1) * 4; sz = al8(sz + d[6]); CNTO[c] = sz; sz = al8(sz + DN[c] * 4); }
     else { u32 tb = 0; for (u32 r = 0; r < R; r++) tb += TL[c][r]; d[1] = sz; d[2] = tb; sz = al8(sz + tb); d[3] = sz; d[4] = (R + 1) * 4; sz = al8(sz + d[4]); d[5] = d[6] = 0; }
   }
   u32 base = al16(top);
@@ -263,7 +266,8 @@ EXPORT("finish") u32 finish(void){   // returns the image's start; its size is i
     if (k == 3 || k == 4) __builtin_memcpy(I + d[1], NUM[c], d[2]);
     else if (k == 2) { __builtin_memcpy(I + d[1], WH[c], d[2]); if (d[4]) __builtin_memcpy(I + d[3], NB[c], d[4]); }
     else if (k == 1) {
-      if (d[2] == R * 2) { u16* o = (u16*)(I + d[1]); for (u32 r = 0; r < R; r++) o[r] = (u16)TS[c][r]; } else __builtin_memcpy(I + d[1], TS[c], R * 4);
+      u32* cn = (u32*)(I + CNTO[c]); __builtin_memset(cn, 0, DN[c] * 4);
+      if (d[2] == R * 2) { u16* o = (u16*)(I + d[1]); for (u32 r = 0; r < R; r++) { u32 e = TS[c][r]; o[r] = (u16)e; cn[e]++; } } else { __builtin_memcpy(I + d[1], TS[c], R * 4); for (u32 r = 0; r < R; r++) cn[TS[c][r]]++; }
       u8* o = I + d[3]; i32* off = (i32*)(I + d[5]); u32 w = 0; for (u32 e = 0; e < DN[c]; e++) { off[e] = (i32)w; cpy(o + w, AR + DLS[c][e], DLL[c][e]); w += DLL[c][e]; } off[DN[c]] = (i32)w;
     } else {
       u8* o = I + d[1]; i32* off = (i32*)(I + d[3]); u32 w = 0; for (u32 r = 0; r < R; r++) { off[r] = (i32)w; cpy(o + w, AR + TS[c][r], TL[c][r]); w += TL[c][r]; } off[R] = (i32)w;

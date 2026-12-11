@@ -2,7 +2,7 @@
 'use strict';
 /* Started by the page (rb/host.js, Firefox): the first message carries the port to the loading worker; from then on messages come and go over it. */
 (function () { let port = null; const pm = self.postMessage.bind(self); self.postMessage = function (m, t) { return port ? port.postMessage(m, t) : pm(m, t); }; self.addEventListener('message', (e) => { if (!port && e.data && e.data.t === '__rbport') { e.stopImmediatePropagation(); port = e.ports[0]; port.onmessage = (ev) => self.dispatchEvent(new MessageEvent('message', { data: ev.data, ports: Array.from(ev.ports) })); } }); })();
-importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.2') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
+importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.3') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js');
 const fWant = new Map(), NOPRIO = /noprio/.test(self.location.hash);   // piece id -> waiting requests from a user step (Save)
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
 const packed = new Map(); const packWait = new Map(); const packErr = new Map();   /* a piece whose pack failed: its error goes to whoever asks for it (no wait for ever) */
@@ -401,7 +401,8 @@ function colsSlice(sh, r0, r1) {   // packBlock input for rows [r0, r1) of a sha
 }
 let spareW = false; let forced = 0; let svHold = null, svRel = null, warmed = false, idle = false;   // idle: the coordinator saw no request for a while; storing (pre-pack) runs only then   // while a Save runs, pre-packing pauses inside packBlock (lfc-pack _hold) and between pieces (busy)
 async function packOne(id) { const g0 = tsGen; try { await packOne0(id); } catch (err) { packed.delete(id); packErr.set(id, String(err && err.message || err)); if (cur === id) cur = -1; const ws = packWait.get(id); if (ws) { packWait.delete(id); ws.forEach((f) => f()); } return; } if (g0 !== tsGen && packed.has(id)) { packed.delete(id); if (!packQ.includes(id)) packQ.push(id); } }   /* packed before the table's date-time kinds were known: packed again */
-async function packOne0(id) { const sh = shards.get(id), out = []; for (let r0 = 0, r1; r0 < sh.n; r0 = r1) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); r1 = Math.min(sh.n, r0 + (forced ? FSUB : SUB)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, r1), Object.assign({}, POPTS, forced ? { numberTrial: false } : null, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); if (sh.cold) sh.pc = null; if (cur === id) cur = -1; const ws = packWait.get(id);   /* not 'being packed' any more before the waiters run: a second waiter that finds the copy taken queues it again (else it waited for ever: Save right after import, while storing) */ if (ws) { packWait.delete(id); ws.forEach((f) => f()); } }
+async function packOne0(id) { const sh = shards.get(id), out = []; for (let r0 = 0, r1; r0 < sh.n; r0 = r1) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); r1 = Math.min(sh.n, r0 + (forced ? FSUB : SUB)); out.push(await LfcPack.packBlock(colsSlice(sh, r0, r1), Object.assign({}, POPTS, forced ? { numberTrial: false } : null, forced && QSTORE ? { tier: 'quick' } : null, { _hold: () => svHold }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); if (sh.cold) sh.pc = null; if (cur === id) cur = -1; const ws = packWait.get(id);   /* not 'being packed' any more before the waiters run: a second waiter that finds the copy taken queues it again (else it waited for ever: Save right after import, while storing) */ if (ws) { packWait.delete(id); ws.forEach((f) => f()); } }
+const QSTORE = /quick/.test(self.location.hash) && !/noqstore/.test(self.location.hash);   /* quick Save: a store the user is waiting on (Save right after import) packs with the quick tier */
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
 function wideBlocks() {   /* wide tables (more than 24 columns): the stored copy (and so a whole-table Save) is written in bigger blocks, so later reads make fewer calls per column (grants 116 columns: 2 MB blocks held ~845 rows, a filter then read 19 blocks one by one); #nobigblk = off, #bigb=N sets the block size in MB */
   const h = (self.location && self.location.hash) || ''; if (/nobigblk/.test(h) || !headers || headers.length <= 24 || POPTS.blockBytes > 2097152) return; const mb = +((/bigb=(\d+)/.exec(h) || [])[1] || 8); POPTS = Object.assign({}, POPTS, { blockBytes: mb * 1048576 }); }
@@ -436,9 +437,9 @@ async function saveWarmFake(mod) { if (headers) return; const R = 4096, W = ['RE
     if (SWK & 1) { let t2 = 'Id,Ref\n'; const hx = (v, n) => (v >>> 0).toString(16).padStart(8, '0').slice(0, n); for (let i = 0; i < 2048; i++) { const a = Math.imul(i + 1, 2654435761), b = Math.imul(i + 7, 40503) ^ (a >>> 7); t2 += i + ',' + hx(a, 8) + '-' + hx(b, 4) + '-' + hx(a ^ b, 4) + '-' + hx(b * 31, 4) + '-' + hx(a * 17, 8) + hx(b, 4) + '\n'; }   /* plus a mostly distinct plain-text column: record ids shaped like the FHIR set's (a file we may tune on), not like any test file */
     const b2 = new TextEncoder().encode(t2), S2 = RbParse.sample(b2, true), r2 = PP.parseRange(b2.subarray(S2.hdrEnd), S2.plan, S2.delim, S2.enc), s2 = r2.shard, n2 = s2.n; for (let c = 0; c < s2.cols.length; c++) if (r2.plan[c].kind === 'text') { const x = s2.cols[c]; x.start = x.off.subarray(0, n2); x.end = x.off.subarray(1); }
     const sh2 = { id: 0, r0: 0, n: n2, cols: s2.cols, kind: r2.plan.map((p) => QKIND[p.kind]), plan: r2.plan, meta: r2.meta, buf: s2.buf, range: null, widened: [], q: null, enc: S2.enc, hasHigh: false, bad: 0 }, keep2 = new Int32Array(n2 >> 2); for (let k = 0; k < keep2.length; k++) keep2[k] = k * 4;
-    headers = S2.headers; shards.set(0, sh2); sel.set(0, keep2); try { for (let k = 0; k < SWN; k++) for (const dir of ['asc', 'desc']) { sortPart(S2.headers[1], dir); SORTUQ = null; } if (/swlog/.test(location.hash)) console.log('sortwarm text kinds ' + sh2.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm text fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); SORTUQ = null; } }
+    headers = S2.headers; shards.set(0, sh2); sel.set(0, keep2); try { for (let k = 0; k < SWN; k++) for (const dir of ['asc', 'desc']) { sortPart(S2.headers[1], dir); SORTUQ = null; } if (/(^|[^a-z])cw([^a-z]|$)/.test(location.hash)) for (let k = 0; k < SWN; k++) groupPart(S2.headers[1], [{ fn: 'count' }], []);   /* count by a mostly distinct text column too (Dec 11) */ if (/swlog/.test(location.hash)) console.log('sortwarm text kinds ' + sh2.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm text fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); SORTUQ = null; } }
     headers = H; shards.set(0, sh); sel.set(0, keep); try { for (let k = 0; k < SWN; k++) for (const c of [1, 7, 4].filter((c) => SWK & (c === 1 ? 2 : c === 7 ? 4 : 8))) for (const dir of ['asc', 'desc']) { sortPart(H[c], dir); SORTUQ = null; }
-      const GW = +((/gw(\d+)/.exec(location.hash) || [])[1] || 3); if (!/nogwarm/.test(location.hash)) for (let k = 0; k < SWN; k++) { if (GW & 1) { groupPart(H[1], [{ fn: 'count' }], [], H[7]); groupPart(H[7], [{ fn: 'count' }], [], H[1]); } if (GW & 2) { groupPart(H[7], [{ fn: 'count' }], [], H[2]); groupPart(H[2], [{ fn: 'count' }], [], H[7]); } }   /* Dec 10: the two-column count code too (label codes, label numbers, row pass), label by label and label by whole number (WebKitGTK 8 rounds: SEC count 40 vs 46.5-47 ms with both, 50 with label by label alone); #nogwarm = off, #gw1 / #gw2 one kind only */
+      const GW = +((/gw(\d+)/.exec(location.hash) || [])[1] || 3); if (!/nogwarm/.test(location.hash)) for (let k = 0; k < SWN; k++) { if (GW & 1) { groupPart(H[1], [{ fn: 'count' }], [], H[7]); groupPart(H[7], [{ fn: 'count' }], [], H[1]); } if (GW & 2) { groupPart(H[7], [{ fn: 'count' }], [], H[2]); groupPart(H[2], [{ fn: 'count' }], [], H[7]); } if (/(^|[^a-z])cw([^a-z]|$)/.test(location.hash)) groupPart(H[0], [{ fn: 'count' }], []); }   /* count by one whole-number column too (Dec 11) */   /* Dec 10: the two-column count code too (label codes, label numbers, row pass), label by label and label by whole number (WebKitGTK 8 rounds: SEC count 40 vs 46.5-47 ms with both, 50 with label by label alone); #nogwarm = off, #gw1 / #gw2 one kind only */
       if (/swlog/.test(location.hash)) console.log('sortwarm ok ' + H.join('|') + ' kinds ' + sh.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); sh.q = null; SORTUQ = null; LAB.clear(); } }
   }
 }
@@ -468,7 +469,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       }
       tp += performance.now() - p1;
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now() }); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; }); if (/lzearly/.test(location.hash)) lzEager();
     if (!/nogrow/.test(location.hash)) setTimeout(preGrow, 0);   /* a lazy open: room for the first summary is made now, while the first page shows (WebKitGTK spends 10-17 ms on each WebAssembly memory grow) */
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); const t0 = performance.now(); let tr = 0, tp = 0;
@@ -480,7 +481,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
         self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
       }
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
@@ -493,7 +494,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
         self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
       }
     } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
     self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
@@ -527,7 +528,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0 });
       if (!ST.noPrepack) packQ.push(id); }
   } else if (m.t === 'end') {
-    self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
@@ -540,14 +541,15 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
     }
-    self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
+    labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     LAB.clear();
     plan = m.plan; enc = m.enc || enc;
     for (const sh of shards.values()) {
-      if (sh.enc !== enc && sh.hasHigh) { await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
+      if (sh.enc !== enc && sh.hasHigh) { lcDrop(sh.id); await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       if (!diff.length) continue;
+      lcDrop(sh.id);
       if (sh.cold) uncold(sh);   /* only a shard whose plan changes is unpacked (it is packed again below once over the budget) */
       if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
       else { await reparse(sh); }
@@ -559,10 +561,10 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'lzpre') {   // a save kept in this tab: its footer is read now, while idle; the open of that file uses it once (its later reads go through the open's own reader)
     const F = m.file, foot = m.foot, box = { rd: null }; const rdp = (o, n) => { if (box.rd) return box.rd(o, n); for (const [o0, u] of foot) if (o >= o0 && o + n <= o0 + u.length) return Promise.resolve(u.subarray(o - o0, o - o0 + n)); return F.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); }; rdp.size = F.size;
     LZPRE = { name: F.name, size: F.size, box, R: LfcPack.init().then(() => LfcPack.open(rdp)) }; LZPRE.R.catch(() => { LZPRE = null; });
-  } else if (m.t === 'warm') { loadQ().catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => { if (plan || /nospairs/.test(location.hash)) return; spareW = idle = true; return warmPairs().finally(() => { if (spareW) idle = false; spareW = false; }); }).then(   /* a spare also compiles and runs the summary loops now (first summary in WebKitGTK paid 5-19 ms per helper for it) */() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
+  } else if (m.t === 'warm') { loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; }); const w0 = performance.now(); warmRead().then(() => { if (plan || /nospairs/.test(location.hash)) return; spareW = idle = true; return warmPairs().finally(() => { if (spareW) idle = false; spareW = false; }); }).then(   /* a spare also compiles and runs the summary loops now (first summary in WebKitGTK paid 5-19 ms per helper for it) */() => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warm: Math.round(performance.now() - w0) }) }), (e) => /lzlog/.test(location.hash) && fetch('/post', { method: 'POST', body: JSON.stringify({ warmErr: String(e) }) }));
   } else if (m.t === 'tsNeg') { TSNEG = new Set(m.cols); tsGen++; packErr.clear(); for (const sh of shards.values()) sh.pc = null; for (const id of [...packed.keys()]) { packed.delete(id); if (!packQ.includes(id)) packQ.push(id); } pump();   /* a date-time column has a value before 1970: pieces already packed are packed again, so every block keeps one kind per column */
   } else if (m.t === 'nostore') { noStore = true; packed.clear();
-  } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground(); }
+  } else if (m.t === 'idle') { idle = m.on; if (idle) { pump(); warmLabels(); lzBackground();  }
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init(); if (anyLazy()) await ensure([...shards.keys()], allCols());
@@ -626,6 +628,32 @@ function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
   sel.clear(); if (!filters.length) return;
   const lzy = anyLazy(); for (const sh of qshards.values()) { const zv = lzy ? zoneVerdict(shards.get(sh.id), filters) : -1; if (zv >= 0) { sel.set(sh.id, iotaRows(zv ? sh.n : 0)); continue; } shardEp(); const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); sel.set(sh.id, rowsFromMask(mask, sh.n)); }
 }
+/* label counts (owner tap Dec 11): the kept rows of one shard for a filter, as the one-loop helpers below make them */
+function keptRows(sh, filters) { const mask = maskScratch(sh.n); for (const [c, f] of filters) maskFor(sh, c, f, mask); return rowsFromMask(mask, sh.n); }
+/* Right after a helper finishes its part of an import: the shard views and label texts are made now and the filter loops run once on practice rows, so the first text filter is not
+   the first run of this code (grants "state = CA" on a fresh import: 9-12 ms, mostly first-run costs; Arrow 1 ms). Nothing is kept from the practice. #nofwarm = off */
+let fWarm = false;
+/* Label counts: right after a helper's part of an import, each shard's label columns (up to 256 labels) send their labels and how many rows carry each one.
+   The coordinator then counts a one-column text filter (state = CA) itself and answers at once; the helpers still make their row lists, in order, before the next step
+   (grants fresh import: the filter step was 2 trips to the helpers and back, 8-14 ms; Arrow 1 ms). A shard whose column changes at the final plan sends the column again. #nolabcount = off */
+let lcSent = false;
+function labelCounts() { if (lcSent || !plan || /nolabcount/.test(location.hash)) return; lcSent = true;
+  const E = []; let nb = 0, no = 0, nc = 0;   /* all in 4 arrays: index (shard, column, where its labels, offsets and counts start, labels), label bytes, offsets, counts */
+  for (const sh of shards.values()) { if (sh.lz || sh.cold) continue; for (let c = 0; c < plan.length; c++) { const x = sh.cols[c], L = sh.kind[c] === 'dict' ? x.dict.off.length - 1 : 0;
+    if (sh.kind[c] !== 'dict' || L > 256 || !x.cnt || x.cnt.length !== L) continue;   /* only counts the reader made while parsing (no extra pass here) */ E.push(sh, c, x, L); const o = x.dict.off; nb += o[L] - o[0]; no += L + 1; nc += L; } }
+  if (!E.length) return; const ix = new Int32Array(E.length / 4 * 5), B = new Uint8Array(nb), O = new Int32Array(no), C = new Int32Array(nc); let ib = 0, io = 0, ic = 0;
+  for (let e = 0, w = 0; e < E.length; e += 4, w += 5) { const sh = E[e], c = E[e + 1], x = E[e + 2], L = E[e + 3], o = x.dict.off, o0 = o[0];
+    ix[w] = sh.id; ix[w + 1] = c; ix[w + 2] = io; ix[w + 3] = L; ix[w + 4] = ic;
+    B.set(x.dict.bytes.subarray(o0, o[L]), ib); for (let k = 0; k <= L; k++) O[io + k] = ib + o[k] - o0; ib += o[L] - o0; io += L + 1;
+    C.set(x.cnt, ic); ic += L; }
+  self.postMessage({ t: 'labcount', ix, B, O, C, drop: [] }, [ix.buffer, B.buffer, O.buffer, C.buffer]);
+}
+const lcDrop = (id) => { if (lcSent) self.postMessage({ t: 'labcount', ix: new Int32Array(0), B: null, O: null, C: null, drop: [id] }); };   /* a shard parsed again or widened at the final plan: its counts are dropped (the coordinator then asks the helpers) */
+function warmFilter() { if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
+  const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
+  for (const sh of qshards.values()) { if (busy) { fWarm = false; return; } const raw = shards.get(sh.id); if (raw.lz) continue; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); }
+}
+
 const rowsOf = (sh) => sel.get(sh.id) || null;
 // CSV cells, exactly the file's text, quoted only where needed (same rule as src/export/csv.mjs). Labels are decoded and quoted once per shard; dates once per value.
 const csvQ = (v, d) => (v.includes(d) || /["\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v), csvDates = new Map();
@@ -876,10 +904,50 @@ function twoKeyLabels(kc, kc2, aggs, filters) {   // kc2 < 0: one label key with
   if (one && /onekeytext/.test(location.hash)) return { keys: Array.from(a1, (i) => n1[i]), flat: acc.slice(0, gk.length * W), W };   /* one label key: label list and numbers like two keys (n2 = ['']), so the coordinator numbers labels as each answer arrives and joins in WebAssembly; #onekeytext = old text keys */
   return { two: 1, n1, n2, a1, a2, flat: acc.slice(0, gk.length * W), W };
 }
+/* Count by one text column (Dec 11, part 3): all of this helper's pieces go through one byte-hash table, so each distinct value is found once for the
+   whole helper, made into a string once (a slice of the piece's text when most values are distinct), and no group gets its own array or map entry by string.
+   Keys that are not plain ASCII are merged once more by their text at the end (so bytes that decode the same still make one group). null = old path
+   (other kinds, or more than 2 million rows here). #oldcount = old path. */
+/* Count by one whole-number column (Dec 11, part 3): one count array over the helper's whole range, then the distinct numbers go back as one number array
+   (moved, not copied) with their counts; no text and no map entry per group. null = old path (other kinds, or a range over 4 million). */
+function countWholeAll(kc, filters, W) {
+  const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'whole')) return null;
+  let lo = Infinity, hi = -Infinity; for (const raw of list) { const v = raw.cols[kc].v, m = raw.n; for (let r = 0; r < m; r++) { const y = v[r]; if (y < lo) lo = y; if (y > hi) hi = y; } }
+  if (!(hi - lo < 4194304)) { if (lo !== Infinity) return null; lo = hi = 0; }
+  const cnt = new Float64Array(hi - lo + 1); let nn = 0;
+  for (const raw of list) { const rx = raw.cols[kc], v = rx.v, nb = rx.nullBits, m = raw.n; let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; if (nb && isNull(nb, r)) { nn++; continue; } cnt[v[r] - lo]++; } }
+  let G = nn ? 1 : 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) G++;
+  const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) { nk[g] = k + lo; flat[g * W] = cnt[k]; g++; } if (nn) { nk[g] = NaN; flat[g * W] = nn; }
+  return { nk, flat, W, n: G };
+}
+const KBYTES = !/nokbytes/.test(location.hash);
+function countTextAll(kc, filters, W) {
+  const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
+  let tot = 0; for (const r of list) tot += r.n; if (tot > 2097152) return null;
+  let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
+  const fS = new Int32Array(tot), fR = new Int32Array(tot), fA = new Int32Array(tot), fL = new Int32Array(tot), fH = new Int32Array(tot), cnt = new Float64Array(tot), BS = [], SS = [], ES = []; let G = 0, hi = 0; const firstIn = new Int32Array(list.length);
+  for (let si = 0; si < list.length; si++) { const raw = list[si], m = raw.n, rx = raw.cols[kc], B = rx.bytes, st = rx.start, en = rx.end; BS.push(B); SS.push(st); ES.push(en); const g0 = G;
+    let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
+    for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const a = st[r], b = en[r]; let h = 2166136261; for (let i = a; i < b; i++) { const y = B[i]; hi |= y; h = Math.imul(h ^ y, 16777619); } let slot = h & msk;
+      for (;;) { const g = tab[slot]; if (g < 0) { tab[slot] = G; fS[G] = si; fR[G] = r; fA[G] = a; fL[G] = b - a; fH[G] = h; cnt[G] = 1; G++; break; }
+        if (fH[g] !== h) { slot = (slot + 1) & msk; continue; } const B2 = BS[fS[g]], a2 = fA[g], l2 = fL[g]; let same = l2 === b - a; if (same) for (let i = 0; i < l2; i++) if (B2[a2 + i] !== B[a + i]) { same = false; break; } if (same) { cnt[g]++; break; } slot = (slot + 1) & msk; } }
+    firstIn[si] = G - g0; }
+  if (KBYTES && !(hi & 0x80)) {   /* plain ASCII keys go back as bytes (one buffer, moved not copied) with their hashes: no string per group here (#kbytes off: #nokbytes) */
+    let L = 0; for (let g = 0; g < G; g++) L += fL[g]; const kb = new Uint8Array(L), ko = new Int32Array(G + 1), flat = new Float64Array(G * W); let o = 0;
+    for (let g = 0; g < G; g++) { const B = BS[fS[g]], a = fA[g], e = a + fL[g]; ko[g] = o; for (let i = a; i < e; i++) kb[o++] = B[i]; flat[g * W] = cnt[g]; } ko[G] = o; const kh = fH.slice(0, G);
+    return { kb, ko, kh, flat, W, n: G }; }
+  const whole = list.map((raw, si) => { const m = raw.n; if (firstIn[si] * 4 < m || hi & 0x80) return null; const B = BS[si]; if (B.length >= 268435456) return null; const s = utf.decode(B); return s.length === B.length ? s : null; });
+  const keys = new Array(G); for (let g = 0; g < G; g++) { const si = fS[g], r = fR[g], s = whole[si]; keys[g] = s ? s.substring(SS[si][r], ES[si][r]) : cellText(list[si].cols[kc], r); }
+  if (hi & 0x80) { const at = new Map(), K = [], C = []; for (let g = 0; g < G; g++) { const k = keys[g], j = at.get(k); if (j === undefined) { at.set(k, K.length); K.push(k); C.push(cnt[g]); } else C[j] += cnt[g]; }
+    const flat = new Float64Array(K.length * W); for (let g = 0; g < K.length; g++) flat[g * W] = C[g]; return { keys: K, flat, W }; }
+  const flat = new Float64Array(G * W); for (let g = 0; g < G; g++) flat[g * W] = cnt[g]; return { keys, flat, W };
+}
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
   const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
+  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }
@@ -1116,7 +1184,7 @@ async function runOp(m) {
     if (!self.__matches) await loadQ();
     const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; }
-    else if (m.op === 'group') part = groupPart(m.key, m.aggs, m.filters, m.key2);
+    else if (m.op === 'group') { part = groupPart(m.key, m.aggs, m.filters, m.key2); if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } if (part && part.nk) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.nk.buffer, part.flat.buffer]); return; } }
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
     else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
       for (let c = 0; c < headers.length; c++) { const per = []; for (const raw of sh0) { const k = raw.kind[c], x = raw.cols[c]; if (k === 'dict') { const codes = Int32Array.from(x.codes); tr.push(codes.buffer); per.push({ codes, labels: dictStr(x) }); continue; }
