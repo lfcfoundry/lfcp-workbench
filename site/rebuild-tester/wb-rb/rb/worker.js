@@ -1,4 +1,4 @@
-/* build 2026.12.11.1809 rebuild 4b4be1f */
+/* build 2026.12.11.1846 rebuild beac06d */
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 const PWS = !/nopwshare/.test(location.hash);   /* page-load warm-up of the count module, shared with the helpers (WebKitGTK grants count 34.5 -> 23 ms, Arrow 27) */
 'use strict';
@@ -227,7 +227,7 @@ let importGen = 0, storeUrgent = false, storeDone = null;   // a whole-table Sav
 /* Save made ahead (bigger change 3, Dec 10): once a filter or sort is done and nothing is asked for 300 ms, the owners pack that view at idle,
    as the stored copy already does for the whole table; Save then hands over that file if the view has not changed since. #noprepack: old way. */
 let PRE = null, viewGen = 0;
-function viewOpts() { return Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : /quick/.test(location.hash) ? { tier: 'quick' } : {}); }
+function viewOpts() { return Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : !/noquick/.test(location.hash) ? { tier: 'quick' } : {}); }
 function prePack() { if (/noprepack/.test(location.hash) || PRE || srcSize > +((/prepackmb=(\d+)/.exec(location.hash) || [])[1] || 300) * 1048576 || !headers || !(filtered || order) || /oldview/.test(location.hash)) return; const g = viewGen;
   PRE = { g, p: (async () => { await LfcPack.init(); const ord = order || await fileOrder(); if (g !== viewGen) return null; const names = headers.slice(), kinds = headers.map((h, c) => (qk(c) === 'num' ? 'n' : qk(c) === 'ts' ? 'd' : 't')), ts = headers.map((h, c) => (qk(c) === 'ts' ? tsDesc(c) : null));
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
@@ -243,7 +243,7 @@ async function doSave(m) {
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
   const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, numberTrial: false, meta });
   if (order && order.need) order.need(viewCount); if ((filtered || order) && !/oldview/.test(location.hash)) { const ord = order || await fileOrder(); const names = headers.slice(), kinds = headers.map((h, c) => (qk(c) === 'num' ? 'n' : qk(c) === 'ts' ? 'd' : 't')), ts = headers.map((h, c) => (qk(c) === 'ts' ? tsDesc(c) : null));
-    if (/zprof/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, coord: 1, ss: performance.timeOrigin + performance.now() }) }); let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : /quick/.test(location.hash) ? { tier: 'quick' } : {}), (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } }, PACKERS);
+    if (/zprof/.test(location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ zprof: 1, coord: 1, ss: performance.timeOrigin + performance.now() }) }); let nx = 0; const got = new Map(); await RbSave.saveView(owners, ord, viewCount, { names, kinds, ts }, Object.assign({ level: 3, blockBytes: 2097152, share: false, numberTrial: false }, /savetier/.test(location.hash) ? { tier: 'save' } : !/noquick/.test(location.hash) ? { tier: 'quick' } : {}), (b, r) => { got.set(b, r); while (got.has(nx)) { for (const p of packer.pushPacked(got.get(nx))) parts.push(p); got.delete(nx); nx++; } }, PACKERS);
     for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return saved(m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
   fileOrd = null;
   if (filtered || order) { await saveView(packer, parts); for (const p of packer.finish()) parts.push(p); const blob = new Blob(parts); return saved(m.id, { blob, bytes: blob.size, rows: viewCount, ms: Math.round(performance.now() - t0) }); }
