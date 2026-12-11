@@ -21,3 +21,8 @@ rb/test-user.html (60 checks), app/index.html?selftest=1&engine=rebuild (old eng
 - `rb/rbparse.c` is now in the repo (clang 18 build command in its header; byte-identical). Fixed decimals: trailing fraction zeros are not counted toward the 15-digit limit (only checked when a value is over 15 digits).
 - Giant files (over 1.8 GB, no deviceMemory, not Firefox): small budget per helper, set-aside columns packed with lfc-pack (tier save, numberTrial), separate Save packers. 100x taxi finishes in WebKitGTK at about 7 GB.
 - Open: exact sums for fixed-decimal averages (1 in 1000 SEC groups rounds the 4th decimal down); held-out saved-file open flow behind live on two files; early helper warm-up held (Chromium Save step slower).
+
+## Update 2026.12.11, 1:58 AM Eastern (lead 3 hands off to lead 4)
+- Branch head 70675c8. Frozen ship version 229521d (pre-1970 date-time columns saved as date text; lfc-pack 1.8.2 `ts` kind rejects values below 0).
+- After 229521d: 832e37b (Save one-loop helpers), 4af950a (filter/derive one-loop helpers), e263643 (sort/count warm-up shaped only on e-com, taxi, FHIR; none when a file is picked at once), 70675c8 (rb/save.js + rb/savew.c: big Save rows packed in WebAssembly; module starts only at a real Save, idle warm-up plain JS). Saved bytes identical.
+- Full handoff: /mnt/project-files/lfc-workbench/rebuild-2026.12.04/lead3/HANDOFF-rebuild-lead3.md.
