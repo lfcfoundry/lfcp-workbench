@@ -52,3 +52,15 @@ EXPORT("fdedup") u32 fdedup(const f64 *vals, const u32 *rb, const i32 *sh, const
     for (;;) { u32 e = tab[j]; if (!e) { g = k++; tab[j] = g + 1; first[g] = i; break; } g = e - 1; if (sameval(vals[rb[sh[first[g]]] + row[first[g]]], x)) break; j = (j + 1) & mk; }
     ids[i] = g; }
   return k; }
+// 12.11 stage 1b (Save redesign): the rest of Save's row loops, so a first Save runs no cold JS row loop. Same output as the JS loops.
+// put-together (packer side): one piece's values to their batch rows; text lengths to starts and ends; text bytes to their rows
+EXPORT("sct32") void sct32(i32 *v, const i32 *q, const i32 *P, u32 m) { for (u32 j = 0; j < m; j++) v[P[j]] = q[j]; }
+EXPORT("sct64") void sct64(f64 *v, const f64 *q, const i32 *P, u32 m) { for (u32 j = 0; j < m; j++) v[P[j]] = q[j]; }
+EXPORT("prefix") void prefix(i32 *start, i32 *end, const i32 *len, u32 n) { i32 s = 0; for (u32 i = 0; i < n; i++) { start[i] = s; s += len[i]; end[i] = s; } }
+EXPORT("ctext") void ctext(u8 *bytes, const u8 *QB, const i32 *ql, const i32 *start, const i32 *P, u32 m) { u32 x = 0; for (u32 j = 0; j < m; j++) { u32 l = (u32)ql[j]; __builtin_memcpy(bytes + start[P[j]], QB + x, l); x += l; } }
+// gather (owner side): every shard's column in one array (row base rb[shard])
+EXPORT("g32") void g32(const i32 *A, const u32 *rb, const i32 *sh, const i32 *row, u32 n, i32 *v) { for (u32 i = 0; i < n; i++) v[i] = A[rb[sh[i]] + row[i]]; }
+EXPORT("g64") void g64(const f64 *A, const u32 *rb, const i32 *sh, const i32 *row, u32 n, f64 *v) { for (u32 i = 0; i < n; i++) v[i] = A[rb[sh[i]] + row[i]]; }
+// text: gs/ge = global starts and ends of every shard row (row base rb); first the byte total, then bytes and lengths
+EXPORT("gtcap") u32 gtcap(const u32 *gs, const u32 *ge, const u32 *rb, const i32 *sh, const i32 *row, u32 n) { u32 c = 0; for (u32 i = 0; i < n; i++) { u32 g = rb[sh[i]] + row[i]; c += ge[g] - gs[g]; } return c; }
+EXPORT("gtext") void gtext(const u32 *gs, const u32 *ge, const u32 *rb, const i32 *sh, const i32 *row, u32 n, u8 *bytes, i32 *len) { u32 o = 0; for (u32 i = 0; i < n; i++) { u32 g = rb[sh[i]] + row[i], s = gs[g], l = ge[g] - s; __builtin_memcpy(bytes + o, (const u8 *)s, l); o += l; len[i] = (i32)l; } }
