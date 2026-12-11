@@ -20,6 +20,7 @@ rb/pqw.wasm
 rb/rbparse.c
 rb/rbparse.wasm
 rb/save.js
+rb/savew.c
 rb/snappy.c
 rb/test-summary-reuse.html
 rb/test-user-files.js
