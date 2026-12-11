@@ -432,6 +432,10 @@ function topN(a, cmp, k) {   // the first k of a in cmp order, sorted: a bounded
   return h.sort(cmp); }
 /* Count by one plain-text column (Dec 11, part 3): each helper sends its distinct keys as one byte buffer with offsets and hashes; they join here in one
    hash table (bytes compared only on equal hashes). Key texts are made only when asked (the rows shown, a summary Save); ASCII byte order is text order. */
+/* page load, no file yet (Dec 11): the byte-key join of a count by one text column runs once on made-up keys, so the first real one runs compiled code */
+function warmByteKeys() { try { const mk = (seed) => { const n = 2048, W = 5, kb = new Uint8Array(n * 12), ko = new Int32Array(n + 1), kh = new Int32Array(n), flat = new Float64Array(n * W); let o = 0;
+    for (let g = 0; g < n; g++) { ko[g] = o; let h = 2166136261; const v = (Math.imul(g + seed, 2654435761) >>> 0).toString(16).padStart(12, '0'); for (let i = 0; i < 12; i++) { const y = v.charCodeAt(i); kb[o++] = y; h = Math.imul(h ^ y, 16777619); } kh[g] = h; flat[g * W] = 1; } ko[n] = o; return { kb, ko, kh, flat, W, n }; };
+  for (let k = 0; k < 2; k++) { const B = byteKeysMerge([mk(1), mk(1000), mk(3000)]), c = new Float64Array(B.n).fill(1); topN(Array.from({ length: B.n }, (_, i) => i), (a, b) => c[b] - c[a] || B.bc(a, b), 1000).forEach((i) => B.keyAt(i)); } } catch (e) {} }
 function byteKeysMerge(ps) {
   const W = ps[0].W; let tot = 0; for (const p of ps) tot += p.n; let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
   const gp = new Int32Array(tot), gg = new Int32Array(tot), F = new Float64Array(tot * W); let n = 0;
@@ -706,4 +710,4 @@ self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'delete' && m.name && MEMF.has(m.name)) { MEMF.delete(m.name); send('deleted', m.id, { name: m.name }); return; }   /* a table kept in this tab (no browser storage) */
   return rbMain(e); };
 /* PWS (default on Dec 10; #nopwshare = off): the summary module is compiled and every loop run once at page load, before a file is picked (stops when an import starts): the helpers get it already compiled */
-if (PWS) setTimeout(() => { if (impId != null || headers) return; warmPairsCoord().catch(() => {}).then(() => warmMerge()).catch(() => {}); }, 400);   /* Dec 10 (part 3): only when no file was picked in the first 0.4 s, as the other page-load warm-ups (a file picked at once: Firefox taxi sort 22.5 vs 20.5 ms with it, lead 3) */
+if (PWS) setTimeout(() => { if (impId != null || headers) return; warmPairsCoord().catch(() => {}).then(() => warmMerge()).catch(() => {}).then(() => { if (impId == null && !headers) warmByteKeys(); }); }, 400);   /* Dec 10 (part 3): only when no file was picked in the first 0.4 s, as the other page-load warm-ups (a file picked at once: Firefox taxi sort 22.5 vs 20.5 ms with it, lead 3) */
