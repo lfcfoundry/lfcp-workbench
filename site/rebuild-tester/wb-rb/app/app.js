@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const worker = new Worker(/[?&]engine=rebuild/.test(location.search) ? '../rb/worker.js' + location.hash : (window.__WORKER_URL || './worker.js'));   // engine=rebuild: the rebuilt engine (rb/), still being built
   if (/[?&]engine=rebuild/.test(location.search)) {   // the rebuild asks the page to start its helpers (Firefox can freeze a worker that starts its own; same as rb/host.js)
-    const hs = new Map(); worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return; if (m.type === 'rbSpawn') { const h = new Worker(m.url); h.postMessage({ t: '__rbport' }, [e.ports[0] || m.port]); hs.set(m.hid, h); } else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } }); worker.postMessage({ type: 'rbHost' });
+    const hs = new Map(); worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return; if (m.type === 'rbSpawn') { const h = new Worker(m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); } else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } }); worker.postMessage({ type: 'rbHost', v: 2 });
   }
   if (window.__WORKER_URL) {   // a page opened from a file has an opaque origin, where a worker cannot start its own helpers: the worker asks, the page starts them and hands over ports (see mkWorker in worker.js)
     const hs = new Map(); let hid = 0;

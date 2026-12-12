@@ -4,7 +4,7 @@
   g.RbHost = { attach(worker) {
     const hs = new Map();
     worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return;
-      if (m.type === 'rbSpawn') { const h = new Worker(m.url); h.postMessage({ t: '__rbport' }, [e.ports[0] || m.port]); hs.set(m.hid, h); }
+      if (m.type === 'rbSpawn') { const h = new Worker(m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); }
       else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } });
-    worker.postMessage({ type: 'rbHost' }); return worker; } };
+    worker.postMessage({ type: 'rbHost', v: 2 }); return worker; } };
 })(typeof self !== 'undefined' ? self : this);
