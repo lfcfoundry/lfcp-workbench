@@ -139,7 +139,7 @@ async function findSaved(name) {
 // Open a saved LFCP file in the rebuild: each flat block becomes one shard in an owner (owner.js lfcShard), like Parquet row groups; anything else (nested or exact-mode blocks, more than one table, dates it cannot read back exactly) throws, and the current engine opens it
 let PH = null, lzOpen = false, lzEarly = null, earlySent = false, lzWait = null, lzQueued = 0;
 const noFilter = (f) => Object.values(f || {}).every((v) => v == null || String(v).trim() === '');
-const earlyOk = (m) => lzEarly && !lzQueued && ((m.type === 'query' && !(m.sort && m.sort.col != null) && (noFilter(m.filters) || earlyAllPass(m.filters))) || m.type === 'page');
+const earlyOk = (m) => lzEarly && !lzQueued && ((m.type === 'query' && !m.allRows && !(m.sort && m.sort.col != null) && (noFilter(m.filters) || earlyAllPass(m.filters))) || m.type === 'page');
 function earlyAllPass(f) {   /* (saved files) a number filter that every row passes by the file's own block ranges (each block full, its lowest and highest inside the filter): answered at once like no filter, as the current engine does, instead of waiting for the owners to finish opening; #noearlyfil = wait */
   const E = lzEarly; if (/noearlyfil/.test(location.hash) || !parseFilter || !E || !E.R.zone) return false;
   for (const [name, text] of Object.entries(f || {})) { const c = E.cols.find((x) => x.name === name); if (!c || (c.type !== 'integer' && c.type !== 'number')) return false;
@@ -321,7 +321,7 @@ function uqRanks(ps) {
   for (const p of ps) { if (!p.uq) continue; const map = Float64Array.from(p.uq, (t) => gi.get(t)), K = p.K; for (let i = 0; i < K.length; i++) { const k = K[i]; K[i] = k !== k ? NaN : map[k]; } p.uq = null; p.text = null; } }
 async function doQuery(m) {
   const t0 = performance.now(); const { out, errors } = await filtersOf(m.filters);
-  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const qc = quickCount(out); if (qc >= 0) { askAll({ op: 'filter', filters: out, per: false }).catch(() => { lastFk = null; }); viewCount = qc; selCnt = null; lastFk = fk; } } if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out, per: lzOpen }); viewCount = parts.reduce((a, p) => a + p.count, 0); selCnt = null; if (lzOpen) { selCnt = new Int32Array(shardRows.length); for (const p of parts) if (p.per) for (const [id, c] of p.per) selCnt[id] = c; else selCnt = null; } lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();
+  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (fk !== lastFk) { const qc = quickCount(out); if (qc >= 0) { FPEND = askAll({ op: 'filter', filters: out, per: false }).catch(() => { lastFk = null; }); viewCount = qc; selCnt = null; lastFk = fk; } } if (fk !== lastFk) { const parts = await askAll({ op: 'filter', filters: out, per: lzOpen }); viewCount = parts.reduce((a, p) => a + p.count, 0); selCnt = null; if (lzOpen) { selCnt = new Int32Array(shardRows.length); for (const p of parts) if (p.per) for (const [id, c] of p.per) selCnt[id] = c; else selCnt = null; } lastFk = fk; } filtered = out.length > 0; order = null; fileOrd = null; const tf = performance.now();
   if (m.sort && m.sort.col != null) {
     const ps = await askAll({ op: 'sort', col: m.sort.col, dir: m.sort.dir });   // k-way merge of the owners' sorted lists
     const n = viewCount, at = ps.map(() => 0), sign = m.sort.dir === 'desc' ? -1 : 1;
@@ -349,8 +349,11 @@ async function doQuery(m) {
     order = { O, S, R, need }; tmark('sortMerge' + Math.round(performance.now() - tf));
     }
   }
+  if (m.allRows) { const firstMs = performance.now() - t0; if (FPEND) await FPEND; if (order && order.need) order.need(viewCount);   /* allRows (rule sheet F1/S1 "all rows"): the reply waits until every matching row is chosen in the owners and the whole sorted order is merged */
+    return send('queried', m.id, { count: viewCount, total: totalRows(), errors, ms: Math.round(performance.now() - t0), firstMs: Math.round(firstMs), allMs: Math.round(performance.now() - t0), decodedAll: false }); }
   send('queried', m.id, { count: viewCount, total: totalRows(), errors, ms: Math.round(performance.now() - t0), decodedAll: false });
 }
+let FPEND = null;   // the owners' filter still running after a count known at once (quickCount)
 const totalRows = () => shardRows.reduce((a, b) => a + b, 0);
 /* One place for wide saved files (more than 24 columns): a one-key summary with no filter reads the file once here with LfcPack.unpackColumns (all rows, only the columns asked)
    and groups in one Map. The columns read stay here for the next summary. The helpers read the same columns block by block and part by part, which on wide files cost
