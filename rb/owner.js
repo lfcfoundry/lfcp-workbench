@@ -119,6 +119,7 @@ function lfcCols(b, cols, want) {
     if (W && W.kind === 'date') throw PQFB();
     if (labels && (!W || W.kind === 'dict')) { pl.push({ kind: 'dict', fmt: 0 }); out.push({ codes: ids, dict: labels }); meta.push({ nulls: -1, distinct: labels.off.length - 1 }); continue; }
     if (!labels && W && W.kind === 'dict') {   // this block kept the column as plain text: labels made here (first-seen order, as the file's dict would be)
+      if (v.bytes && !v.strs && !/nofastdict/.test(location.hash)) { const d = RbParse.bytesDict(v.bytes, v.start, v.end, n, n + 1); pl.push({ kind: 'dict', fmt: 0 }); out.push({ codes: d.codes, dict: d.dict }); meta.push({ nulls: -1, distinct: d.k }); continue; }   /* from the bytes, no string per row (#nofastdict = old way) */
       const P = new Map(), codes = new Uint32Array(n), parts = [], offs = [0]; let L = 0;
       for (let i = 0; i < n; i++) { const t = v.strs ? (v.strs[i] == null ? '' : String(v.strs[i])) : dec.decode(v.bytes.subarray(v.start[i], v.end[i])); let k = P.get(t); if (k === undefined) { k = parts.length; P.set(t, k); const u = enc8.encode(t); parts.push(u); L += u.length; offs.push(L); } codes[i] = k; }
       const bytes = new Uint8Array(L); for (let k = 0; k < parts.length; k++) bytes.set(parts[k], offs[k]);

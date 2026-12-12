@@ -133,6 +133,7 @@ let spareQ = null; function sparePre(msg) { spareQ = msg; if (idleOn) spareFlush
 function spareFlush() { const msg = spareQ; if (!msg || !idleOn || !SPARE.length) return; spareQ = null; for (const w of SPARE) w.postMessage(msg); }
 async function findSaved(name) {
   const mf = MEMF.get(name); if (mf) return mf;
+  const cc = CATC.get(name); if (cc && !/nocatc/.test(location.hash)) { try { return { file: await (await cc.dir.getFileHandle(name)).getFile(), entry: cc.entry }; } catch { CATC.delete(name); } }   /* saved in this tab: its catalog entry is already known, so the saved-files list is not read again (Chromium e-com first rows 4-5 ms; #nocatc = old way) */
   try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR), cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()), entry = cat.find((c) => c.name === name);
     return entry ? { file: await (await dir.getFileHandle(name)).getFile(), entry } : null; } catch { return null; }
 }
@@ -213,9 +214,9 @@ async function firstBadLine(file, S) {
   return generic;
 }
 // One catalog writer at a time: the stored copy, a Save and a saved summary can finish together, and each reads the list, adds itself and writes it back
-let catQ = Promise.resolve();
+let catQ = Promise.resolve(); const CATC = new Map();   /* this tab's own saves: name -> catalog entry */
 const catAdd = (dir, entry) => (catQ = catQ.then(async () => { let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push(entry);
-  const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); }).catch(() => {}));
+  const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); if (entry && entry.name) CATC.set(entry.name, { dir, entry: JSON.parse(JSON.stringify(entry)) }); }).catch(() => {}));
 // Save answers like the current engine ('exportedLfcp' with the file's name and row count; the page names the download from it), then keeps the file in browser storage after answering, so Save is not slowed
 function saved(id, r) {
   r.name = r.stored || String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
