@@ -181,9 +181,11 @@ async function openSaved(m) {
 // A .lfcp file picked from disk (Dec 11): opened in the rebuild the way a saved file is (lazily, each flat block one shard), not read by the current engine. The file carries no column types
 // (the rebuild writes none), so they come from block 0: numbers saved as whole numbers within 32 bits are 'integer', numbers saved as floating point (as the rebuild saves every 'number' column, whole-looking or not) 'number' (shown shortest, as a reopened save shows them), text that reads as a date 'date'
 // (the owners check every date and hand the file to the current engine if one does not print back the same), other text 'string'. #nolfcpick = the current engine reads it
-function pickCols(b) {
-  const dec = new TextDecoder(), cols = [];
+function pickCols(b, R) {
+  const dec = new TextDecoder(), cols = [], zc = R && R.zone && !/nozonecols/.test(location.hash);
   for (const name of Object.keys(b.cols)) { const v = b.cols[name]; let type = 'string', fmt = 0;
+    const z = zc && ArrayBuffer.isView(v) && !(v instanceof BigInt64Array || v instanceof BigUint64Array) ? R.zone(0, name) : null;   /* a typed number column: its kind from the array type and its range and empty count from the footer, no scan of 32,768 cold values (4-6 ms on a first open; #nozonecols = old way) */
+    if (z && typeof z.min === 'number' && typeof z.max === 'number' && typeof z.count === 'number') { const flt = v instanceof Float64Array || v instanceof Float32Array; cols.push({ name, type: !flt && z.min >= -2147483648 && z.max <= 2147483647 ? 'integer' : 'number', decimals: 0, fmt: 0, nul: flt ? z.count < v.length : false }); continue; }
     if (ArrayBuffer.isView(v) || Array.isArray(v)) { if (v instanceof BigInt64Array || v instanceof BigUint64Array) throw new Error('64-bit numbers');
       let whole = true, mn = Infinity, mx = -Infinity;
       for (let i = 0; i < v.length; i++) { const x = v[i]; if (x == null || x !== x) continue; if (typeof x !== 'number') { if (typeof x === 'string') { type = 'string'; whole = null; break; } throw new Error('cell kind'); } if (x < mn) mn = x; if (x > mx) mx = x; if (whole && !Number.isInteger(x)) whole = false; }
@@ -202,7 +204,7 @@ async function pickLfc(m) {
   const tail = new Uint8Array(await f.slice(Math.max(0, f.size - 4)).arrayBuffer()); if (String.fromCharCode(...tail) !== 'LFC1') throw new Error('not LFC1');
   await LfcPack.init(); const R = await LfcPack.open(rdc); PH.foot = performance.now() - p0; PH.t0 = p0;
   if (!R.blocks.length || R.blocks.some((b) => b.kind !== 'f' || b.table)) throw new Error('not flat');
-  const b0 = await R.columns(0, { text: 'bytes' }); PH.b0 = performance.now() - p0; const cols = pickCols(b0);
+  const b0 = await R.columns(0, { text: 'bytes' }); PH.b0 = performance.now() - p0; const cols = pickCols(b0, R);
   const entryColumns = cols.map((c) => Object.assign({ name: c.name, type: c.type, nullable: c.nul }, c.fmt ? { fmt: c.fmt } : {}));   // empty cells: as seen in block 0 (the file has no count of them for text; the page shows this flag only)
   await doImport({ id: m.id, type: 'import', file: f }, { pq: { lfc: true, pick: true, R, b0p: Promise.resolve(b0), b0, foot: seen, cols, entryColumns, groups: R.blocks.map((b, i) => ({ blk: i, rows: b.rows, off: b.offset, len: b.length })) } });
   OPF = { gen: importGen, file: f, cols, bytes: null }; if (!/opidle/.test(location.hash)) opPrefetch();
