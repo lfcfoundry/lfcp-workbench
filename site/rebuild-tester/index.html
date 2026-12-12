@@ -43,7 +43,7 @@ label{display:block;margin:4px 0}
 .key em{font-style:normal}.key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 </style></head><body>
 <header><div class="in"><div class="tag">LFC Foundry tester</div><h1>New Workbench (rebuild) against live Workbench, DuckDB and Arrow</h1>
-<p>Races the rebuilt Workbench against today's live Workbench, DuckDB-WASM and Apache Arrow JS on this device, same files, taking turns, and draws the result as it goes. The live app is not changed by this page. Measure only; nothing is sent anywhere. <span id="ver">version 2026.12.11.1846, rebuild beac06d, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
+<p>Races the rebuilt Workbench against today's live Workbench, DuckDB-WASM and Apache Arrow JS on this device, same files, taking turns, and draws the result as it goes. The live app is not changed by this page. Measure only; nothing is sent anywhere. <span id="ver">version 2026.12.11.1956, rebuild beac06d, a fresh page for every run</span> <span id="cores"></span></p><div class="verbar" id="verbar">Checking that this is the newest version...</div></div></header>
 <main><div class="in">
 <div class="bar"><button id="start" class="primary">Start<small>about 5 to 10 minutes</small></button><button id="startfull">Switches<small>#pwarm and #packers, about 3 minutes</small></button><button id="startpq" style="display:none">-</button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button><button id="save" disabled>Download<small>as .txt file</small></button></div>
 <div class="card"><div id="panel">Ready. Close other tabs, plug in, keep the screen on, then tap Start once. The page fetches its two test files itself (about 36 MB, once) and runs everything on its own.</div><div class="prog"><i id="bar"></i></div><div id="copied" role="status"></div></div>
@@ -70,9 +70,9 @@ const CFG = {
   exo: { name: 'H6 exoplanets', wb: { derive: { source: 'hostname', fn: 'first', name: 'pfx' }, f: { discoverymethod: '=Transit', pl_rade: '>=1' }, sort: { col: 'pl_rade', dir: 'desc' }, key: 'discoverymethod', aggs: [{ fn: 'count' }] },
     rc: ", delim=',', strict_mode=false", derive: 'substr(hostname,1,1)', filter: "discoverymethod='Transit' AND pl_rade>=1", sort: 'pl_rade DESC, pl_name', agg: 'SELECT discoverymethod AS k, count(*)::INT AS n, 0 AS a FROM c GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10', rows: 6473 } };
 const TAXI = { wb: { derive: { source: 'tpep_pickup_datetime', fn: 'hour', name: 'hour' }, f: { payment_type: '=1', trip_distance: '>=5' }, sort: { col: 'tip_amount', dir: 'desc' }, key: 'PULocationID', aggs: [{ fn: 'count' }] },
-  rc: ", delim=','", derive: 'hour(tpep_pickup_datetime)', filter: 'payment_type=1 AND trip_distance>=5', sort: 'tip_amount DESC, tpep_pickup_datetime', agg: 'SELECT PULocationID AS k, count(*)::INT AS n, 0 AS a FROM c GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10', rows: 1500000 };
+  rc: ", delim=','", derive: 'hour(tpep_pickup_datetime)', filter: 'payment_type=1 AND trip_distance>=5', sort: 'tip_amount DESC NULLS LAST, rowid', agg: 'SELECT PULocationID AS k, count(*)::INT AS n, 0 AS a FROM c GROUP BY 1 ORDER BY 2 DESC, CAST(k AS VARCHAR) LIMIT 1000', rows: 1500000 };
 CFG.ecom = { name: 'E-commerce, 541,909 rows (real file, Latin-1)', wb: { derive: { source: 'InvoiceDate', fn: 'hour', name: 'hour' }, f: { Country: '=United Kingdom', Quantity: '>=10' }, sort: { col: 'UnitPrice', dir: 'desc' }, key: 'StockCode', aggs: [{ fn: 'count' }] },
-  rc: ", delim=',', encoding='latin-1'", derive: "hour(try_strptime(CAST(InvoiceDate AS VARCHAR), '%m/%d/%Y %H:%M'))", filter: "Country='United Kingdom' AND Quantity>=10", sort: 'UnitPrice DESC, InvoiceNo, StockCode', agg: 'SELECT StockCode AS k, count(*)::INT AS n, 0 AS a FROM c GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10', rows: 541909 };
+  rc: ", delim=',', encoding='latin-1'", derive: "hour(try_strptime(CAST(InvoiceDate AS VARCHAR), '%m/%d/%Y %H:%M'))", filter: "Country='United Kingdom' AND Quantity>=10", sort: 'UnitPrice DESC NULLS LAST, rowid', agg: 'SELECT StockCode AS k, count(*)::INT AS n, 0 AS a FROM c GROUP BY 1 ORDER BY 2 DESC, CAST(k AS VARCHAR) LIMIT 1000', rows: 541909 };
 CFG.taxi = Object.assign({ name: 'NYC taxi CSV, 1.5 million rows (real file)' }, TAXI);
 CFG.taxz = Object.assign({ name: 'NYC taxi zipped CSV (DuckDB unzips it first, counted)' }, TAXI);
 const DSN = { exo: 'H6', wiki: 'H4', ecom: 'E-commerce', taxi: 'Taxi CSV', taxz: 'Taxi zip' }, RF = ['ecom', 'taxi', 'taxz'], DSW = { exo: 1, wiki: 3, ecom: 1, taxi: 2, taxz: 2 };
@@ -177,14 +177,14 @@ const LIBCMP = Q.get('lib') === 'cmp', LIB = Q.get('lib') === 'old' ? 'old' : ''
 const WBX = (() => { try { return JSON.parse(Q.get('wbx') || '{}'); } catch (e) { return {}; } })();   // a link switch: extra Workbench import flags, e.g. wbx={"noSaveAhead":true}
 async function wbRun(file, c, extra, chart, libOv, wurl) {
   // "usable first": like the app, the table is used as soon as the worker says it is read ('live'); the stored copy finishes in the background and its time is reported separately
-  const w = new Worker(wurl || ('../laptop-race-tester/wb/app/worker.js' + ((libOv != null ? libOv : LIB) ? '#lib=' + (libOv != null ? libOv : LIB) : ''))); if (wurl && self.RbHost) self.RbHost.attach(w); /* Firefox: the page starts the rebuild helpers (a worker starting its own can freeze in Firefox 158) */ let seq = 0; const waiters = new Map(), steps = {}; let ecKey = '', liveWork = null, liveName = null, liveRes = null; const t00 = performance.now(); let storedAt = 0;
+  const w = new Worker(wurl || ('../laptop-race-tester/wb/app/worker.js' + ((libOv != null ? libOv : LIB) ? '#lib=' + (libOv != null ? libOv : LIB) : ''))); if (wurl && self.RbHost) self.RbHost.attach(w); /* Firefox: the page starts the rebuild helpers (a worker starting its own can freeze in Firefox 158) */ let seq = 0; const waiters = new Map(), steps = {}; let ecKey = '', liveWork = null, liveName = null, liveRes = null, reoRes = null; const t00 = performance.now(); let storedAt = 0;
   const liveP = new Promise((r) => { liveRes = r; });
   const call = (msg) => new Promise((res) => { const id = 'j' + (++seq); waiters.set(id, res); w.postMessage(Object.assign({ id }, msg)); });
   const ok = (r) => { if (r.type === 'error' || r.type === 'cancelled') throw new Error(r.message || r.type); return r; };
   w.onmessage = (e) => { const m = e.data || {}; wbLast = m.type + '@' + Math.round(performance.now() - t00) + 'ms';
     if (m.type === 'earlyChart') { if (m.key) ecKey = m.key; return; }
     if (['progress', 'preview', 'previewGrow', 'notice', 'liveclosed'].includes(m.type)) return;
-    if (m.type === 'live') { if (!liveName) { liveName = m.name; steps.import = Math.round(performance.now() - t00); liveRes(m); if (chart && ecKey) liveWork = call({ type: 'groupby', key: ecKey, aggs: [{ fn: 'count' }], filters: {} }); } return; }   // the blue chart's count, as the page does
+    if (m.type === 'live') { if (reoRes) { const f = reoRes; reoRes = null; f(m); return; } if (!liveName) { liveName = m.name; steps.import = Math.round(performance.now() - t00); liveRes(m); if (chart && ecKey) liveWork = call({ type: 'groupby', key: ecKey, aggs: [{ fn: 'count' }], filters: {} }); } return; }   // the blue chart's count, as the page does
     const g = waiters.get(m.id); if (g) { waiters.delete(m.id); g(m); } };
   w.onerror = (e) => { for (const g of waiters.values()) g({ type: 'error', message: 'worker error: ' + (e.message || '?') }); };
   const T = async (name, f) => { if (ST) { ST.stage = 'Workbench ' + name; saveState(); } const s0 = performance.now(); const r = await f(); steps[name] = Math.round(performance.now() - s0); return r; };
@@ -203,7 +203,8 @@ async function wbRun(file, c, extra, chart, libOv, wurl) {
     const total = Math.round(performance.now() - t00);   // start to the Save finished
     if (liveWork) await liveWork;
     const d = ok(await impP).dataset;
-    return { total, steps, storedAt, rows: d.rows, filterRows: fr, saveRows: sv.rows, timing: d.timing, save: { ms: sv.ms, gather: sv.rowsMs, pack: sv.packMs, warm: sv.warmMs, par: sv.par, bytes: sv.bytes, ph: sv.ph } };   // Save's own split, for the raw lines
+    let reopen = null; if (sv && sv.blob) { try { ST.stage = 'Workbench reopen'; saveState(); const r0 = performance.now(), liveP2 = new Promise((r) => { reoRes = r; }), doneP = call({ type: 'import', file: new File([sv.blob], 'saved.lfcp'), delimiter: 'auto', live: true }); const fst = await Promise.race([liveP2, doneP]); const nm = fst.type === 'live' ? fst.name : ok(fst).dataset.name; await call({ type: 'open', name: nm }); ok(await call({ type: 'query', filters: {}, sort: null })); reopen = { ms: Math.round(performance.now() - r0) }; doneP.catch(() => {}); } catch (e) { reopen = { err: String(e && e.message || e).slice(0, 120) }; } }   // reopen the saved file: open to the first page, outside the whole-job time
+    return { total, steps, storedAt, rows: d.rows, filterRows: fr, saveRows: sv.rows, timing: d.timing, reopen, save: { ms: sv.ms, gather: sv.rowsMs, pack: sv.packMs, warm: sv.warmMs, par: sv.par, bytes: sv.bytes, ph: sv.ph } };   // Save's own split, for the raw lines
   } finally { w.terminate(); await wipe(); }
 }
 // ---- DuckDB (base = published build; threaded = self-built extension, estimated performance), the SQL of the benchmark harness ----
@@ -224,6 +225,7 @@ const PQW = { pqold: ['./wb-old/app/worker.js'], pqk8: ['./wb/app/worker.js', { 
 let duckStage = '';
 const stage = (n) => { duckStage = n; if (ST) { ST.stage = n; saveState(); } };   // the step the run is in is kept, so a dead page can say where it stopped
 async function duckRun(kind, file, c, extra) {
+  const W0 = performance.now();   // DuckDB on wall clock from here, like Workbench's clock from its worker start
   duckMod ||= await import('../laptop-race-tester/duck/duckdb-browser.mjs'); const duck = duckMod, steps = {}, thr = kind === 'threaded';
   const worker = new Worker(thr ? '../laptop-race-tester/duck/duckdb-browser-threads.worker.js' : '../laptop-race-tester/duck/duckdb-browser-base.worker.js'); const db = new duck.AsyncDuckDB({ log: () => {} }, worker);
   let memBuf = null;   // the unzipped taxi CSV in memory (zip legs only)
@@ -244,13 +246,15 @@ async function duckRun(kind, file, c, extra) {
       return { total: Object.values(steps).reduce((a, b) => a + b, 0), steps, rows, threads: thr ? nth : 0 };
     }
     stage('open file'); if (memBuf) await db.registerFileBuffer('data.csv', memBuf); else await db.registerFileHandle('data.csv', file, duck.DuckDBDataProtocol.BROWSER_FILEREADER, true);
+    steps.start = Math.round(performance.now() - W0) - (steps.unzip || 0);   // start bar: module, engine start, Parquet extension load, file registration
     let rows; await T('import', async () => { await q("CREATE TABLE raw AS SELECT * FROM read_csv('data.csv', header=true" + c.rc + ')'); rows = (await q('SELECT count(*)::INT AS n FROM raw')).get(0).n; });
+    await T('summarize_first', async () => { await q(c.agg.replace(' FROM c ', ' FROM raw ')); });
     await T('add_column', async () => { await q('CREATE TABLE c AS SELECT *, ' + c.derive + ' AS pfx FROM raw'); await q('DROP TABLE raw'); });
     let fr; await T('filter', async () => { await q('CREATE TABLE f AS SELECT * FROM c WHERE ' + c.filter); fr = (await q('SELECT count(*)::INT AS n FROM f')).get(0).n; });
     await T('sort', async () => { await q('CREATE TABLE s AS SELECT * FROM f ORDER BY ' + c.sort); });
     await T('summarize', async () => { await q(c.agg); });
     let bytes; await T('save_parquet', async () => { await q("COPY s TO 'out.parquet' (FORMAT PARQUET)"); bytes = (await db.copyFileToBuffer('out.parquet')).byteLength; });
-    const total = Object.values(steps).reduce((a, b) => a + b, 0);
+    const total = Math.round(performance.now() - W0);   // wall clock, gaps included
     return { total, steps, rows, filterRows: fr, saveBytes: bytes, threads: thr ? nth : 0 };
   } finally { try { worker.terminate(); } catch (e) { /* gone */ } }
 }
@@ -267,7 +271,7 @@ async function duckRunSafe(kind, file, c, extra) {
     }
   }
 }
-// ---- Apache Arrow JS 18.1.0 (Apache-2.0, ./arrow/): the same job in plain JS over Arrow tables, on this page's thread; its clock includes reading the file's bytes ----
+// ---- Apache Arrow JS 21.2.0 (Apache-2.0, ./arrow/): the same job in plain JS over Arrow tables, on this page's thread; its clock includes reading the file's bytes ----
 async function arrowRun(file, ds) {
   if (!self.Arrow) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = './arrow/Arrow.es2015.min.js'; sc.onload = res; sc.onerror = () => rej(new Error('the Arrow library did not load')); document.head.appendChild(sc); });
   const A = self.Arrow, ZIP = false, unzipFile = null; let out = null, err = null; const post = async (o) => { if (o.err) err = o.err; else if (o.totMs != null) out = o; };
@@ -286,26 +290,28 @@ function utf8Vec(a) { const n = a.length; let cap = 0; for (let r = 0; r < n; r+
   return A.makeVector(A.makeData({ type: new A.Utf8(), length: n, valueOffsets: off, data: buf.subarray(0, o) })); }
 const vec = (a) => (ArrayBuffer.isView(a) ? A.makeVector(a) : utf8Vec(a));
 const CFG = {
-  taxi: { hour: (s) => +s.slice(11, 13), date: 'tpep_pickup_datetime', keep: (t, r) => t.payment_type[r] === 1 && t.trip_distance[r] >= 5, sort: (t) => (a, b) => (t.tip_amount[b] - t.tip_amount[a]) || (t.tpep_pickup_datetime[a] < t.tpep_pickup_datetime[b] ? -1 : t.tpep_pickup_datetime[a] > t.tpep_pickup_datetime[b] ? 1 : 0), key: 'PULocationID' },
-  ecom: { hour: (s) => { const sp = s.indexOf(' '); return +s.slice(sp + 1, s.indexOf(':', sp)); }, date: 'InvoiceDate', keep: (t, r) => t.Country[r] === 'United Kingdom' && t.Quantity[r] >= 10, sort: (t) => (a, b) => (t.UnitPrice[b] - t.UnitPrice[a]) || (t.InvoiceNo[a] < t.InvoiceNo[b] ? -1 : t.InvoiceNo[a] > t.InvoiceNo[b] ? 1 : 0) || (t.StockCode[a] < t.StockCode[b] ? -1 : t.StockCode[a] > t.StockCode[b] ? 1 : 0), key: 'StockCode' } };
+  taxi: { hour: (s) => +s.slice(11, 13), date: 'tpep_pickup_datetime', keep: (t, r) => t.payment_type[r] === 1 && t.trip_distance[r] >= 5, sort: (t) => { const v = t.tip_amount; return (a, b) => { const x = v[a], y = v[b]; return ((x !== x) - (y !== y)) || (y - x) || (a - b); }; }, key: 'PULocationID' },
+  ecom: { hour: (s) => { const sp = s.indexOf(' '); return +s.slice(sp + 1, s.indexOf(':', sp)); }, date: 'InvoiceDate', keep: (t, r) => t.Country[r] === 'United Kingdom' && t.Quantity[r] >= 10, sort: (t) => { const v = t.UnitPrice; return (a, b) => { const x = v[a], y = v[b]; return ((x !== x) - (y !== y)) || (y - x) || (a - b); }; }, key: 'StockCode' } };
 
  const T0=performance.now();const ms=()=>Math.round(performance.now()-T0);const steps={};const T=(n,f)=>{const t=performance.now();const r=f();steps[n]=Math.round(performance.now()-t);return r};
  try{const c=CFG[ds];const bytes=new Uint8Array(await (ZIP?await unzipFile(file):file).arrayBuffer());steps.read=ms();let cols,table;
   T('import',()=>{cols=parseCsv(new TextDecoder(ds==='ecom'?'latin1':'utf-8').decode(bytes));const o={};for(const k in cols)o[k]=vec(cols[k]);table=new A.Table(o);});steps.import+=steps.read;delete steps.read;post({usableMs:ms()});
   const rows=table.numRows;
+  const top1000=(k)=>{const m=new Map();for(let r=0;r<rows;r++)m.set(k[r],(m.get(k[r])||0)+1);return [...m].map(([key,n])=>[String(key),n]).sort((x,y)=>(y[1]-x[1])||(x[0]<y[0]?-1:x[0]>y[0]?1:0)).slice(0,1000);};   // the top 1,000 groups, most rows first, ties by key text, as Workbench
+  T('summarize_first',()=>top1000(cols[c.key]));
   T('addColumn',()=>{const d=cols[c.date],h=new Float64Array(rows);for(let r=0;r<rows;r++)h[r]=c.hour(d[r]);cols.hour=h;table=new A.Table(Object.assign({},Object.fromEntries(table.schema.fields.map((f)=>[f.name,table.getChild(f.name)])),{hour:A.makeVector(h)}));});
   let idx;T('filter',()=>{const keep=[];for(let r=0;r<rows;r++)if(c.keep(cols,r))keep.push(r);idx=keep;});
   T('sort',()=>{idx.sort(c.sort(cols));});
-  T('summarize1',()=>{const m=new Map(),k=cols[c.key];for(let r=0;r<rows;r++)m.set(k[r],(m.get(k[r])||0)+1);return [...m].sort((a,b)=>b[1]-a[1]).slice(0,10);});
+  T('summarize',()=>top1000(cols[c.key]));
   let saveBytes;T('save',()=>{const o={};for(const k in cols){const a=cols[k];if(ArrayBuffer.isView(a)){const g=new Float64Array(idx.length);for(let p=0;p<idx.length;p++)g[p]=a[idx[p]];o[k]=A.makeVector(g);}else{const g=new Array(idx.length);for(let p=0;p<idx.length;p++)g[p]=a[idx[p]];o[k]=utf8Vec(g);}}saveBytes=A.tableToIPC(new A.Table(o),'file').byteLength;});
-  await post({steps,saveBytes,saveRows:idx.length,totMs:ms(),note:'Arrow JS 18.1.0, uncompressed Arrow file'});
+  await post({steps,saveBytes,saveRows:idx.length,totMs:ms(),note:'Arrow JS 21.2.0 + plain JavaScript, uncompressed Arrow file'});
  }catch(e){await post({err:'arrow: '+(e&&e.stack||e)})}
   if (err || !out) throw new Error(String(err || 'Arrow run gave no result').slice(0, 160));
   return { total: out.totMs, steps: out.steps, saveBytes: out.saveBytes, filterRows: out.saveRows, note: out.note };
 }
 const CAP = () => { const n = navigator.hardwareConcurrency || 4; return n >= 8 ? Math.max(2, n >> 1) : n; };   // the real cores: half the reported threads at 8 or more (two threads per core), all below
 const RBW = { rb: () => './wb-rb/rb/worker.js', rbcap: () => './wb-rb/rb/worker.js#threads=' + CAP(), rbpw: () => './wb-rb/rb/worker.js#pwarm', rbpk: () => './wb-rb/rb/worker.js#packers' };
-const AR = () => [['rb', 'Rebuild (new Workbench)', 'Rebuild'], ['rbcap', 'Rebuild, helpers capped to ' + CAP() + ' threads', 'Rebuild capped'], ['rbpw', 'Rebuild, #pwarm switch', 'Rebuild pwarm'], ['rbpk', 'Rebuild, #packers switch', 'Rebuild packers'], ['wb', 'Live Workbench (today)', 'Live'], ['base', 'DuckDB base', 'DuckDB base'], ['thr', 'DuckDB threaded (self-built extension, estimated performance)', 'DuckDB thr.'], ['arrow', 'Arrow JS 18.1.0', 'Arrow']];
+const AR = () => [['rb', 'Rebuild (new Workbench)', 'Rebuild'], ['rbcap', 'Rebuild, helpers capped to ' + CAP() + ' threads', 'Rebuild capped'], ['rbpw', 'Rebuild, #pwarm switch', 'Rebuild pwarm'], ['rbpk', 'Rebuild, #packers switch', 'Rebuild packers'], ['wb', 'Live Workbench (today)', 'Live'], ['base', 'DuckDB base', 'DuckDB base'], ['thr', 'DuckDB threaded (self-built extension, estimated performance)', 'DuckDB thr.'], ['arrow', 'Arrow JS 21.2.0 + plain JavaScript', 'Arrow']];
 function buildRbJobs(full) {
   const J = [], add = (ds, eng, label, w, to) => J.push({ ds, eng, label, w, extra: null, chart: false, grp: 'race', to: to || 90 }); const name = (e) => AR().find((a) => a[0] === e)[1];
   for (const ds of ['ecom', 'taxi']) {
@@ -342,9 +348,9 @@ function report(final) {
   const L = [], R = ST.results, get = (ds, grp, eng) => R.filter((r) => ST.jobs[r.i].ds === ds && ST.jobs[r.i].grp === grp && ST.jobs[r.i].eng === eng && !r.err).map((r) => r.r);
   if (ST.low) L.push('Storage this browser allows: ' + ST.qmb + ' MB (small), so test files were fetched one at a time. Skipped because they need more: ' + ((ST.skipped || []).join(', ') || 'nothing') + '.', '');
   L.push(coresLine(), 'Threaded DuckDB runs with ' + duckThreads() + ' threads (half the reported threads at 8 or fewer, all above 8). Rebuild capped runs use ' + CAP() + ' threads.', '', (final ? '' : 'PARTIAL RESULTS (' + R.length + ' of ' + ST.jobs.length + ' runs finished)\n') + 'Rebuild tester ' + (ST.ver || '') + ', ' + new Date(ST.t0).toString(), 'Browser: ' + ST.ua, 'Cores: ' + ST.cores + '   deviceMemory: ' + (ST.mem || 'n/a') + '   threaded DuckDB ' + (ST.threaded ? 'available' : 'NOT available (page not cross-origin isolated)') + '   plan: ' + (ST.full ? 'full' : 'quick') + '   every run in a fresh page', '');
-  const wbN = ['import', 'open', 'summarize_first', 'add_column', 'filter', 'sort', 'summarize', 'save'], dkN = ['unzip', 'start', 'import', 'add_column', 'filter', 'sort', 'summarize', 'save_parquet'];
+  const wbN = ['import', 'open', 'summarize_first', 'add_column', 'filter', 'sort', 'summarize', 'save'], dkN = ['unzip', 'start', 'import', 'summarize_first', 'add_column', 'filter', 'sort', 'summarize', 'save_parquet'];
   const stepLine = (a, names) => names.filter((n) => a.some((r) => r.steps[n] !== undefined)).map((n) => n + ' ' + sec(med(a.filter((r) => r.steps[n] !== undefined).map((r) => r.steps[n])))).join(', ');
-  const anyR = (ds, e) => R.filter((r) => ST.jobs[r.i].ds === ds && ST.jobs[r.i].eng === e && !r.err).map((r) => r.r), arN = ['import', 'addColumn', 'filter', 'sort', 'summarize1', 'save'], svOf = (r) => r.steps.save != null ? r.steps.save : r.steps.save_parquet;
+  const anyR = (ds, e) => R.filter((r) => ST.jobs[r.i].ds === ds && ST.jobs[r.i].eng === e && !r.err).map((r) => r.r), arN = ['import', 'summarize_first', 'addColumn', 'filter', 'sort', 'summarize', 'save'], svOf = (r) => r.steps.save != null ? r.steps.save : r.steps.save_parquet;
   for (const ds of ['ecom', 'taxi']) {
     if (!R.some((r) => ST.jobs[r.i].ds === ds)) continue; const A0 = AR(), got = {}; for (const [e] of A0) got[e] = anyR(ds, e);
     L.push(CFG[ds].name + ': whole job (open, use, Save), median of the finished runs, taking turns');
@@ -352,6 +358,8 @@ function report(final) {
     const rb = got.rb; if (rb.length) { const w = med(rb.map((r) => r.total)), ws = med(rb.map(svOf));
       for (const [e, lb] of A0.slice(4)) { const a = got[e]; if (!a.length) continue; const t = med(a.map((r) => r.total)), s = med(a.map(svOf)); L.push('  Verdict, whole job: rebuild ' + (w < t ? 'WINS' : 'LOSES') + ' against ' + lb + ' by ' + sec(Math.abs(w - t)) + ' (' + pct(w, t) + ').   Save step alone: rebuild ' + sec(ws) + ' vs ' + sec(s) + ' (' + (ws < s ? 'win' : 'LOSS') + ')'); }
       for (const [e, lb] of A0.slice(1, 4)) { const a = got[e]; if (!a.length) continue; const t = med(a.map((r) => r.total)); L.push('  Switch, ' + lb + ': ' + sec(t) + ' vs rebuild default ' + sec(w) + ' (' + pct(t, w) + (t > w * 1.05 ? ', slower' : t < w * 0.95 ? ', faster' : ', about level') + ')'); } }
+    { const ro = (e) => (got[e] || []).map((r) => r.reopen && r.reopen.ms).filter((x) => typeof x === 'number'), a = ro('rb'), b = ro('wb'); { const us = (e) => (got[e] || []), ln = (e, lb) => { const a = us(e).filter((r) => typeof r.storedAt === 'number'); return a.length ? lb + ' usable ' + sec(med(a.map((r) => r.steps.import))) + ', fully stored ' + sec(med(a.map((r) => r.storedAt))) : ''; }, p = [ln('rb', 'rebuild'), ln('wb', 'Live Workbench (today)')].filter(Boolean); if (p.length) L.push('  Import, usable vs fully stored in browser storage: ' + p.join('; ') + ' (DuckDB and Arrow: usable when fully read)'); }
+    if (a.length || b.length) L.push('  Reopen the saved file (open to the first page, NOT in the whole job): rebuild ' + (a.length ? sec(med(a)) + ' (runs ' + a.map(sec).join(', ') + ')' : 'no reopen') + ' vs Live Workbench (today) ' + (b.length ? sec(med(b)) + ' (runs ' + b.map(sec).join(', ') + ')' : 'no reopen') + (a.length && b.length ? ', ' + (med(a) < med(b) ? 'win' : 'LOSS') : '')); }
     L.push('');
   }
   for (const ds of ['exo', 'taxz', 'wiki']) {
