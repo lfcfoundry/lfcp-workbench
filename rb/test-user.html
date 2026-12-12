@@ -92,6 +92,8 @@ async function walk(url, file) {
   A.saveReopened = save.name ? await reo(save.name) : '(no name)';
   A.summaryReopened = sv.name ? await reo(sv.name) : '(no name)';
   A.reopenedBy = by.join(', ');
+  A.reopenTwice = save.name ? await reo(save.name) : '(no name)';   // the same saved file opened again in the same worker (Dec 11: a second open while the first still loaded said 0 rows)
+  if (save.blob) { const pk = await c({ type: 'import', file: new File([save.blob], 'saved.lfcp'), delimiter: 'auto' }); if (pk.type !== 'done') A.pickedOpen = '(' + (pk.message || pk.type) + ')'; else { await c({ type: 'open', name: pk.dataset.name }); await c({ type: 'query', filters: {}, sort: null }); A.pickedOpen = await text(await c({ type: 'export', delim: ',', bom: false })); } } else A.pickedOpen = '(no file)';   // the saved .lfcp picked from disk, as a person does
   A.saveSame = A.saveReopened === A.addedCells ? 'every cell back' : 'cells differ';
   A.workerErrors = E.errs.join('; ');
   E.end(); return A;
@@ -99,7 +101,7 @@ async function walk(url, file) {
 // The built-in file's true answers (independent of either engine).
 function truth(A) {
   if (q.get('data')) return {};
-  return { rows: A.rows === '20000', filterNum: /^10\n/.test(A.filterNum || ''), filterRange: /^10000\n/.test(A.filterRange || ''), filterContains: /^399\n/.test(A.filterContains || ''), filterBad: /^\(/.test(A.filterBad || ''), saveSame: A.saveSame === 'every cell back', excelExport: A.excelExport === 'BOM same cells', reopenedBy: A.reopenedBy === (!/norbopen/.test(rebuild) || !(navigator.storage && navigator.storage.getDirectory) ? 'rebuild, rebuild' : 'current engine, current engine'), sumAvg: sumOk(A.sumAvg, 'avg'), sumMin: sumOk(A.sumMin, 'min'), sumMax: sumOk(A.sumMax, 'max'), sumSum: sumOk(A.sumSum, 'sum'), sumFiltered: sumOk(A.sumFiltered, 'avg', 10000), sumTwoKeysAvg: sumOk(A.sumTwoKeysAvg, 'avg', 0, true) };
+  return { rows: A.rows === '20000', filterNum: /^10\n/.test(A.filterNum || ''), filterRange: /^10000\n/.test(A.filterRange || ''), filterContains: /^399\n/.test(A.filterContains || ''), filterBad: /^\(/.test(A.filterBad || ''), saveSame: A.saveSame === 'every cell back', reopenTwice: A.reopenTwice === A.addedCells, pickedOpen: A.pickedOpen === A.addedCells, excelExport: A.excelExport === 'BOM same cells', reopenedBy: A.reopenedBy === (!/norbopen/.test(rebuild) || !(navigator.storage && navigator.storage.getDirectory) ? 'rebuild, rebuild' : 'current engine, current engine'), sumAvg: sumOk(A.sumAvg, 'avg'), sumMin: sumOk(A.sumMin, 'min'), sumMax: sumOk(A.sumMax, 'max'), sumSum: sumOk(A.sumSum, 'sum'), sumFiltered: sumOk(A.sumFiltered, 'avg', 10000), sumTwoKeysAvg: sumOk(A.sumTwoKeysAvg, 'avg', 0, true) };
 }
 // Count and score per group, worked out from the generator itself (optionally only rows with id >= from, optionally by shop and name), compared to 1 part in 10,000
 function sumOk(got, fn, from, two) {
@@ -174,7 +176,7 @@ const LABEL = {
   sumTwoKeys: 'summary by two keys', sumTwoKeysAvg: 'summary by two keys with average', sumAgain: 'the same summary asked again',
   saveSummary: 'Save summary', summaryReopened: 'saved summary opens with the same cells', addColumns: 'add columns (day, length, capitals)', addedCells: 'added columns: every cell',
   sumOnAdded: 'summary on added columns', filterOnAdded: 'filter and sort on an added column', excelExport: 'Excel-friendly export has the byte-order mark and the same cells',
-  saveRows: 'Save writes every row', saveName: 'Save answers with a file name (the download is named from it)', saveReopened: 'saved file opens with the same cells as the current engine', saveSame: 'saved file gives back every cell, added columns included', workerErrors: 'no errors inside the engine', reopenedBy: 'saved files open in the right engine (the rebuild, or the current engine with #norbopen)', crossOpen: 'a dataset the current app saved opens through the rebuild with the same cells',
+  saveRows: 'Save writes every row', saveName: 'Save answers with a file name (the download is named from it)', saveReopened: 'saved file opens with the same cells as the current engine', saveSame: 'saved file gives back every cell, added columns included', reopenTwice: 'the same saved file opened a second time gives every cell', pickedOpen: 'the saved .lfcp picked from disk opens with every cell', workerErrors: 'no errors inside the engine', reopenedBy: 'saved files open in the right engine (the rebuild, or the current engine with #norbopen)', crossOpen: 'a dataset the current app saved opens through the rebuild with the same cells',
 };
 const t0 = performance.now(), file = await given();
 const L = await walk(live, file), R = await walk(rebuild, file), T = truth(R), out = [];
