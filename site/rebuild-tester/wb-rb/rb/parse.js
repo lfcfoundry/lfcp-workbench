@@ -143,6 +143,29 @@ function widenInPlace(sh, plan, c, to) {
 }
 const WIDTH = { whole: 1, number: 2, date: 2, dict: 3, text: 4 };
 function widest(a, b) { if (a.kind === b.kind && (a.fmt | 0) === (b.fmt | 0)) return a; if ((a.kind === 'whole' && b.kind === 'number' && !b.fmt) || (b.kind === 'whole' && a.kind === 'number' && !a.fmt)) return { kind: 'number', fmt: 0 }; return { kind: 'text', fmt: 0 }; }
+/* Text cells (bytes + start/end) to labels: each distinct text once (first-seen order) and a number per row, found by hashing the bytes, so no string is made
+   per row. cap: give up (null) past that many distinct texts. Used when a saved block keeps a repeating text column as plain cells (Dec 12: quick Save does
+   that for some blocks; the reopen made the labels one decoded string at a time, Chromium e-com summary after reopen 138-168 ms against the public app's 96). */
+function bytesDict(B, st, en, n, cap) {
+  let sz = 16; while (sz < Math.min(cap, n) * 2 + 16) sz <<= 1; const M = sz - 1, slot = new Int32Array(sz).fill(-1), first = []; const codes = new Uint32Array(n); let k = 0;
+  for (let r = 0; r < n; r++) { const a = st[r], e = en[r]; let h = 2166136261; for (let i = a; i < e; i++) h = Math.imul(h ^ B[i], 16777619); h = Math.imul(h ^ (e - a), 16777619); let j = (h ^ (h >>> 16)) & M;
+    for (;;) { const q = slot[j]; if (q < 0) { if (k >= cap) return null; slot[j] = k; first.push(r); codes[r] = k++; break; }
+      const fr = first[q], fa = st[fr], L = en[fr] - fa; if (L === e - a) { let i = 0; while (i < L && B[fa + i] === B[a + i]) i++; if (i === L) { codes[r] = q; break; } } j = (j + 1) & M; } }
+  const off = new Int32Array(k + 1); for (let q = 0; q < k; q++) off[q + 1] = off[q] + en[first[q]] - st[first[q]];
+  const bytes = new Uint8Array(off[k]); for (let q = 0; q < k; q++) bytes.set(B.subarray(st[first[q]], en[first[q]]), off[q]);
+  return { codes, dict: { bytes, off }, k }; }
+/* Same answer as guessDate's padding test over every cell (m/d/yyyy with an optional " h:" after it), read from the bytes: bit 1 month, 2 day, 4 hour
+   written with a leading zero in at least one cell. Stops once all three are seen. */
+function slashPad(B, st, en, n) {
+  let p = 0;
+  const two = (i, e) => { let d = 0; while (i + d < e && d < 3 && B[i + d] >= 48 && B[i + d] <= 57) d++; return d; };
+  for (let r = 0; r < n && p !== 7; r++) { let i = st[r]; const e = en[r];
+    const d1 = two(i, e); if (d1 < 1 || d1 > 2 || B[i + d1] !== 47 || i + d1 >= e) continue; const m0 = d1 === 2 && B[i] === 48; i += d1 + 1;
+    const d2 = two(i, e); if (d2 < 1 || d2 > 2 || i + d2 >= e || B[i + d2] !== 47) continue; const dd0 = d2 === 2 && B[i] === 48; i += d2 + 1;
+    let y = 0; while (y < 4 && i + y < e && B[i + y] >= 48 && B[i + y] <= 57) y++; if (y < 4) continue; i += 4;
+    if (m0) p |= 1; if (dd0) p |= 2;
+    if (i < e && B[i] === 32) { const d3 = two(i + 1, e); if (d3 >= 1 && d3 <= 2 && i + 1 + d3 < e && B[i + 1 + d3] === 58 && d3 === 2 && B[i + 1] === 48) p |= 4; } }
+  return p; }
 function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, without making its columns: number kinds from the catalog type and the footer's ranges over all blocks (whole only when every block fits 32 bits);
    text kept as labels or as cells as block 0 keeps it; the date form from block 0's values (month/day/year padding judged on all of them). A later block that does not fit throws PQFB and the file is read again whole. */
   const dec = new TextDecoder();
@@ -153,11 +176,11 @@ function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, wi
     if (ArrayBuffer.isView(v) || (Array.isArray(v) && !v.some((x) => typeof x === 'string'))) { if (col.type === 'date') throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return v.every ? (v.every((x) => x == null) ? { kind: 'text', fmt: 0 } : { kind: 'number', fmt: show }) : { kind: 'number', fmt: show }; }
     if (Array.isArray(v)) v = { strs: v };
     const labels = v.ids && v.labels ? v.labels : null;
-    if (col.type !== 'date') return labels ? { kind: 'dict', fmt: 0 } : { kind: 'text', fmt: 0 };
+    if (col.type !== 'date') return labels || (!/nob0dict/.test((self.location && self.location.hash) || '') && v.bytes && b.n >= 256 && bytesDict(v.bytes, v.start, v.end, b.n, b.n >> 3)) ? { kind: 'dict', fmt: 0 } : { kind: 'text', fmt: 0 };   /* block 0 kept as cells but repeating (at most 1 distinct text in 8 rows): labels, as a fresh import makes them (#nob0dict = old way) */
     const cnt = labels ? labels.start.length : b.n, str = (k) => (labels ? dec.decode(labels.bytes.subarray(labels.start[k], labels.end[k])) : v.strs ? (v.strs[k] == null ? '' : String(v.strs[k])) : dec.decode(v.bytes.subarray(v.start[k], v.end[k])));
-    let first = ''; for (let k = 0; k < cnt && !first; k++) first = str(k); let fmt = first ? guessDate([first]) : 1; if ((fmt & 15) === 3) { const all = []; for (let k = 0; k < cnt; k++) { const t = str(k); if (t) all.push(t); } fmt = guessDate(all); }
+    let first = ''; for (let k = 0; k < cnt && !first; k++) first = str(k); let fmt = first ? guessDate([first]) : 1; if ((fmt & 15) === 3) { const lb = labels || (v.bytes ? v : null); if (lb && !/noslashpad/.test((self.location && self.location.hash) || '')) { const p = slashPad(lb.bytes, lb.start, lb.end, cnt); fmt = (fmt & ~176) | (p & 1 ? 16 : 0) | (p & 2 ? 32 : 0) | (fmt & 64 && p & 4 ? 128 : 0); } else { const all = []; for (let k = 0; k < cnt; k++) { const t = str(k); if (t) all.push(t); } fmt = guessDate(all); } }   /* month/day/year padding read straight from the bytes, one pass, no string per cell (Dec 12: guessDate over every decoded cell was 38 of the 45 ms plan on a picked e-com file); #noslashpad = old way */
     if (!fmt) throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return { kind: 'date', fmt };
   });
 }
-self.RbParse = { KIND, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, widenInPlace, widest };
+self.RbParse = { KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, widenInPlace, widest };
 })();

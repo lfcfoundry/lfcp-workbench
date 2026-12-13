@@ -1,0 +1,1 @@
+DuckDB-Wasm 1.33.1-dev129.0 (https://www.npmjs.com/package/@duckdb/duckdb-wasm), MIT License, with its official Parquet add-on for DuckDB 2.0.1 (repo/, from extensions.duckdb.org). duckdb-browser.mjs is the package's module bundled with its apache-arrow 17.0.0 dependency by esbuild; the other files are unchanged. Used only as a race rival on the rebuild tester page.

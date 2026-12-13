@@ -1,0 +1,1 @@
+arquero.min.js is Arquero 8.0.3 (https://www.npmjs.com/package/arquero), BSD-3-Clause (LICENSE), unchanged; it includes Flechette (BSD-3-Clause, same authors). Used only as a race rival on the rebuild tester page.
