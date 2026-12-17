@@ -29,8 +29,25 @@
     if (m.type === 'live' && G.preview && !liveHook) { liveSeen = performance.now(); liveDone = finishPreview(m); return; }
     if (m.type === 'live') { liveSeen = performance.now(); liveDone = (liveHook || ((x) => { status('Ready to use. Storing a copy in this browser…'); return openGrid(x.name); }))(m); return; }   // the worker has parsed the file and keeps the columns: the grid can open before the save ends
     if (m.type === 'liveclosed') { G.preview = false; $('gridbox').hidden = true; return; }
+    if (m.type === 'stored' && m.where) { keepShow(m); return; }   // where a Save or an import copy really ended up, once its write finished or failed
     const w = waiters.get(m.id); if (w) { waiters.delete(m.id); w(m); }
   };
+  // Honest storage state: one plain line under the status saying where the newest file is kept, and the saved list shows space used and whether the browser may clear it.
+  const KEPT = new Map(); let keepLast = '', persistAsked = false;
+  const WHY = { nostorage: 'This browser gives the page no lasting storage here.', full: "The browser's space for this site is full. Delete saved files below or download this one.", big: 'The file is too big to keep in this tab.' };
+  function keepText(m) {
+    const why = m.why ? ' ' + (WHY[m.why] || 'The browser said: ' + m.why + '.') : '';
+    return m.where === 'browser' ? 'Kept in this browser. It stays after you close the tab' + (keepSafe ? '.' : ', but the browser may clear it when space runs low, so download anything you need to keep.')
+      : m.where === 'tab' ? 'Kept in this tab only: it is gone when the tab closes. Download it to keep it.' + why
+      : m.where === 'unlisted' ? 'Written to this browser but missing from the saved list. Use Recover under "Saved in this browser".' + why
+      : 'Not kept in this browser.' + why;
+  }
+  let keepSafe = false;
+  function keepShow(m) { if (m.name) KEPT.set(m.name, m); keepLast = m.name || ''; const k = $('keep'); if (k) { k.hidden = false; k.textContent = keepText(m); k.className = m.where === 'browser' ? '' : 'bad'; } if (m.where === 'unlisted') refresh(); else spaceLine(); }   /* no saved-list call here: a list read while the first steps run cost Chromium's first summary up to 17% */
+  function askKeep() {   // first Save: ask the browser to keep saved files when space runs low (Firefox shows a small prompt; Chromium decides by itself). Not awaited: the Save does not wait for it.
+    if (persistAsked || !navigator.storage || !navigator.storage.persist || /[?&]nopersist/.test(location.search)) return; persistAsked = true;
+    navigator.storage.persisted().then((p) => p || navigator.storage.persist()).then((p) => { keepSafe = !!p; }).catch(() => {});
+  }
   // Early chart: a grey DRAFT of the most common values in the first rows while the file is read, then the same chart in blue with the counts of every row.
   let ecFinal = false, ecKey = '';
   function ecHide() { $('earlychart').hidden = true; ecFinal = false; ecKey = ''; }
@@ -59,13 +76,23 @@
     const r = await call({ type: 'list' }), host = $('saved');
     if (r.message) { host.textContent = r.message; return; }
     host.innerHTML = (r.storage && r.storage.startsWith('memory') ? '<p class="bad">This browser has no persistent storage API here, so datasets are kept in memory and disappear when the tab closes.</p>' : '') + (r.datasets.length ? table(r.datasets.map((d) => ({ name: d.name, rows: d.rows, size: fmt(d.bytes), source: d.source })), ['name', 'rows', 'size', 'source']) : '<p>No datasets saved in this browser yet.</p>') +
-      (r.incomplete.length ? '<p class="bad">Incomplete files (not usable): ' + r.incomplete.map((o) => esc(o.name)).join(', ') + '</p>' : '') +
+      (r.incomplete.length ? '<p class="bad">Saved files missing from this list (a tab may have closed mid-save). Recover checks each file and lists it again if it is whole: ' + r.incomplete.map((o) => esc(o.name) + ' (' + fmt(o.bytes) + ') <button data-rec="' + esc(o.name) + '">Recover</button>').join(' ') + '</p>' : '') + '<p id="space"></p>' +
       r.datasets.map((d) => '<button data-open="' + esc(d.name) + '">Open ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
       r.datasets.map((d) => '<button data-del="' + esc(d.name) + '">Delete ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
       r.incomplete.map((o) => '<button data-del="' + esc(o.name) + '">Remove incomplete ' + esc(o.name.slice(0, 24)) + '…</button>').join('');
     host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openGrid(b.dataset.open)));
     host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await call({ type: 'delete', name: b.dataset.del }); refresh(); }));
+    host.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'recover', name: b.dataset.rec }); status(x.type === 'error' ? x.message : 'Recovered ' + x.name + ': ' + x.rows.toLocaleString() + ' rows. It is back in the list.', x.type === 'error'); refresh(); }));
+    spaceLine(r.storage);
   }
+  async function spaceLine(where) {   // space used and left, and whether the browser may clear saved files; asked after the list is drawn, so nothing waits on it
+    const el = $('space'); if (!el) return;
+    if (!navigator.storage || !navigator.storage.estimate || (where && where.startsWith('memory'))) { el.textContent = ''; return; }
+    try { const [e, p] = await Promise.all([navigator.storage.estimate(), navigator.storage.persisted ? navigator.storage.persisted() : false]); keepSafe = !!p;
+      const left = Math.max(0, (e.quota || 0) - (e.usage || 0)), low = e.quota && left < 0.1 * e.quota;
+      el.textContent = 'Space: ' + fmt(e.usage || 0) + ' used, about ' + fmt(left) + ' left for this site. ' + (p ? 'The browser has agreed to keep saved files.' : 'The browser may clear saved files when the computer runs low on space.');
+      el.className = low ? 'bad' : '';
+    } catch { el.textContent = ''; } }
   async function runImport(file, inline, opts) {
     ecHide();     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id;
@@ -195,10 +222,10 @@
     $('gmsg').textContent = r.groups.toLocaleString() + ' groups from ' + r.rowsUsed.toLocaleString() + ' rows in ' + r.ms + ' ms'; G.lastGroup = r; $('gsave').disabled = false; return r;
   }
   async function saveLfcp(download) {
-    status('Saving LFCP…'); const r = await call({ type: 'exportLfcp' });
+    status('Saving LFCP…'); askKeep(); const r = await call({ type: 'exportLfcp' });
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) { const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(2) + ' MB (also kept in this browser).'); return r;
+    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(2) + ' MB.'); const k = KEPT.get(r.stored || r.name); if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
   }
   $('dgo').addEventListener('click', () => addColumn($('dsrc').value, $('dfn').value, $('dname').value || $('dfn').value));
   $('ggo').addEventListener('click', () => summarize($('gkey').value, $('gfn').value, $('gcol').value, $('geq').value, $('gkey2').value));
