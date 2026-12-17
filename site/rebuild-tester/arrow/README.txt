@@ -1,1 +1,1 @@
-Arrow.es2015.min.js is Apache Arrow JS 21.2.0 (https://www.npmjs.com/package/apache-arrow), Apache License 2.0 (LICENSE.txt, NOTICE.txt), unchanged. Used only as a race rival on the rebuild tester page.
+Arrow.esnext.bundle.min.js is Apache Arrow JS 21.2.0 (https://www.npmjs.com/package/apache-arrow), Apache License 2.0 (LICENSE.txt, NOTICE.txt): its Arrow.dom.mjs build bundled by esbuild (the closure-built Arrow.es2015.min.js renames the compression option, so zstd files could not be written). Used only as a race rival on the rebuild tester page.
