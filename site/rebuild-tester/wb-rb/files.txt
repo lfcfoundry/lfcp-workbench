@@ -18,6 +18,7 @@ rb/pq.js
 rb/pqw.c
 rb/pqw.js
 rb/pqw.wasm
+rb/rbparse-shm.wasm
 rb/rbparse.c
 rb/rbparse.wasm
 rb/save.js
