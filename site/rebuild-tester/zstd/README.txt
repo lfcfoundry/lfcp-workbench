@@ -1,0 +1,1 @@
+zstd-wasm.mjs + zstd.wasm are @bokuweb/zstd-wasm 0.0.28 (https://www.npmjs.com/package/@bokuweb/zstd-wasm), MIT License, the web build bundled by esbuild. Used only by the Arrow race rival on the rebuild tester page to write zstd Arrow files.
