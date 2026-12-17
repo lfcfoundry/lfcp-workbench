@@ -10,7 +10,7 @@ const KIND = { text: 0, dict: 1, whole: 2, number: 3, date: 4 };
 const KNAME = ['text', 'dict', 'whole', 'number', 'date'];
 
 function makeParser(mod) {
-  const X = new WebAssembly.Instance(mod).exports;
+  const X = new WebAssembly.Instance(mod, WebAssembly.Module.imports(mod).length ? { env: { memory: self.__SHM1 } } : {}).exports;   // rbparse-shm.wasm shares the helper's one memory (owner.js SHM1)
   // bytes: Uint8Array of whole lines (the range); returns { shard, plan (possibly widened), widened: [col...] }
   // shard.badUtf8: read as UTF-8 but a cell was not valid UTF-8 (the file is then Windows-1252: parse again every range with shard.hasHigh)
   function parseRange(bytes, plan, delim, enc) {
