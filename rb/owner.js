@@ -735,7 +735,8 @@ function labelCounts() { if (lcSent || !plan || /nolabcount/.test(location.hash)
   self.postMessage({ t: 'labcount', ix, B, O, C, drop: [] }, [ix.buffer, B.buffer, O.buffer, C.buffer]);
 }
 const lcDrop = (id) => { if (lcSent) self.postMessage({ t: 'labcount', ix: new Int32Array(0), B: null, O: null, C: null, drop: [id] }); };   /* a shard parsed again or widened at the final plan: its counts are dropped (the coordinator then asks the helpers) */
-function warmFilter() { if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true; if (WFILT && !/nowfwarm/.test(location.hash)) wWarm();
+function warmFilter() { if (!/norswarm0/.test(location.hash)) setTimeout(rsWarm, 0);   /* Dec 17 (lead 6): the WebAssembly sort warmed right after import too, not only at the quiet moment (WebKitGTK sort right after import was 39.5 vs 24 ms cold); #norswarm0 = quiet moment only */
+ if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true; if (WFILT && !/nowfwarm/.test(location.hash)) wWarm();
   const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
   for (const sh of qshards.values()) { if (busy) { fWarm = false; return; } const raw = shards.get(sh.id); if (raw.lz) continue; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); }
 }
