@@ -222,19 +222,34 @@ let catQ = Promise.resolve(); const CATC = new Map();   /* this tab's own saves:
 const catAdd = (dir, entry) => (catQ = catQ.then(async () => { let cat = []; try { cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); } catch {} cat.push(entry);
   const ch = await (await dir.getFileHandle(CATALOG, { create: true })).createWritable(); await ch.write(JSON.stringify(cat)); await ch.close(); if (entry && entry.name) CATC.set(entry.name, { dir, entry: JSON.parse(JSON.stringify(entry)) }); }).catch(() => {}));
 // Save answers like the current engine ('exportedLfcp' with the file's name and row count; the page names the download from it), then keeps the file in browser storage after answering, so Save is not slowed
+/* Honest storage state (foundations piece 1, Dec 17): every Save and every import copy tells the page where its file ended up, once the write has really finished or failed:
+   'browser' = written to this browser's storage and listed; 'tab' = kept in this tab only (gone when the tab closes); 'unlisted' = written whole but missing from the saved list (recoverable); 'none' = not kept.
+   why: 'nostorage' (no browser storage here), 'full' (the browser's space for this site ran out), 'big' (too big to keep in the tab), or the browser's own error name. */
+function whyNot(e) { const n = e && e.name; return n === 'QuotaExceededError' ? 'full' : n === 'SecurityError' || n === 'NotAllowedError' || n === 'TypeError' || n === 'InvalidStateError' && !self.navigator.storage ? 'nostorage' : n || 'error'; }
+function keepNote(name, where, why) { send('stored', null, Object.assign({ name, where }, why ? { why } : {})); }
+/* Recover a saved file that was written whole but never made the saved list (a tab closed or the list write failed between the two steps): its own footer gives the rows and columns. */
+async function doRecover(m) {
+  try { if (!/^[\w.-]+\.json\.lfc$/.test(m.name || '')) throw new Error('Invalid dataset name.');
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR), file = await (await dir.getFileHandle(m.name)).getFile();
+    const rdc = (o, n) => file.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); rdc.size = file.size;
+    await LfcPack.init(); const R = await LfcPack.open(rdc); if (!R.blocks.length) throw new Error('This file has no rows to recover.');
+    const cols = R.blocks.every((b) => b.kind === 'f' && !b.table) ? pickCols(await R.columns(0, { text: 'bytes' }), R) : [];
+    const entry = { name: m.name, source: (R.meta && R.meta.sourceName) || m.name, rows: R.blocks.reduce((a, b) => a + (b.rows || 0), 0), bytes: file.size, columns: cols.map((c) => Object.assign({ name: c.name, type: c.type, nullable: c.nul }, c.fmt ? { fmt: c.fmt } : {})), created: file.lastModified || Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild', recovered: true };
+    await catAdd(dir, entry); send('recovered', m.id, { name: m.name, rows: entry.rows });
+  } catch (err) { send('error', m.id, { message: 'Could not recover ' + m.name + ': ' + String(err && err.message || err) }); } }
 function saved(id, r) {
   r.name = r.stored || String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   if (r.rows == null) r.rows = filtered || order ? viewCount : totalRows(); send('exportedLfcp', id, r); if (r.stored) return;
   const entry = { name: r.name, source: srcName, rows: r.rows, bytes: r.bytes, columns: catColumns(), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' };
   (async () => { try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }), w = await (await dir.getFileHandle(r.name, { create: true })).createWritable(); await w.write(r.blob); await w.close();
-    await catAdd(dir, entry); spareFoot(r.name, r.blob); } catch { memKeep(r.name, r.blob, entry); } })();   // no browser storage: kept in this tab (the download still works)
+    await catAdd(dir, entry); keepNote(r.name, 'browser'); spareFoot(r.name, r.blob); } catch (e) { memKeep(r.name, r.blob, entry); keepNote(r.name, 'tab', whyNot(e)); } })();   // no browser storage: kept in this tab (the download still works)
 }
 // colEmpty[c]: some range of the import had an empty cell in column c (null when a range did not say: then every column may have empties, as before)
 let colEmpty = null; const colNullable = (c) => !colEmpty || !!colEmpty[c] || !!(plan[c] && plan[c].derived);
 const catColumns = () => headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: colNullable(c) }, plan[c].kind === 'number' && plan[c].fmt ? { fmt: plan[c].fmt } : {}));   // fmt: decimals shown (the current engine's 'decimals' means scaled whole numbers, so the rebuild uses its own name)
 const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
 async function storeTable(gen) {
-  let dir = null; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { if (/nomemstore/.test(location.hash) || srcSize > 1e9) {   /* files over 1 GB: no copy in the tab (WebKitGTK closes a tab above 8 GB) */ if (gen === importGen && !/keepprepack/.test(location.hash)) owners.forEach((w) => w.postMessage({ t: 'nostore' })); return null; } }   /* no browser storage here (WebKitGTK): the packed file is kept in this tab, as the current engine does, so the table can be opened again after another import (#nomemstore: old way, table in memory only until the next import) */
+  let dir = null; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { if (/nomemstore/.test(location.hash) || srcSize > 1e9) {   /* files over 1 GB: no copy in the tab (WebKitGTK closes a tab above 8 GB) */ if (gen === importGen && !/keepprepack/.test(location.hash)) owners.forEach((w) => w.postMessage({ t: 'nostore' })); keepNote(null, 'none', 'big'); return null; } }   /* no browser storage here (WebKitGTK): the packed file is kept in this tab, as the current engine does, so the table can be opened again after another import (#nomemstore: old way, table in memory only until the next import) */
   const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   const memParts = dir ? null : [], h = dir ? await dir.getFileHandle(name, { create: true }) : null, w = dir ? await h.createWritable() : { write: async (p) => { memParts.push(p); }, close: async () => {}, abort: async () => {} }; let bytes = 0;
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: [] }] };
@@ -251,10 +266,10 @@ async function storeTable(gen) {
       } } finally { dead = true; }
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
-  } catch (e) { try { await w.abort(); } catch {} try { if (dir) await dir.removeEntry(name); } catch {} return null; }
-  if (!dir) { const file = new File(memParts, name); MEMF.set(name, { file, entry: { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'memory, this tab only', engine: 'rebuild' } }); tmark('stored'); send('stored', null, { name, bytes }); return { name, file: async () => file, bytes }; }
-  await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' });
-  tmark('stored'); send('stored', null, { name, bytes }); return { name, file: () => h.getFile(), bytes };
+  } catch (e) { try { await w.abort(); } catch {} try { if (dir) await dir.removeEntry(name); } catch {} if (!(e && e.message === 'stale')) keepNote(name, 'none', whyNot(e)); return null; }
+  if (!dir) { const file = new File(memParts, name); MEMF.set(name, { file, entry: { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'memory, this tab only', engine: 'rebuild' } }); tmark('stored'); send('stored', null, { name, bytes, where: 'tab', why: 'nostorage' }); return { name, file: async () => file, bytes }; }
+  try { await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch (e) { keepNote(name, 'unlisted', whyNot(e)); throw e; }   /* the file is whole but missing from the list: the saved-files list offers to recover it */
+  tmark('stored'); send('stored', null, { name, bytes, where: 'browser' }); return { name, file: () => h.getFile(), bytes };
 }
 let importGen = 0, storeUrgent = false, storeDone = null;   // a whole-table Save waits on storing: owners then pack without waiting for idle
 /* Save made ahead (bigger change 3, Dec 10): once a filter or sort is done and nothing is asked for 300 ms, the owners pack that view at idle,
@@ -782,6 +797,7 @@ const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = []
 const rbFlush = () => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
 self.onmessage = (e) => { const m = e.data || {};
+  if (m.type === 'recover') { doRecover(m); return; }
   if (m.type === 'cancel' && m.id != null && rbQ.some((x) => x.data && x.data.id === m.id)) { rbCancelled.add(m.id); send('cancelled', m.id, {}); return; }   /* an import still waiting behind the store */
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
   if (m.type === 'import' && rbCancelled.delete(m.id)) return;
