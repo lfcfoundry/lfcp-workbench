@@ -4,6 +4,7 @@ app/app.js
 app/bigdata.mjs
 app/index.html
 app/worker.js
+rb/filt.c
 rb/host.js
 rb/numtxt.c
 rb/owner.js
