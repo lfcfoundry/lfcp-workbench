@@ -1,5 +1,5 @@
 // LFCP Workbench rebuild: zipped CSV (.zip) and .csv.gz as a stream of unpacked bytes for the read-in reader (rb/worker.js doImport).
-// Zip directory, zip entry streams and .gz files: JS-modules zip-open 1.23.0 (vendor/zip-open/1.23.0), loaded on the first packed file. WebKit keeps our own deflate unpacker (rb/pinf.wasm).
+// Zip directory, zip entry streams and .gz files: JS-modules zip-open 1.24.0 (vendor/zip-open/1.24.0), loaded on the first packed file. WebKit keeps our own deflate unpacker (rb/pinf.wasm).
 'use strict';
 self.RbUnpack = (() => {
   const CSVISH = /\.(csv|tsv|tab|txt)$/i;
@@ -17,7 +17,7 @@ self.RbUnpack = (() => {
     } });
   }
   // zip-open (JS-modules, vendor/zip-open/1.22.0): loaded on the first .zip or .gz only, so page start is unchanged
-  const ZO = () => { if (!self.ZipOpen) importScripts(new URL('../vendor/zip-open/1.23.0/zip-open.js', self.location.href).href); return self.ZipOpen; };
+  const ZO = () => { if (!self.ZipOpen) importScripts(new URL('../vendor/zip-open/1.24.0/zip-open.js', self.location.href).href); return self.ZipOpen; };
   async function zipPick(file, want, pmodP) {   // the entry to import: m.zipEntry, else the largest .csv/.tsv/.txt; null when the zip holds no such entry the reader can take
     let toc; try { toc = await ZO().listBlob(file); } catch (e) { return null; }   // not a zip zip-open can read: the current engine handles (or explains) it
     const files = toc.entries.filter((x) => !x.dir && x.path && !/(^|\/)(__MACOSX(\/|$)|\._)/i.test(x.path)).map((x) => ({ name: x.path, raw: x.rawName, method: x.method, csz: x.csize, usz: x.usize, lho: x.start, crc: x.crc >>> 0, enc: !!(x.flags & 1), e: x }));
@@ -30,7 +30,7 @@ self.RbUnpack = (() => {
     // stream: zip-open entryStream (the browser's own decoder checks CRC-32 and size as the bytes go by); WebKit: rb/pinf.wasm, CRC-32 checked by the owners
     return { name: pick.name.split('/').pop(), size: pick.usz, crc: own ? pick.crc : null, zcrc: pick.crc, stream: own ? wasmStream(comp, pick.csz, pmodP) : await ZO().entryStream(file, pick.e), comp: pick.method === 8 ? comp : null, csz: pick.csz };
   }
-  // .gz: zip-open gunzipStream (since 1.23.0): hands out bytes while it unpacks, every member of a joined file, each member's CRC-32 and size checked
+  // .gz: zip-open gunzipStream (since 1.24.0): hands out bytes while it unpacks, every member of a joined file, each member's CRC-32 and size checked
   // (Chromium/Firefox: the browser's reader in a helper thread; WebKit: zip-open's own decoder). #gznative: the browser's reader in this thread, as before.
   async function gzOpen(file) {
     const name = String(file.name).replace(/\.gz$/i, '');

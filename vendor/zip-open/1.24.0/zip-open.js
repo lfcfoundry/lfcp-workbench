@@ -4,7 +4,7 @@
  * so a zip bomb stops at the limit. Text files come out as strings; every Excel sheet comes out as CSV text; problems are plain-words notes.
  * Part of JS-modules, https://github.com/lfcfoundry/JS-modules
  * Copyright (c) 2026 LFC Foundry. MIT License (see LICENSE at the repository root).
- * Version 1.23.0 (API 1)
+ * Version 1.24.0 (API 1)
  *
  *   var r = await ZipOpen.expand(bytes, "data.zip");     // bytes: Uint8Array. r.files = [{ name, path, text }], r.notes = [plain words]
  *   var toc = ZipOpen.list(bytes);                         // every entry, without unpacking anything
@@ -259,7 +259,7 @@
           if (o < 0) { postMessage({ id: m.id, err: o }); break; }
           done = X.inflateDone(); b = null; while (pool.length && !b) { b = pool.pop(); if (b.byteLength < o - prev) b = null; }
           c = new Uint8Array(b || new ArrayBuffer(Math.max(o - prev, m.chunk + 262144)), 0, o - prev); c.set(new Uint8Array(X.memory.buffer, op + prev, o - prev));
-          postMessage({ id: m.id, c: c, o: base + o, done: done, crc: done ? X.crc() >>> 0 : 0 }, [c.buffer]); prev = o;
+          postMessage({ id: m.id, c: c, o: base + o, done: done, crc: done ? X.crc() >>> 0 : 0, used: done && X.inflateUsed ? X.inflateUsed() : 0 }, [c.buffer]); prev = o;
           if (done) break;
           if (cap < m.cap && o > cap - m.chunk * 2 - 1048576 && (d = X.inflateSlide(32768))) { base += d; prev -= d; }
         }
@@ -941,6 +941,48 @@
       cancel: function () { X = null; }
     });
   }
+  /* WebKit: our decoder in the second thread (since 1.23.0), so the caller's parser runs while the next bytes unpack. One raw deflate
+     stream per job (a zip entry, or one gzip member); each piece arrives as its own buffer the caller keeps. */
+  function pipeInflate(src, cap) {   // { next(): Promise of { c } | { done, n, crc, used } | { err } }, or null when there is no second thread
+    if (!pipeOn()) return null;
+    var P; try { P = pipeWorker(0); } catch (e) { return null; }
+    var id = pipeNext++, q = [], wake = null, copy = new Uint8Array(src);   // a copy (a Node Buffer's slice() would share memory)
+    P.jobs[id] = function (m) {
+      if (m.err !== undefined) { delete P.jobs[id]; pipeIdle(0); q.push({ err: m.err }); }
+      else { if (m.c.length) q.push({ c: m.c }); if (m.done) { delete P.jobs[id]; pipeIdle(0); q.push({ done: 1, n: m.o, crc: m.crc, used: m.used }); } }
+      if (wake) { var f = wake; wake = null; f(); }
+    };
+    try { P.w.postMessage({ id: id, src: copy.buffer, cap: cap, chunk: 1048576 }, [copy.buffer]); } catch (e) { delete P.jobs[id]; return null; }
+    return { next: async function () { while (!q.length) await new Promise(function (f) { wake = f; }); return q.shift(); }, stop: function () { delete P.jobs[id]; pipeIdle(0); } };
+  }
+  function pipeStream(srcP, gz, want, limit, fail) {   // same answers as wasmStream; falls back to it when the second thread cannot be had
+    var src = null, at = 0, count = 0, total = 0, job = null, h = null, alt = null, sentAll = 0;
+    return new ReadableStream({
+      pull: async function (ctl) {
+        try {
+          if (alt) { var q = await alt.read(); if (q.done) ctl.close(); else ctl.enqueue(q.value); return; }
+          if (!src) src = await srcP;
+          for (;;) {
+            if (!job) {
+              if (gz) {
+                if (at >= src.length || (count && (at + 1 >= src.length || src[at] !== 0x1f || src[at + 1] !== 0x8b))) { if (!count) throw new Error(GZ_CUT); ctl.close(); return; }
+                h = gzHeader(src, at);
+              } else h = { at: 0 };
+              job = pipeInflate(h.at ? src.subarray(h.at) : src, Math.min(gz ? limit - total + 1 : want.usize + 1, 2147483647));
+              if (!job) { alt = wasmStream(Promise.resolve(src), gz, want, limit, total, fail).getReader(); var q0 = await alt.read(); if (q0.done) ctl.close(); else ctl.enqueue(q0.value); return; }
+            }
+            var m = await job.next();
+            if (m.err !== undefined) { job = null; if (m.err === -2) throw new Error('TOOBIG'); if (m.err === -3 && sentAll === total) { alt = wasmStream(Promise.resolve(src), gz, want, limit, total, fail).getReader(); var q1 = await alt.read(); if (q1.done) ctl.close(); else ctl.enqueue(q1.value); return; } throw new Error(fail); }
+            if (m.c) { if (total + m.c.length > limit) { job.stop(); throw new Error('TOOBIG'); } total += m.c.length; sentAll = total; ctl.enqueue(m.c); return; }
+            job = null;
+            if (gz) { var p = h.at + m.used; if (p + 8 > src.length) throw new Error(GZ_CUT); if (le32(src, p) !== (m.crc >>> 0) || le32(src, p + 4) !== (m.n >>> 0)) throw new Error('This gzip file is damaged (its checksum does not match).'); at = p + 8; count++; }
+            else { if ((m.crc >>> 0) !== (want.crc >>> 0)) throw new Error('This zip entry looks damaged (its checksum or size does not match).'); if (m.n !== want.usize) throw new Error('This zip entry looks damaged (its size is not what the zip says).'); ctl.close(); return; }
+          }
+        } catch (e) { if (job) { job.stop(); job = null; } ctl.error(e && e.message === 'TOOBIG' ? new Error(gz ? 'This gzip file unpacks to more than ' + Math.round(limit / 1e6) + ' MB (a safety limit).' : 'This zip entry unpacks to more than it says it does.') : e && /^This /.test(e.message) ? e : new Error(fail)); }
+      },
+      cancel: function () { if (job) { job.stop(); job = null; } if (alt) return alt.cancel(); }
+    });
+  }
   function bytesP(src) { return src instanceof Uint8Array ? Promise.resolve(src) : typeof ArrayBuffer === 'function' && src instanceof ArrayBuffer ? Promise.resolve(new Uint8Array(src)) : src.arrayBuffer().then(function (b) { return new Uint8Array(b); }); }
   /* A second thread for big streams (since 1.23.0): the browser's own reader unpacks in a helper thread, fed 1 MB of the file at a time, and hands
      pieces of 64 KB or more back, so the caller's parser runs while the next bytes unpack (Chromium 156 taxi .gz read with a parser: 280 vs 397 ms on
@@ -958,7 +1000,7 @@
       var b = m.b, STEP = 1048576, ds = new DecompressionStream('gzip'), w = ds.writable.getWriter(), rd = ds.readable.getReader(), sent = 0, parts = [], n = 0, r, out, i, a;
       (async function () {
         if (m.wrap) await w.write(new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 0, 255]));   // a zip entry's deflate data, wrapped as a gzip member so the reader checks its CRC-32 and size
-        for (var o = 0; o < b.size && !j.stop; o += STEP) await w.write(new Uint8Array(await b.slice(o, o + STEP).arrayBuffer()));
+        for (var o = 0; o < b.size && !j.stop; o += STEP) await w.write(new Uint8Array(await b.slice(o, o + STEP).arrayBuffer()));   // reading the next 1 MB ahead was tried for 1.24.0: no clear gain (zip read by a parser 4-9% slower in one run)
         if (m.wrap) { var t = new Uint8Array(8), dv = new DataView(t.buffer); dv.setUint32(0, m.wrap.crc >>> 0, true); dv.setUint32(4, m.wrap.usize >>> 0, true); await w.write(t); }
         await w.close();
       })().catch(function () { /* the read side reports it */ });
@@ -966,9 +1008,9 @@
         for (;;) {
           r = await rd.read();
           if (!r.done) { parts.push(r.value); n += r.value.length; }
-          if (n >= 65536 || (r.done && n)) {
+          if (n >= 65536 || (r.done && n)) {   // pieces of 64 KB or more (Firefox 158 hands out 16 KB ones: sending them unjoined was 17% slower for a parser, measured 1.24.0)
             if (parts.length === 1) out = parts[0]; else { out = new Uint8Array(n); for (i = 0, a = 0; i < parts.length; a += parts[i].length, i++) out.set(parts[i], a); }
-            sent += n; parts = []; n = 0; postMessage({ id: m.id, c: out }, [out.buffer]);
+            sent += n; parts = []; n = 0; postMessage({ id: m.id, cs: [out] }, [out.buffer]);
             while (!j.stop && sent - j.acked > 33554432) await new Promise(function (f) { j.wake = f; });
           }
           if (j.stop) { rd.cancel().catch(function () { /* closed */ }); break; }
@@ -1005,8 +1047,8 @@
         var m = q.shift();
         if (m.err) { end = true; ctl.error(new Error('OFFBAD')); return; }
         if (m.done) { end = true; ctl.close(); return; }
-        got += m.c.length; if (offW && !end) offW.postMessage({ id: id, more: got });
-        ctl.enqueue(m.c);
+        for (var i = 0; i < m.cs.length; i++) { got += m.cs[i].length; ctl.enqueue(m.cs[i]); }
+        if (offW && !end) offW.postMessage({ id: id, more: got });
       },
       cancel: function () { if (!end && offJobs[id]) { delete offJobs[id]; if (offW) offW.postMessage({ id: id, stop: 1 }); offIdle(); } }
     });
@@ -1024,7 +1066,7 @@
   function gzEngine(size) {   // 'wasm' (our decoder), 'off' (the browser's reader in a helper thread) or 'native' (the browser's reader here)
     if (GZ_ENGINE) return GZ_ENGINE;
     if (typeof DecompressionStream !== 'function') return 'wasm';
-    if (wkOnly()) return WK_ENGINE;
+    if (wkOnly()) return WK_ENGINE === 'wasm' && size >= OFF_MIN && pipeOn() ? 'pipe' : WK_ENGINE;   // 1.24.0: our decoder in the second thread (WebKitGTK 2.54.5, 123 MB taxi read by a parser: .gz 389 vs 514 ms on this thread, zip 389 vs 512)
     return size >= OFF_MIN && offOn() ? 'off' : 'native';
   }
   var WK_ENGINE = 'wasm';
@@ -1036,6 +1078,7 @@
   function gunzipStream(src, opts) {
     var max = opts && opts.maxSize !== undefined ? opts.maxSize : LIMITS.maxTotalBytes, fail = 'This gzip file is damaged.';
     var blob = typeof Blob === 'function' && src instanceof Blob ? src : null, size = blob ? blob.size : src.byteLength, eng = gzEngine(size);
+    if (eng === 'pipe' && xlsxModule()) return pipeStream(bytesP(src), true, null, max, fail);
     if (eng === 'wasm' && xlsxModule() || typeof DecompressionStream !== 'function') return wasmStream(bytesP(src), true, null, max, 0, fail);
     var rd = null, alt = null, total = 0;
     return new ReadableStream({
@@ -1215,6 +1258,7 @@
     if (data + e.csize > blob.size) throw new Error('This zip entry looks damaged (cut off).');
     if (e.usize > limit) throw new Error('This zip entry is too large to open (over ' + Math.round(limit / 1e6) + ' MB).');
     var eng = e.method === 8 ? gzEngine(e.csize) : 'native';
+    if (eng === 'pipe' && xlsxModule()) return pipeStream(bytesP(blob.slice(data, data + e.csize)), false, { crc: e.crc, usize: e.usize }, limit, 'This zip entry looks damaged.');
     if (eng === 'wasm' && xlsxModule()) return wasmStream(bytesP(blob.slice(data, data + e.csize)), false, { crc: e.crc, usize: e.usize }, limit, 0, 'This zip entry looks damaged.');   // since 1.23.0: in WebKit our decoder, as the LFCP Workbench rebuild does there
     var raw = e.method === 0 ? blob.slice(data, data + e.csize).stream() : null;
     if (e.method === 0) {   // stored: cut into stored deflate blocks (at most 65,535 bytes each), then a last empty block
