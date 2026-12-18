@@ -607,7 +607,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       sh.q = null; packed.delete(sh.id); if (MEMB < Infinity) await maybeCold();
     }
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
-    self.postMessage({ t: 'replanned' }); pump(); if (LCLATE && /lcearly/.test(location.hash)) setTimeout(() => labelCounts(true), 0);   /* Dec 17: the big counts now wait for the coordinator's 'lcgo' (after the first rows); sent here they held the first-rows reply (WebKitGTK import +5-9% same copy); #lcearly = here */
+    self.postMessage({ t: 'replanned', lcw: lcWill() }); pump(); if (LCLATE && /lcearly/.test(location.hash)) setTimeout(() => labelCounts(true), 0);   /* Dec 17: the big counts now wait for the coordinator's 'lcgo' (after the first rows); sent here they held the first-rows reply (WebKitGTK import +5-9% same copy); #lcearly = here */
   } else if (m.t === 'numcin') { const c = headers ? headers.indexOf(m.col) : -1; if (c < 0) return;   /* (Dec 18) the coordinator's remembered copy of a number column: used in place of unpacking it from the file */
     for (const [id, f] of m.parts) { const sh = shards.get(id); if (!sh || !sh.lz || sh.cols[c] !== undefined || (sh.lz.p && sh.lz.p[c]) || f.length !== sh.n) continue; const k = sh.plan[c] && sh.plan[c].kind; if (k === 'number') sh.cols[c] = f;
       else if (k === 'whole') { const n = f.length, w = new Int32Array(n); let nb = null; for (let i = 0; i < n; i++) { const x = f[i]; if (x !== x) (nb ||= new Uint8Array((n + 7) >> 3))[i >> 3] |= 1 << (i & 7); else w[i] = x; } sh.cols[c] = { v: w, nullBits: nb }; } else continue;
@@ -742,6 +742,9 @@ function labelCounts(big) { if (big ? lcSent2 : lcSent) return; if (!plan || /no
     C.set(x.cnt, ic); ic += L; }
   self.postMessage({ t: 'labcount', big: big ? 1 : 0, ix, B, O, C, drop: [] }, [ix.buffer, B.buffer, O.buffer, C.buffer]);
 }
+function lcWill() { if (LCMAX <= 256 || !plan || /nolabcount|nolcwill/.test(location.hash)) return null; const out = [];   /* Dec 18: which columns of which pieces will come in the big counts, so the coordinator waits only for those (WebKitGTK taxi waited 14-41 ms for counts that never came) */
+  for (const sh of shards.values()) { if (sh.lz || sh.cold) continue; for (let c = 0; c < plan.length; c++) { if (sh.kind[c] !== 'dict') continue; const x = sh.cols[c], L = x.dict.off.length - 1; if (L <= 256 || L > LCMAX || !x.cnt || x.cnt.length !== L || x.dict.off[L] - x.dict.off[0] > LCBYTES) continue; out.push(sh.id, c); } }
+  return out; }
 const lcDrop = (id) => { if (lcSent) self.postMessage({ t: 'labcount', ix: new Int32Array(0), B: null, O: null, C: null, drop: [id] }); };   /* a shard parsed again or widened at the final plan: its counts are dropped (the coordinator then asks the helpers) */
 function warmFilter() { if (!/norswarm0/.test(location.hash)) setTimeout(rsWarm, 0);   /* Dec 17 (lead 6): the WebAssembly sort warmed right after import too, not only at the quiet moment (WebKitGTK sort right after import was 39.5 vs 24 ms cold); #norswarm0 = quiet moment only */
   if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
