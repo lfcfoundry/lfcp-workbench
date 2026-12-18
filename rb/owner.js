@@ -608,6 +608,12 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     }
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned' }); pump();
+  } else if (m.t === 'numcin') { const c = headers ? headers.indexOf(m.col) : -1; if (c < 0) return;   /* (Dec 18) the coordinator's remembered copy of a number column: used in place of unpacking it from the file */
+    for (const [id, f] of m.parts) { const sh = shards.get(id); if (!sh || !sh.lz || sh.cols[c] !== undefined || (sh.lz.p && sh.lz.p[c]) || f.length !== sh.n) continue; const k = sh.plan[c] && sh.plan[c].kind; if (k === 'number') sh.cols[c] = f;
+      else if (k === 'whole') { const n = f.length, w = new Int32Array(n); let nb = null; for (let i = 0; i < n; i++) { const x = f[i]; if (x !== x) (nb ||= new Uint8Array((n + 7) >> 3))[i >> 3] |= 1 << (i & 7); else w[i] = x; } sh.cols[c] = { v: w, nullBits: nb }; } else continue;
+      sh.pc = null; if (sh.q) { const q = sh.q; sh.q = null; const nq = qview(sh); Object.defineProperty(q.cols, c, Object.getOwnPropertyDescriptor(nq.cols, c)); q.kind[c] = nq.kind[c]; sh.q = q; }
+      let all = true; for (let j = 0; j < sh.plan.length; j++) if (sh.cols[j] === undefined) { all = false; break; } if (all) { sh.lz = null; RAWC.delete(sh.id); if (!anyLazy() && LZdrop) { LZdrop(); LZdrop = null; } } }
+    return;
   } else if (m.t === 'lzplan') { if (lzPlanRes) { lzPlanRes(m.plan); lzPlanRes = null; } else lzPlanEarly = m.plan;
   } else if (m.t === 'lzpre') {   // a save kept in this tab: its footer is read now, while idle; the open of that file uses it once (its later reads go through the open's own reader)
     const F = m.file, foot = m.foot, box = { rd: null }; const rdp = (o, n) => { if (box.rd) return box.rd(o, n); for (const [o0, u] of foot) if (o >= o0 && o + n <= o0 + u.length) return Promise.resolve(u.subarray(o - o0, o - o0 + n)); return F.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); }; rdp.size = F.size;
@@ -1299,6 +1305,7 @@ async function runOp(m) {
     if (!self.__matches) await loadQ();
     const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; }
+    else if (m.op === 'numc') { const c = colIdx(m.col), parts = []; for (const sh of shards.values()) { const v = qview(sh).cols[c]; parts.push([sh.id, Float64Array.from(v)]); } self.postMessage({ t: 'part', qid: m.qid, part: { parts } }, parts.map((x) => x[1].buffer)); return; }   /* (Dec 18) a number column as numbers, for the page's remembered copy after a Save (worker.js ncBuild) */
     else if (m.op === 'group') { part = groupPart(m.key, m.aggs, m.filters, m.key2); if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } if (part && part.nk) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.nk.buffer, part.flat.buffer]); return; } }
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = {}; }
     else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
