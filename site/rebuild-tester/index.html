@@ -62,7 +62,7 @@ label{display:block;margin:4px 0}
 const $ = (id) => document.getElementById(id), Q = new URLSearchParams(location.search), PQMEM = Q.get('auto') === 'pqmem', RUNS = +(Q.get('runs') || 3);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const med = (a) => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const sec = (ms) => (ms / 1000).toFixed(2) + ' s';
+const sec = (ms) => (ms / 1000).toFixed(3) + ' s';
 const pct = (a, b) => ((a / b - 1) * 100 >= 0 ? '+' : '') + ((a / b - 1) * 100).toFixed(0) + '%';
 const CFG = {
   wiki: { name: 'H4 Wikimedia', wb: { derive: { source: 'page', fn: 'first', name: 'pfx' }, f: { project: '=en', views: '>=100' }, sort: { col: 'views', dir: 'desc' }, key: 'project', aggs: [{ fn: 'count' }] },
@@ -323,10 +323,10 @@ const CFG = {
   const fp={};
   T('summarize_first',()=>top1000(cols[c.key]));
   T('addColumn',()=>{const d=cols[c.date],h=new Float64Array(rows);for(let r=0;r<rows;r++)h[r]=c.hour(d[r]);cols.hour=h;table=new A.Table(Object.assign({},Object.fromEntries(table.schema.fields.map((f)=>[f.name,table.getChild(f.name)])),{hour:A.makeVector(h)}));});
-  let idx,ft=null,st=null;T('filter',()=>{const keep=[];for(let r=0;r<rows;r++)if(c.keep(cols,r))keep.push(r);idx=keep;fp.filterRows=idx.length;if(MODE==='all')ft=gatherAll(idx);else fp.fpage=page(idx).length;});
-  T('sort',()=>{const cmp=c.sort(cols);if(MODE==='all'){idx.sort(cmp);st=gatherAll(idx);}else{const best=[];for(let p=0;p<idx.length;p++){const r=idx[p];if(best.length===PG&&cmp(r,best[PG-1])>=0)continue;let lo=0,hi=best.length;while(lo<hi){const m=(lo+hi)>>1;if(cmp(best[m],r)<=0)lo=m+1;else hi=m;}best.splice(lo,0,r);if(best.length>PG)best.pop();}fp.spage=page(best).length;}});   // first page: a partial sort keeps only the best 60 (ties in file order); all rows: the full sort plus every column gathered
+  let idx,ft=null,st=null;T('filter',()=>{const keep=[];for(let r=0;r<rows;r++)if(c.keep(cols,r))keep.push(r);idx=keep;fp.filterRows=idx.length;if(MODE!=='all')fp.fpage=page(idx).length;});
+  T('sort',()=>{const cmp=c.sort(cols);if(MODE==='all'){idx.sort(cmp);}else{const best=[];for(let p=0;p<idx.length;p++){const r=idx[p];if(best.length===PG&&cmp(r,best[PG-1])>=0)continue;let lo=0,hi=best.length;while(lo<hi){const m=(lo+hi)>>1;if(cmp(best[m],r)<=0)lo=m+1;else hi=m;}best.splice(lo,0,r);if(best.length>PG)best.pop();}fp.spage=page(best).length;}});   // first page: a partial sort keeps only the best 60 (ties in file order); all rows: the full sort of the row numbers; every column is copied out in Save, as in first-page mode and as the rebuild does
   let tl;T('summarize',()=>{tl=top1000(cols[c.key]);});
-  const zipc=(t)=>{const w=new A.RecordBatchFileWriter({compressionType:A.CompressionType.ZSTD});w.write(t);w.finish();return w.toUint8Array(true);};let saveBytes,buf;T('save',()=>{if(!st){idx.sort(c.sort(cols));st=gatherAll(idx);}buf=zipc(st);saveBytes=buf.byteLength;});
+  const zipc=(t)=>{const w=new A.RecordBatchFileWriter({compressionType:A.CompressionType.ZSTD});w.write(t);w.finish();return w.toUint8Array(true);};let saveBytes,buf;T('save',()=>{if(!st){if(MODE!=='all')idx.sort(c.sort(cols));st=gatherAll(idx);}buf=zipc(st);saveBytes=buf.byteLength;});
   const totMs=ms();
   let repeat;{const t=performance.now();const b2=zipc(st);repeat={ms:Math.round(performance.now()-t),bytes:b2.byteLength};}
   let reopen;{const t=performance.now();const rt=A.tableFromIPC(buf);const n=rt.numRows;const pg=rt.slice(0,PG).toArray().map((r)=>r.toJSON());reopen={ms:Math.round(performance.now()-t),rows:n,page:pg.length};}
@@ -368,8 +368,8 @@ async function aqRun(file, ds) {
   T('summarize_first', () => top1000(dt));
   T('addColumn', () => { dt = dt.derive({ hour: C.hour }).reify(); });   // the new column made real, usable by every later step
   let f, s, filterRows, sortRows; const desc = aq.desc(C.sort);
-  T('filter', () => { f = dt.filter(C.keep); if (MODE === 'all') f = f.reify(); filterRows = f.numRows(); f.objects({ limit: PG }); });
-  T('sort', () => { s = f.orderby(desc); if (MODE === 'all') s = s.reify(); sortRows = s.numRows(); s.objects({ limit: PG }); });
+  T('filter', () => { f = dt.filter(C.keep); if (MODE === 'all') f.indices(); filterRows = f.numRows(); f.objects({ limit: PG }); });
+  T('sort', () => { s = f.orderby(desc); if (MODE === 'all') s.indices(true); sortRows = s.numRows(); s.objects({ limit: PG }); });
   let tl; T('summarize', () => { tl = top1000(dt); });
   let buf; T('save', () => { buf = s.toArrowIPC({ format: 'file' }); });
   const total = ms();
