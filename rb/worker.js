@@ -165,9 +165,14 @@ function earlyNumF(f) {
 function ncSplit(g, E, kept, cnt) { let k = 0; for (let i = 0; i < kept.length; i++) { const b0 = E.base[i], b1 = b0 + E.R.blocks[i].rows, k0 = k; while (k < g.length && g[k] < b1) k++; const o = g.slice(k0, k); for (let j = 0; j < o.length; j++) o[j] -= b0; kept[i] = o; cnt[i] = o.length; } }   /* kept rows cut into the file's blocks (a plain function: fast loops) */
 function ncCount(col, op, v) {   /* a plain function, not inside an async one: V8 cannot speed up a long loop inside an async function while it runs (taxi: 1.5M rows took ~30 ms) */
   const n = col.length, g = new Int32Array(256); let k = 0, r = 0;
-  if (op === 'gte') { for (; r < n && k < 256; r++) if (col[r] >= v) g[k++] = r; for (; r < n; r++) if (col[r] >= v) k++; } else if (op === 'gt') { for (; r < n && k < 256; r++) if (col[r] > v) g[k++] = r; for (; r < n; r++) if (col[r] > v) k++; }
-  else if (op === 'lt') { for (; r < n && k < 256; r++) if (col[r] < v) g[k++] = r; for (; r < n; r++) if (col[r] < v) k++; } else { for (; r < n && k < 256; r++) if (col[r] <= v) g[k++] = r; for (; r < n; r++) if (col[r] <= v) k++; }
+  if (op === 'gte') { for (; r < n && k < 256; r++) if (col[r] >= v) g[k++] = r; } else if (op === 'gt') { for (; r < n && k < 256; r++) if (col[r] > v) g[k++] = r; }
+  else if (op === 'lt') { for (; r < n && k < 256; r++) if (col[r] < v) g[k++] = r; } else { for (; r < n && k < 256; r++) if (col[r] <= v) g[k++] = r; }
+  if (/oldcnt2/.test(location.hash)) { if (op === 'gte') { for (; r < n; r++) if (col[r] >= v) k++; } else if (op === 'gt') { for (; r < n; r++) if (col[r] > v) k++; } else if (op === 'lt') { for (; r < n; r++) if (col[r] < v) k++; } else for (; r < n; r++) if (col[r] <= v) k++; }
+  else k += ncTail(col, op, v, r);   /* (Dec 18, lead 7) the rest counted without branches (a plain browser test, 1.5M numbers: about 2 ms against 3 in Chromium; #oldcnt2 = old loop) */
   return { g: g.subarray(0, Math.min(k, 256)), k }; }
+function ncTail(col, op, v, r) { const n = col.length; let k = 0;
+  if (op === 'gte') { for (; r < n; r++) k += (col[r] >= v) | 0; } else if (op === 'gt') { for (; r < n; r++) k += (col[r] > v) | 0; } else if (op === 'lt') { for (; r < n; r++) k += (col[r] < v) | 0; } else for (; r < n; r++) k += (col[r] <= v) | 0;
+  return k; }
 function ncScan(col, op, v, prev) {   // rows (file places) whose number passes; prev: only these rows
   let k = 0; if (prev) { const out = prev; for (let j = 0; j < prev.length; j++) { const r = prev[j], x = col[r]; if (op === 'gt' ? x > v : op === 'gte' ? x >= v : op === 'lt' ? x < v : x <= v) out[k++] = r; } return out.subarray(0, k); }
   const n = col.length, out = new Int32Array(n);
