@@ -607,7 +607,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       sh.q = null; packed.delete(sh.id); if (MEMB < Infinity) await maybeCold();
     }
     RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
-    self.postMessage({ t: 'replanned' }); pump();
+    self.postMessage({ t: 'replanned' }); pump(); if (LCLATE && /lcearly/.test(location.hash)) setTimeout(() => labelCounts(true), 0);   /* Dec 17: the big counts now wait for the coordinator's 'lcgo' (after the first rows); sent here they held the first-rows reply (WebKitGTK import +5-9% same copy); #lcearly = here */
   } else if (m.t === 'numcin') { const c = headers ? headers.indexOf(m.col) : -1; if (c < 0) return;   /* (Dec 18) the coordinator's remembered copy of a number column: used in place of unpacking it from the file */
     for (const [id, f] of m.parts) { const sh = shards.get(id); if (!sh || !sh.lz || sh.cols[c] !== undefined || (sh.lz.p && sh.lz.p[c]) || f.length !== sh.n) continue; const k = sh.plan[c] && sh.plan[c].kind; if (k === 'number') sh.cols[c] = f;
       else if (k === 'whole') { const n = f.length, w = new Int32Array(n); let nb = null; for (let i = 0; i < n; i++) { const x = f[i]; if (x !== x) (nb ||= new Uint8Array((n + 7) >> 3))[i >> 3] |= 1 << (i & 7); else w[i] = x; } sh.cols[c] = { v: w, nullBits: nb }; } else continue;
@@ -622,8 +622,9 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'tsNeg') { TSNEG = new Set(m.cols); tsGen++; packErr.clear(); for (const sh of shards.values()) sh.pc = null; for (const id of [...packed.keys()]) { packed.delete(id); if (!packQ.includes(id)) packQ.push(id); } pump();   /* a date-time column has a value before 1970: pieces already packed are packed again, so every block keeps one kind per column */
   } else if (m.t === 'nostore') { noStore = true; packed.clear();
   } else if (m.t === 'lzbg') { if (!opQ.length && !opRun) { BGQ = true; lzBackground(); }
+  } else if (m.t === 'lcgo') { labelCounts(true);
   } else if (m.t === 'ping') { self.postMessage({ t: 'pong' });
-  } else if (m.t === 'idle') { if (!m.on && !/nohalt/.test(location.hash)) { HALT = true; spareW = false; } idle = m.on; if (idle) { pump(); warmLabels(); rsWarm(); lzBackground(); topIdle();  }
+  } else if (m.t === 'idle') { if (!m.on && !/nohalt/.test(location.hash)) { HALT = true; spareW = false; } idle = m.on; if (idle) { pump(); warmLabels(); rsWarm(); lzBackground(); topIdle(); if (LCMAX > 256) labelCounts(true);  }
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init(); if (anyLazy()) await ensure([...shards.keys()], allCols());
@@ -728,23 +729,28 @@ let fWarm = false;
 /* Label counts: right after a helper's part of an import, each shard's label columns (up to 256 labels) send their labels and how many rows carry each one.
    The coordinator then counts a one-column text filter (state = CA) itself and answers at once; the helpers still make their row lists, in order, before the next step
    (grants fresh import: the filter step was 2 trips to the helpers and back, 8-14 ms; Arrow 1 ms). A shard whose column changes at the final plan sends the column again. #nolabcount = off */
-let lcSent = false;
-function labelCounts() { if (lcSent || !plan || /nolabcount/.test(location.hash)) return; lcSent = true;
+let lcSent = false, lcSent2 = false;
+const LCMAX = /nolcbig/.test(location.hash) || (/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') && !/lcsumall/.test(location.hash)) ? 256 : 16384, LCLATE = !/lcsoon/.test(location.hash), LCBYTES = +((/lcbytes=(\d+)/.exec(location.hash) || [])[1] || 65536);   /* the big counts go after the helper's last import step (replan), so import never waits on them (#lcsoon = right after reading) */   /* Dec 17: label columns with up to 16,384 labels per piece send their counts too (was 256), so a plain count by them needs no helper round trip (#nolcbig = 256) */
+function labelCounts(big) { if (big ? lcSent2 : lcSent) return; if (!plan || /nolabcount/.test(location.hash)) return; if (big) lcSent2 = true; else { lcSent = true; if (LCMAX > 256 && !/lcbignow/.test(location.hash) && !LCLATE) setTimeout(() => labelCounts(true), 0); }   /* Dec 17: columns with 257-16,384 labels per piece send theirs in a second message just after reading ends, so the import never waits on them (#lcbignow = one message) */
   const E = []; let nb = 0, no = 0, nc = 0;   /* all in 4 arrays: index (shard, column, where its labels, offsets and counts start, labels), label bytes, offsets, counts */
   for (const sh of shards.values()) { if (sh.lz || sh.cold) continue; for (let c = 0; c < plan.length; c++) { const x = sh.cols[c], L = sh.kind[c] === 'dict' ? x.dict.off.length - 1 : 0;
-    if (sh.kind[c] !== 'dict' || L > 256 || !x.cnt || x.cnt.length !== L) continue;   /* only counts the reader made while parsing (no extra pass here) */ E.push(sh, c, x, L); const o = x.dict.off; nb += o[L] - o[0]; no += L + 1; nc += L; } }
-  if (!E.length) return; const ix = new Int32Array(E.length / 4 * 5), B = new Uint8Array(nb), O = new Int32Array(no), C = new Int32Array(nc); let ib = 0, io = 0, ic = 0;
+    if (sh.kind[c] !== 'dict' || L > (big || /lcbignow/.test(location.hash) ? LCMAX : 256) || (big && L <= 256) || !x.cnt || x.cnt.length !== L) continue;   /* only counts the reader made while parsing (no extra pass here) */ if (big && x.dict.off[L] - x.dict.off[0] > LCBYTES) continue;   /* Dec 17: big counts only for short labels (codes, ids): long texts cost import time to copy and send */ E.push(sh, c, x, L); const o = x.dict.off; nb += o[L] - o[0]; no += L + 1; nc += L; } }
+  if (!E.length) { if (big) self.postMessage({ t: 'labcount', big: 1, ix: new Int32Array(0), B: null, O: null, C: null, drop: [] }); return; } const ix = new Int32Array(E.length / 4 * 5), B = new Uint8Array(nb), O = new Int32Array(no), C = new Int32Array(nc); let ib = 0, io = 0, ic = 0;
   for (let e = 0, w = 0; e < E.length; e += 4, w += 5) { const sh = E[e], c = E[e + 1], x = E[e + 2], L = E[e + 3], o = x.dict.off, o0 = o[0];
     ix[w] = sh.id; ix[w + 1] = c; ix[w + 2] = io; ix[w + 3] = L; ix[w + 4] = ic;
     B.set(x.dict.bytes.subarray(o0, o[L]), ib); for (let k = 0; k <= L; k++) O[io + k] = ib + o[k] - o0; ib += o[L] - o0; io += L + 1;
     C.set(x.cnt, ic); ic += L; }
-  self.postMessage({ t: 'labcount', ix, B, O, C, drop: [] }, [ix.buffer, B.buffer, O.buffer, C.buffer]);
+  self.postMessage({ t: 'labcount', big: big ? 1 : 0, ix, B, O, C, drop: [] }, [ix.buffer, B.buffer, O.buffer, C.buffer]);
 }
 const lcDrop = (id) => { if (lcSent) self.postMessage({ t: 'labcount', ix: new Int32Array(0), B: null, O: null, C: null, drop: [id] }); };   /* a shard parsed again or widened at the final plan: its counts are dropped (the coordinator then asks the helpers) */
 function warmFilter() { if (!/norswarm0/.test(location.hash)) setTimeout(rsWarm, 0);   /* Dec 17 (lead 6): the WebAssembly sort warmed right after import too, not only at the quiet moment (WebKitGTK sort right after import was 39.5 vs 24 ms cold); #norswarm0 = quiet moment only */
- if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true; if (WFILT && !/nowfwarm/.test(location.hash)) wWarm();
+  if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
   const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
-  for (const sh of qshards.values()) { if (busy) { fWarm = false; return; } const raw = shards.get(sh.id); if (raw.lz) continue; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); }
+  const steps = []; if (WFILT && !/nowfwarm/.test(location.hash)) steps.push(() => wWarm());
+  for (const sh of qshards.values()) steps.push(() => { const raw = shards.get(sh.id); if (!raw || raw.lz) return; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); });
+  /* Dec 17: one piece per task, so a user step that arrives meanwhile starts at once (WebKitGTK: the whole warm-up was one 13-19 ms block that held the first summary on one helper); #oldfwarm = one block */
+  if (/oldfwarm/.test(location.hash)) { for (const s of steps) { if (busy) { fWarm = false; return; } s(); } return; }
+  const run = () => { if (busy) { fWarm = false; return; } const s = steps.shift(); if (!s) return; s(); if (steps.length) setTimeout(run, 0); }; run();
 }
 
 const rowsOf = (sh) => sel.get(sh.id) || null;
@@ -1040,7 +1046,7 @@ function countTextAll(kc, filters, W) {
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
-  const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; } const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
+  const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly || (!/oldcnt/.test(location.hash) && !(filters && filters.length) && shards.size && [...shards.values()].every((r) => r.kind[kc] === 'dict'))) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; }   /* Dec 17: a count by one label column with no filter also uses the label numbers and the WebAssembly count pass (WebKitGTK e-commerce first summary helpers 6-12 vs 9-34 ms; same answers). Label keys only: other kinds never reach twoKeyLabels, whose first call costs WebKitGTK a few ms (taxi first summary 37.5-43 vs 32 ms); #oldcnt = old path */ const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
   if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
