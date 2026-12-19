@@ -14,7 +14,7 @@ A public page the owner runs on each device. It races the rebuilt Workbench agai
 
 ## Versions
 - 2026.12.18.2029 LIVE (PR 241, rebuild 4380b6d): page fixes below.
-- 2026.12.19.1145 LIVE (rebuild 9c7c38e). 2026.12.19.1407 IN CLOUD CHECK (rebuild 59653f5): adds the unfamiliar NYC collisions table (150,000 rows, 29 columns, held out, never tuned on) as a third table; #fgy arm in Chrome, #nofgy arm in Firefox. Step 2 (pick any CSV from disk) is still owed.
+- 2026.12.19.1145 and 2026.12.19.1407 LIVE (rebuild 59653f5; 1407 added the held-out NYC collisions table and the #fgy / #nofgy arms). 2026.12.19.1424 IN CLOUD CHECK (same rebuild 59653f5): adds "Race your own file" (pick any comma-separated file up to 400 MB). Code: `profileCsv` picks the steps from the first 3 MB sample (text key with no empty cells, a text value held by 3 to 60 percent of rows, a number column's median as the threshold, the number column with most distinct values for the sort), `installMine` builds the table named `mine` for every engine (Workbench, DuckDB SQL, Arrow in-page config via self.MINE_ARROW, Arquero via self.MINE_AQ). The picked file is copied to browser storage as lt-mine.csv; the profile lives in sessionStorage (ltMineSpec). Cloud finding: on a file with empty number cells (/mnt/project-files/lfc-workbench/rebuild-2026.12.04/rb-bench/syn-empty-numbers-2026.12.19.csv) the rebuild keeps 5,480 rows where live Workbench, DuckDB, Arrow and Arquero keep 4,946 (the true count): a rebuild filter bug to find.
 - Default now: at most 4 helpers on every device (`#allthreads` brings back threads minus one up to 12).
 
 ## Worker switches (hash on worker URL)
