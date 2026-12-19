@@ -409,7 +409,7 @@ function noteTsNeg(meta, pl) { let add = false; for (let c = 0; c < meta.length;
   if (add) { const cols = [...tsNeg]; owners.forEach((w) => w.postMessage({ t: 'tsNeg', cols })); } }   /* told to every owner at once: pieces they packed before are packed again, and the stored copy and every Save keep one kind per column */
 let tsNeg = null;   // date-time columns with a value before 1970 in this table (owners' read-in lowest values): saved as dates in text (lfc-pack time columns start at 1970)
 const tsDesc = (c) => { const p = plan[c], fw = (p.fmt >> 8) & 15; if (tsNeg && tsNeg.has(c)) return { text: 1, pfmt: p.fmt }; return { kind: 'ts', unit: 'ms', fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; };
-const colType = (c) => (qk(c) === 'num' ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');
+const colType = (c) => (qk(c) === 'num' || plan[c].numText ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');   // numText: exact text cells that are all plain numbers filter by value (Dec 19 fix: 'Amount (USD)' with 12.50 and 12.5 compared as text)
 const pfP = import('../src/query/query.mjs').then((q) => { parseFilter = q.parseFilter; matchF = q.matches; }, () => {});
 /* Label counts from the helpers (fresh imports): column -> per shard { labels (bytes, offsets), rows per label }. A filter on one such column is counted here, without
    asking the helpers and waiting; they are still asked, and make their row lists before any later step reaches them (they answer in order). */
