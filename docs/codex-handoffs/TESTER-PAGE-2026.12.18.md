@@ -1,0 +1,42 @@
+# Rebuild tester page: handoff for Codex (2026.12.18)
+
+Scope: `site/rebuild-tester/` in this repo. Rules: never write the owner's real name (GitHub is JNFoo; PR text says "Requested by the owner"), no device names, no characters above U+00FF in shipped files, plain American English, say "tester version" not "stamp".
+
+## What it is
+A public page the owner runs on each device. It races the rebuilt Workbench against live Workbench, DuckDB-Wasm (1 thread and threads build), Arrow JS and Arquero on e-commerce and taxi data, first-page and all-rows modes, then prints a text report with whole-job medians, steps, Save, reopen and a same-answers check. Never publish Node speed numbers; speed comes only from real browsers.
+
+## How it is built and published
+- `site/rebuild-tester/index.html` is the page. Engine files live in a version-named folder `site/rebuild-tester/wb-<VERSION>/` (app, src, rb, vendor/lfcp, files.txt). It is made with `git archive` of the rebuild branch `claude/project-thread-ebqt7s` (pushed only by the rebuild lead).
+- `wb-<VERSION>/rb/worker.js` line 1 is `/* build VERSION rebuild SHA */`. The page checks that stamp equals its own version (reads only the first 400 characters). Because the folder name changes every version, browsers fetch new files at once: no cache waits (owner rule, 8:13 PM).
+- Publish: GitHub Pages workflow `Pages` runs on pushes to main touching `site/**`. After a merge, confirm the run succeeded, then that the live page and worker line 1 show the new version, then give the owner the link.
+- Every changed file the owner gets needs a NEW version number (format YYYY.MM.DD.HHMM, Detroit time).
+- Arm wiring in `index.html`: `RBW` (arm name to worker URL plus hash switch), `AR` (id, long label, short label), `buildRbJobs`. First-page mode adds arms with `main0.concat(...)`. Check with `node --check` on the extracted script before any launch (a stray ")" broke this three times).
+
+## Versions
+- 2026.12.18.2029 LIVE (PR 241, rebuild 4380b6d): page fixes below.
+- 2026.12.18.2120 IN CLOUD CHECK (rebuild b910d49, timing lines; replaces 2051): adds `#big8` arm (files over 100 MB may use up to 8 helpers; shown only on machines with 12+ threads). Keep the no-spare, idle-practice and no-second-sort-warm-up arms on 8-thread machines until the owner's desktop has run them once on tonight's rebuild (orchestrater's note; the owner's laptop found them slower or unsettled). On 16 threads: arms `rbat`, `rbo8`, `rbo6`, plus `rbb8` at 12+. On 8 or fewer: `rbat`, `rbo6`, `rbo3`, `rbo2`.
+- Default now: at most 4 helpers on every device (`#allthreads` brings back threads minus one up to 12).
+
+## Worker switches (hash on worker URL)
+`#owners=N`, `#allthreads`, `#nospare`, `#idle2=2000`, `#norswarm0`, `#lcearly` (default now), `#nogsort`, `#nopwk`, `#big8`.
+
+## Owner's page asks from tonight (all in 2029)
+1. Start reacts at once: no silent hang, no repeat taps (fix: `STARTING` guard, `busy(true)` and a message before `verifyBuild()`).
+2. Results show as runs finish (per round and table).
+3. Show how many tests are left overall ("test N of M" or progress bar).
+4. The "share of the fastest rival" panel uses the fastest OUTSIDE rival (base, thr, arrow, aq), never live Workbench.
+5. No cache waits: link goes out the moment the page is proven live.
+6. Arrow and Arquero Save is fair (columns copied inside Save); steps show milliseconds.
+
+## Known cloud notes
+- Cloud test machine has 4 threads, so pretend thread counts are breakage checks only.
+- WebKitGTK 2.54.5 in the cloud has no `navigator.storage`, so the page stops at its first storage call. Do not add a memory fallback (it would change what is timed). Check it on the owner's desktop.
+- Known stalls in checks: live Workbench Save and DuckDB threads build.
+
+## Owner runs
+Saved (no device names) under `/mnt/project-files/lfc-workbench/rebuild-2026.12.04/rb-bench/owner-runs/`: desktop 1824 (Firefox 162, 8 threads, tester 1754), laptop 1858 (Firefox 163, 16 threads, tester 1754), phone 2051 (tester 2029), laptop 2049 (tester 2029). Charts: `.../rb-bench/charts-2026.12.18/`.
+Findings: rebuild wins whole job in every cell on every device now; misses are first summary on desktop/laptop taxi and reopen from the saved list on taxi (phone, 0.064 vs 0.059 s). Four helpers is best for e-commerce; eight may help taxi on 16 threads.
+
+## Still owed
+- Merge card for 2051 (owner must tap; relayed taps are not approval).
+- Chart redo per `/mnt/project-files/project-rules/CHART-RULES-2026.12.04.md`: headline stating the finding, rivals, taxi, laptop run vs rivals. Chromium filter and Save question is settled level in one same batch (lead 8): drop it.
