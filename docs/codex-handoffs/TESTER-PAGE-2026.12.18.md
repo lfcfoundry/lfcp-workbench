@@ -14,7 +14,7 @@ A public page the owner runs on each device. It races the rebuilt Workbench agai
 
 ## Versions
 - 2026.12.18.2029 LIVE (PR 241, rebuild 4380b6d): page fixes below.
-- 2026.12.18.2120 LIVE (rebuild b910d49). 2026.12.19.1145 IN CLOUD CHECK (rebuild 9c7c38e): #fgy arm on every device, #big8 arm dropped (26% slower on laptop taxi). Keep the no-spare, idle-practice and no-second-sort-warm-up arms on 8-thread machines until the owner's desktop has run them once on tonight's rebuild (orchestrater's note; the owner's laptop found them slower or unsettled). On 16 threads: arms `rbat`, `rbo8`, `rbo6`, plus `rbb8` at 12+. On 8 or fewer: `rbat`, `rbo6`, `rbo3`, `rbo2`.
+- 2026.12.19.1145 LIVE (rebuild 9c7c38e). 2026.12.19.1407 IN CLOUD CHECK (rebuild 59653f5): adds the unfamiliar NYC collisions table (150,000 rows, 29 columns, held out, never tuned on) as a third table; #fgy arm in Chrome, #nofgy arm in Firefox. Step 2 (pick any CSV from disk) is still owed.
 - Default now: at most 4 helpers on every device (`#allthreads` brings back threads minus one up to 12).
 
 ## Worker switches (hash on worker URL)
