@@ -1038,13 +1038,27 @@ function countWholeAll(kc, filters, W) {
   return { nk, flat, W, n: G };
 }
 const KBYTES = !/nokbytes/.test(location.hash);
-function ktWarm() {   /* (Dec 19) page load, no file yet: the count by one text column runs on made-up IDs (3 pieces of 16,000 32-letter keys, some repeated), twice, so a first summary by an ID column (collisions: 150,000 different keys) runs compiled code: cold, each helper took 48-66 ms; warm 12-18. #noktwarm = off */
-  try { const mk = (seed) => { const n = 16000, L = 32, B = new Uint8Array(n * L), off = new Int32Array(n + 1); for (let r = 0; r < n; r++) { off[r] = r * L; let x = Math.imul((r % 15000) + seed, 2654435761) >>> 0; for (let i = 0; i < L; i++) { x = Math.imul(x ^ (x >>> 13), 1274126177) >>> 0; B[r * L + i] = 48 + (x & 15) + ((x & 15) > 9 ? 39 : 0); } } off[n] = n * L; return { n, kind: ['text'], cols: [{ bytes: B, off, start: off.subarray(0, n), end: off.subarray(1) }] }; };
-    const L3 = [mk(1), mk(20000), mk(40000)]; let k = 0; const step = () => { if (shards.size || plan || k >= 4) return; try { countTextAll(0, null, 5, [L3[k % 3], L3[(k + 1) % 3]]); } catch (e) {} k++; setTimeout(step, 30); }; step(); } catch (e) {} }   /* in small steps, each only while no file has come (a file picked at once is never held up by more than one step) */
-if (!/noktwarm/.test(location.hash)) setTimeout(() => { if (!shards.size && !plan) ktWarm(); }, 500);   /* every helper, every browser, half a second after it starts */
+/* (Dec 19) count by one text column in WebAssembly (rb/kcount.c, 1.2 KB, compiled when the helper starts): the same hash, groups and bytes as the plain loops below, but no cold
+   JavaScript on the first summary (collisions, 150,000 different IDs: each helper 48-66 ms cold, 12-18 ms when the same code ran a second time). #nokcw = the plain loops */
+const KCW64 = 'AGFzbQEAAAABIwNgDX9/f39/f39/f39/f38Bf2AJf39/f39/f39/AX9gAAF/AwQDAAECBAUBcAEBAQUGAQEQgIAEBg8CfwFBkIgEC38AQZCIBAsHLgUGbWVtb3J5AgAGa2NvdW50AAAEa291dAABA2toaQACC19faGVhcF9iYXNlAwEKowcD7gQBC39BACENAkACQCAMRQ0AQQAoAoCIgIAAIQ0MAQsgB0UNACAGQf8BIAdBAnT8CwALAkAgBEUNACAHQX9qIQ5BACEPA0ACQAJAIANFDQAgAyAPai0AAEUNAQsgASAPQQJ0IgdqKAIAIhAgBWohEUHFu/KIeCESAkAgAiAHaigCACITIBBMDQAgEyAFaiEUQcW78oh4IRIgESEHA0AgDSAAIAdqLQAAIhVyIQ0gEiAVc0GTg4AIbCESIAdBAWoiByAUSA0ACwsgEyAQayEWAkACQCAGIBIgDnEiEEECdGoiBygCACITQQBIDQACQCAWQQFIDQAgACARaiEXA0ACQCAKIBNBAnQiB2ooAgAgEkcNACAJIAdqKAIAIBZHDQAgACAIIAdqKAIAaiEHIBchFSAWIRQDQAJAIActAAAgFS0AAEYNACAURQ0GDAILIAdBAWohByAVQQFqIRUgFEF/aiIUDQAMBQsLIAYgEEEBaiAOcSIQQQJ0aiIHKAIAIhNBAE4NAAwCCwsCQCAWDQADQAJAIAogE0ECdCIHaigCACASRw0AIAkgB2ooAgBFDQQLIAYgEEEBaiAOcSIQQQJ0aiIHKAIAIhNBAE4NAAwCCwsDQCAGIBBBAWogDnEiEEECdGoiBygCAEEATg0ACwsgByAMNgIAIAggDEECdCIHaiARNgIAIAkgB2ogFjYCACALIAxBA3RqQoCAgICAgID4PzcDACAKIAdqIBI2AgAgDEEBaiEMDAELIAsgE0EDdGoiByAHKwMARAAAAAAAAPA/oDkDAAsgD0EBaiIPIARHDQALC0EAIA02AoCIgIAAIAwLpAIBBX8CQAJAIAQNAEEAIQgMAQsCQCAIQQFLDQAgCEEDdCEJQQAhCCAGIQogBCELA0AgCiAINgIAIAUgCGogACABKAIAaiACKAIAIgz8CgAAIAcgAysDADkDACAKQQRqIQogAUEEaiEBIAJBBGohAiAHIAlqIQcgA0EIaiEDIAwgCGohCCALQX9qIgsNAAwCCwsgCEEDdCIJQXhqIQ0gBiEKIAQhC0EAIQgDQCAKIAg2AgAgBSAIaiAAIAEoAgBqIAIoAgAiDPwKAAAgByADKwMAOQMAIAdBCGpBACAN/AsAIApBBGohCiABQQRqIQEgAkEEaiECIANBCGohAyAHIAlqIQcgDCAIaiEIIAtBf2oiCw0ACwsgBiAEQQJ0aiAINgIAIAgLCwBBACgCgIiAgAAL';
+let KCX = null; const KCW = !/nokcw/.test(location.hash); if (KCW) try { KCX = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(KCW64), (c) => c.charCodeAt(0))), {}).exports; } catch (e) { KCX = null; }
+function countTextW(list, kc, filters, W, tot) {
+  const X = KCX; let nb = 0; for (const r of list) nb += r.cols[kc].bytes.length; let cap = 1024; while (cap < tot * 2) cap <<= 1;
+  const al = (x) => (x + 7) & ~7; let p = al(X.__heap_base.value); const pB = p; p = al(p + nb); const pS = p; p += tot * 4; const pE = p; p += tot * 4; const pM = p; p = al(p + tot);
+  const pT = p; p += cap * 4; const pA = p; p += tot * 4; const pL = p; p += tot * 4; const pH = p; p += tot * 4; const pC = p; p += tot * 8; const need = p + nb + tot * 4 + 64 + tot * W * 8;
+  const mem = X.memory; if (mem.buffer.byteLength < need) mem.grow(Math.ceil((need - mem.buffer.byteLength) / 65536));
+  const U8 = new Uint8Array(mem.buffer), I32 = new Int32Array(mem.buffer); let base = 0, g = 0, at = 0;
+  for (const raw of list) { const m = raw.n, rx = raw.cols[kc]; U8.set(rx.bytes, pB + base); I32.set(rx.start.length === m ? rx.start : rx.start.subarray(0, m), (pS >> 2) + at); I32.set(rx.end.length === m ? rx.end : rx.end.subarray(0, m), (pE >> 2) + at);
+    let mk = 0; if (filters && filters.length) { const sh = qview(raw), mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); U8.set(mask, pM + at); mk = pM + at; }
+    g = X.kcount(pB, pS + at * 4, pE + at * 4, mk, m, base, pT, cap, pA, pL, pH, pC, g); base += rx.bytes.length; at += m; }
+  if (X.khi() & 0x80) return null;   /* text beyond plain ASCII: the plain loops (they decode and join such keys) */
+  const pK = al(p), L = X.kout(pB, pA, pL, pC, g, pK, al(pK + nb), al(al(pK + nb) + (g + 1) * 4), W), pO = al(pK + nb), pF = al(pO + (g + 1) * 4);
+  return { kb: new Uint8Array(mem.buffer.slice(pK, pK + L)), ko: new Int32Array(mem.buffer.slice(pO, pO + (g + 1) * 4)), kh: new Int32Array(mem.buffer.slice(pH, pH + g * 4)), flat: new Float64Array(mem.buffer.slice(pF, pF + g * W * 8)), W, n: g };
+}
 function countTextAll(kc, filters, W, L) {
   const list = L || [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
   let tot = 0; for (const r of list) tot += r.n; if (tot > 2097152) return null;
+  if (KCX && KBYTES && !L) { try { const w = countTextW(list, kc, filters, W, tot); if (w) return w; } catch (e) {} }
   let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
   const fS = new Int32Array(tot), fR = new Int32Array(tot), fA = new Int32Array(tot), fL = new Int32Array(tot), fH = new Int32Array(tot), cnt = new Float64Array(tot), BS = [], SS = [], ES = []; let G = 0, hi = 0; const firstIn = new Int32Array(list.length);
   for (let si = 0; si < list.length; si++) { const raw = list[si], m = raw.n, rx = raw.cols[kc], B = rx.bytes, st = rx.start, en = rx.end; BS.push(B); SS.push(st); ES.push(en); const g0 = G;
