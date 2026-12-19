@@ -21,6 +21,8 @@ rb/pqw.wasm
 rb/rbparse-shm.wasm
 rb/rbparse.c
 rb/rbparse.wasm
+rb/rsort.c
+rb/rsort.wasm
 rb/save.js
 rb/savew.c
 rb/snappy.c
