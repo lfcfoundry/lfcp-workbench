@@ -137,7 +137,9 @@ async function small(url) {
     if (r.type !== 'done') { A[k] = { type: r.type, message: r.message || '' }; continue; }
     const d = r.dataset; await E.call({ type: 'open', name: d.name });
     if (k === 'derive') { await E.call({ type: 'derive', source: 'title', fn: 'first', name: 'f1' }); await E.call({ type: 'derive', source: 'title', fn: 'length', name: 'n1' }); }
-    if (k === 'decMix') { const q = await E.call({ type: 'query', filters: { 'Region name': '=East', 'Amount (USD)': '>=494.32' }, sort: null }); A[k + 'Kept'] = { kept: q.count, want: dmTrue }; }
+    if (k === 'decMix') { const q = await E.call({ type: 'query', filters: { 'Region name': '=East', 'Amount (USD)': '>=494.32' }, sort: null }); A[k + 'Kept'] = { kept: q.count, want: dmTrue };
+      await E.call({ type: 'query', filters: {}, sort: { col: 'Amount (USD)', dir: 'asc' } }); const sp = await E.call({ type: 'page', start: 3000, count: 5 }); const gq = await E.call({ type: 'groupby', key: 'Region name', aggs: [{ fn: 'avg', col: 'Amount (USD)' }, { fn: 'min', col: 'Amount (USD)' }, { fn: 'max', col: 'Amount (USD)' }], filters: {} });
+      A[k + 'Num'] = { sorted: sp.rows ? sp.rows.map((x) => x[2]).join(' ') : '(' + sp.message + ')', group: JSON.stringify(gq.rows || gq.message || null) }; }
     await E.call({ type: 'query', filters: {}, sort: null });
     const x = await E.call({ type: 'export', delim: ',', bom: false });
     A[k] = { type: 'done', rows: d.rows, cols: d.columns.map((c) => c.name + ':' + c.type).join(','), csv: x.blob ? await x.blob.text() : '(' + x.message + ')' };
@@ -150,6 +152,7 @@ const SMALL = {   // what a user must see for each file (the app's own self-test
   weird: ['awkward text and column names are read back exactly', (a) => a.rows === 4 && a.csv === 'id,__proto__,1,"a""b",note\r\n1,x,2,y,back\\slash\r\n2,x,3,y,tab\there\r\n3,\u00e9,4,y,\ud83d\ude00 \u2028 end\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n', 1],   // exact text: the current engine loses the __proto__ column's cells
   short1: ['a file with one short row is tidied and imported', (a) => a.rows === 2],
   midShort: ['a short row in the middle of a long file is tidied and imported', (a) => a.rows === 6000],
+  decMixNum: ['sort and summaries on that column go by value, as in the current engine', (a) => /^\d/.test(a.sorted) && a.group.length > 20],
   decMixKept: ['a number filter (>=) on a column with 12.50 next to 12.5 and empty cells keeps the right rows', (a) => a.kept === a.want],
   mixed: ['a text-like cell ("007") in a number column keeps that column as text', (a) => a.rows === 6000 && a.csv.includes('\n007,row 4500,')],
   views: ['space-separated rows with quote marks in the titles import every row', (a) => a.rows === 2999],
