@@ -1054,8 +1054,8 @@ function countTextW(list, kc, filters, W, tot) {
     let mk = 0; if (filters && filters.length) { const sh = qview(raw), mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); U8.set(mask, pM + at); mk = pM + at; }
     g = X.kcount(pB, pS + at * 4, pE + at * 4, mk, m, base, pT, cap, pA, pL, pH, pC, g); base += rx.bytes.length; at += m; }
   if (X.khi() & 0x80) return null;   /* text beyond plain ASCII: the plain loops (they decode and join such keys) */
-  const pK = al(p), L = X.kout(pB, pA, pL, pC, g, pK, al(pK + nb), al(al(pK + nb) + (g + 1) * 4), W), pO = al(pK + nb), pF = al(pO + (g + 1) * 4);
-  return { kb: new Uint8Array(mem.buffer.slice(pK, pK + L)), ko: new Int32Array(mem.buffer.slice(pO, pO + (g + 1) * 4)), kh: new Int32Array(mem.buffer.slice(pH, pH + g * 4)), flat: new Float64Array(mem.buffer.slice(pF, pF + g * W * 8)), W, n: g };
+  const pK = al(p), L = X.kout(pB, pA, pL, pC, g, pK, al(pK + nb), al(al(pK + nb) + (g + 1) * 4), 1), pO = al(pK + nb), pF = al(pO + (g + 1) * 4);   /* counts only (cw = the full width): a fifth of the bytes to send and join */
+  return { kb: new Uint8Array(mem.buffer.slice(pK, pK + L)), ko: new Int32Array(mem.buffer.slice(pO, pO + (g + 1) * 4)), kh: new Int32Array(mem.buffer.slice(pH, pH + g * 4)), flat: new Float64Array(mem.buffer.slice(pF, pF + g * 8)), W: 1, cw: W, n: g };
 }
 function countTextAll(kc, filters, W, L) {
   const list = L || [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
