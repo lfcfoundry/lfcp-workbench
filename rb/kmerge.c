@@ -2,7 +2,7 @@
 // Build: clang --target=wasm32 -O3 -nostdlib -msimd128 -mbulk-memory -Wl,--no-entry -Wl,--export-memory -Wl,--initial-memory=1048576 -Wl,--max-memory=4294967296 -Wl,-z,stack-size=65536 -Wl,--export=__heap_base -Wl,--strip-all kmerge.c -o kmerge.wasm
 typedef unsigned int u32; typedef int i32; typedef unsigned char u8;
 #include <wasm_simd128.h>
-static v128_t SINK;   /* WebKitGTK compiles a function that uses SIMD at once instead of interpreting it first (Dec 11 research): one 16-byte store per call */
+static volatile v128_t SINK;   /* WebKitGTK compiles a function that uses SIMD at once instead of interpreting it first (Dec 11 research): one 16-byte store per call */
 #define EXPORT(n) __attribute__((export_name(n)))
 static u32 N; static double SUM;
 // one helper's part: keys KB[KO[g]..KO[g+1]) (KB holds every part's bytes; base = this part's start), hashes KH, values FL (stride W). Groups: gA key start, gL length, gH hash, gp part, gg index, F (stride W).

@@ -3,7 +3,7 @@
 // Memory (all set by the caller): B bytes; S,E i32[n] (cell start/end in B); M u8[n] mask or 0; tab i32[cap] (filled with -1 here); per group: fA i32, fL i32, fH i32, cnt f64.
 typedef unsigned int u32; typedef int i32; typedef unsigned char u8;
 #include <wasm_simd128.h>
-static v128_t SINK;   /* WebKitGTK compiles a function that uses SIMD at once instead of interpreting it first (Dec 11 research): one 16-byte store per call */
+static volatile v128_t SINK;   /* WebKitGTK compiles a function that uses SIMD at once instead of interpreting it first (Dec 11 research): one 16-byte store per call */
 #define EXPORT(n) __attribute__((export_name(n)))
 static u32 G, HI;
 EXPORT("kcount") u32 kcount(const u8* B, const i32* S, const i32* E, const u8* M, u32 n, i32 base, i32* tab, u32 cap, i32* fA, i32* fL, u32* fH, double* cnt, u32 g0) { SINK = wasm_i32x4_splat((int)n);
