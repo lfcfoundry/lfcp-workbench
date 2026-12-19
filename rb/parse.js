@@ -39,7 +39,8 @@ function makeParser(mod) {
     }
     for (let c = 0; c < n; c++) if (plan[c].kind === 'dict' && plan[c].tryDict && meta[c].distinct > Math.max(256, R / 4)) {   // tried as labels but too varied here: plain text from now on
       const t = dictToText(cols[c], R); cols[c] = t.col; meta[c] = { nulls: t.nulls }; plan[c] = plan[c].numText ? { kind: 'text', fmt: 0, numText: 1 } : { kind: 'text', fmt: 0 }; widened.push(c); }
-    return { shard: { n: R, buf, cols, padded: X.padded(), truncated: X.truncated(), hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
+    for (let c = 0; c < n; c++) if (plan[c].numText && !plainNums(cols[c], R)) delete plan[c].numText;   /* every cell of this range must be a plain number (no 007, no N/A), as live Workbench keeps such a column as text */
+    return { shard: { n: R, buf, cols, padded: X.padded(),  truncated: X.truncated(), hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
   }
   return { parseRange };
 }
@@ -78,7 +79,7 @@ function splitLines(text, delim) {   // RFC 4180 rows (quotes, "" escapes, line 
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   return rows;
 }
-const RE_LOOSE = /^-?\d+(\.\d+)?$/, numish = (p) => !!p && (p.kind === 'number' || p.kind === 'whole' || !!p.numText);   // numText: kept as text (exact cells) but every sampled cell is a plain number, so >, >=, <, <= compare by value
+const RE_LOOSE = /^-?(0|[1-9]\d*)(\.\d+)?$/, numish = (p) => !!p && (p.kind === 'number' || p.kind === 'whole' || !!p.numText);   // numText: kept as text (exact cells) but every sampled cell is a plain number, so >, >=, <, <= compare by value
 const RE_WHOLE = /^-?(0|[1-9]\d{0,9})$/, RE_FREE = /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/;
 function guessDate(vals) {
   const v = vals[0]; let m;
@@ -169,6 +170,11 @@ function slashPad(B, st, en, n) {
     if (m0) p |= 1; if (dd0) p |= 2;
     if (i < e && B[i] === 32) { const d3 = two(i + 1, e); if (d3 >= 1 && d3 <= 2 && i + 1 + d3 < e && B[i + 1 + d3] === 58 && d3 === 2 && B[i + 1] === 48) p |= 4; } }
   return p; }
+function plainNum(B, a, e) {   // bytes a..e are empty or -?(0|[1-9]d*)(.d+)?
+  if (a === e) return true; if (B[a] === 45) a++; if (a === e) return false; if (B[a] === 48) { a++; } else if (B[a] >= 49 && B[a] <= 57) { while (a < e && B[a] >= 48 && B[a] <= 57) a++; } else return false;
+  if (a === e) return true; if (B[a] !== 46) return false; a++; if (a === e) return false; while (a < e && B[a] >= 48 && B[a] <= 57) a++; return a === e;
+}
+function plainNums(x, R) { if (x.dict) { const o = x.dict.off, k = o.length - 1; for (let j = 0; j < k; j++) if (!plainNum(x.dict.bytes, o[j], o[j + 1])) return false; return true; } if (!x.off) return true; for (let r = 0; r < R; r++) if (!plainNum(x.bytes, x.off[r], x.off[r + 1])) return false; return true; }
 function numTextOf(v, labels, dec) {   /* reopen: block 0's text cells (up to 2,000 non-empty) are all plain numbers: filter by value, as the import did */
   const src = labels || v; let seen = 0; const n = src.strs ? src.strs.length : src.start ? src.start.length : 0;
   for (let k = 0; k < n && seen < 2000; k++) { const t = src.strs ? (src.strs[k] == null ? '' : String(src.strs[k])) : dec.decode(src.bytes.subarray(src.start[k], src.end[k])); if (t === '') continue; if (!RE_LOOSE.test(t)) return false; seen++; }
