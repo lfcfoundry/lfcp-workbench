@@ -41,6 +41,15 @@ EXPORT("kpile") u32 kpile(const u8* B, const i32* fA, const i32* fL, const u32* 
   return many;
 }
 #include "kmerge.c"
+/* (Dec 21) every key in this helper is different: one 64-bit fingerprint per key (H). Equal keys always get equal fingerprints, so if no fingerprint is in two helpers, no key is. Returns 0 if some count is not 1 */
+EXPORT("kprint") u32 kprint(const u8* B, const i32* fA, const i32* fL, const double* cnt, u32 Gn, unsigned long long* H) { SINK = wasm_i32x4_splat((int)Gn);
+  const unsigned long long K = 0x9E3779B97F4A7C15ull;
+  for (u32 g = 0; g < Gn; g++) { if (cnt[g] != 1) return 0; const u8* p = B + fA[g]; u32 L = (u32)fL[g]; unsigned long long h = L * K, w;
+    while (L >= 8) { __builtin_memcpy(&w, p, 8); h = (h ^ w) * K; h ^= h >> 32; p += 8; L -= 8; }
+    if (L) { w = 0; for (u32 i = 0; i < L; i++) w |= (unsigned long long)p[i] << (i * 8); h = (h ^ w) * K; h ^= h >> 32; }
+    h *= K; h ^= h >> 29; H[g] = h ? h : 1; }
+  return 1;
+}
 /* one helper's part of a pile into the joined list (as kmerge, from the small form above; FL = 0: every count is 1) */
 EXPORT("kjoin") u32 kjoin(const u8* KB, const u8* KL, const double* FL, u32 n, i32 base, u32 pi, i32* tab, u32 cap, i32* gA, i32* gL, u32* gH, i32* gp, i32* gg, double* F, u32 n0) { SINK = wasm_i32x4_splat((int)n);
   u32 msk = cap - 1; N = n0; if (n0 == 0) __builtin_memset(tab, 255, (unsigned long)cap * 4);

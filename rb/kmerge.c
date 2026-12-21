@@ -33,3 +33,9 @@ EXPORT("ktop") u32 ktop(const u8* KB, const i32* gA, const i32* gL, const double
   return h;
 }
 EXPORT("ksum") double ksum(void) { return SUM; }
+/* (Dec 21) is any fingerprint (kprint, never 0) in the list twice? tab = cap 64-bit slots */
+EXPORT("kcross") u32 kcross(const unsigned long long* H, u32 n, unsigned long long* tab, u32 cap) { SINK = wasm_i32x4_splat((int)n);
+  __builtin_memset(tab, 0, (unsigned long)cap * 8); u32 msk = cap - 1;
+  for (u32 i = 0; i < n; i++) { unsigned long long h = H[i]; u32 s = (u32)h & msk; for (;;) { unsigned long long t = tab[s]; if (!t) { tab[s] = h; break; } if (t == h) return 1; s = (s + 1) & msk; } }
+  return 0;
+}
