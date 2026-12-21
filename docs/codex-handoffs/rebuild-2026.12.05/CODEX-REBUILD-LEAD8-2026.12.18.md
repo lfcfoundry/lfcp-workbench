@@ -52,6 +52,7 @@ Requested by the owner: everything Codex needs to keep working on the rebuild if
   - Sort practice runs between the import's file pieces in WebKitGTK and Firefox (#norsearly), Firefox uses the small practice too, and WebKitGTK practises the filter on one real piece (#fwn=N). WebKitGTK, file given at once: collisions first summary 48/41 vs 55.5/65.5, filter 7.5/7 vs 14/14, sort 10.5/10 vs 11.5/14, Save level; e-commerce first summary 25.5/29 vs 38.5/37.5.
   - Chromium: collisions whole job 477/480.5 vs 455/464 (3.5% slower), filter 5.5/5 vs 8.5/9; e-commerce level.
   - Self-test 67, 67, 66 checks. WebKitGTK reopen jumps between 6 and 43 ms in every version: never judge it on 6 rounds.
+- Both slowdowns reported with b2b3cb4 were noise. 10 rounds, two copies each, new vs da5c144: Firefox taxi Save with the delay 114.5/113 vs 113.5/113.5 ms; Chromium collisions whole job 465.5/481 vs 471/472 ms. 5 or 6 rounds are too few for a claim under 10%.
 - Lead: with the delay, helpers start only when a file is given in the first 0.4 s, and their scripts then download (laptop: helper boot about 410 ms of an 830 ms import). Starting them at page load would cut the import for a file given at once.
 - No gain, dropped: leaving the joined answer in WebAssembly memory; pausing storing during steps in WebKitGTK (#fgy there: 67.5/66 vs 66/62.5 ms).
 - Lesson: first use of fresh memory is slow in WebKitGTK here, so touch less memory rather than copy faster.
