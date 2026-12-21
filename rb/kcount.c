@@ -41,14 +41,27 @@ EXPORT("kpile") u32 kpile(const u8* B, const i32* fA, const i32* fL, const u32* 
   return many;
 }
 #include "kmerge.c"
-/* (Dec 21) every key in this helper is different: one 64-bit fingerprint per key (H). Equal keys always get equal fingerprints, so if no fingerprint is in two helpers, no key is. Returns 0 if some count is not 1 */
-EXPORT("kprint") u32 kprint(const u8* B, const i32* fA, const i32* fL, const double* cnt, u32 Gn, unsigned long long* H) { SINK = wasm_i32x4_splat((int)Gn);
-  const unsigned long long K = 0x9E3779B97F4A7C15ull;
-  for (u32 g = 0; g < Gn; g++) { if (cnt[g] != 1) return 0; const u8* p = B + fA[g]; u32 L = (u32)fL[g]; unsigned long long h = L * K, w;
-    while (L >= 8) { __builtin_memcpy(&w, p, 8); h = (h ^ w) * K; h ^= h >> 32; p += 8; L -= 8; }
-    if (L) { w = 0; for (u32 i = 0; i < L; i++) w |= (unsigned long long)p[i] << (i * 8); h = (h ^ w) * K; h ^= h >> 32; }
-    h *= K; h ^= h >> 29; H[g] = h ? h : 1; }
-  return 1;
+/* (Dec 21) an ID column: is every key in this helper different? One 64-bit fingerprint per key (H, never 0) and a table of 32-bit tags; no key list, no byte-by-byte hash. Equal keys always get equal fingerprints.
+   Returns the number of keys so far, or 0xFFFFFFFF as soon as a tag comes twice (almost always the same key) or a key is not plain ASCII: the caller then counts the usual way */
+EXPORT("kuniq") u32 kuniq(const u8* B, const i32* S, const i32* E, const u8* M, u32 n, i32 base, u32* tab, u32 cap, unsigned long long* H, u32 g) { SINK = wasm_i32x4_splat((int)n);
+  const unsigned long long K = 0x9E3779B97F4A7C15ull; u32 msk = cap - 1; unsigned long long hi = 0; if (g == 0) __builtin_memset(tab, 0, (unsigned long)cap * 4);
+  for (u32 r = 0; r < n; r++) { if (M && !M[r]) continue; const u8* p = B + S[r] + base; u32 L = (u32)(E[r] - S[r]); unsigned long long h = L * K, w;
+    while (L >= 8) { __builtin_memcpy(&w, p, 8); hi |= w; h = (h ^ w) * K; h ^= h >> 32; p += 8; L -= 8; }
+    if (L) { w = 0; for (u32 i = 0; i < L; i++) w |= (unsigned long long)p[i] << (i * 8); hi |= w; h = (h ^ w) * K; h ^= h >> 32; }
+    h *= K; h ^= h >> 29; if (!h) h = 1; H[g++] = h;
+    u32 s = (u32)h & msk, t = (u32)(h >> 32) | 1; while (tab[s]) { if (tab[s] == t) return 0xFFFFFFFFu; s = (s + 1) & msk; } tab[s] = t; }
+  return hi & 0x8080808080808080ull ? 0xFFFFFFFFu : g;
+}
+static unsigned long long bpre(const u8* p, i32 L) { unsigned long long x; if (L >= 8) { __builtin_memcpy(&x, p, 8); return __builtin_bswap64(x); } x = 0; for (i32 i = 0; i < L; i++) x |= (unsigned long long)p[i] << (56 - i * 8); return x; }
+static int kcmpb(const u8* a, i32 la, const u8* b, i32 lb) { i32 m = la < lb ? la : lb; for (i32 i = 0; i < m; i++) { int e = (int)a[i] - (int)b[i]; if (e) return e; } return la - lb; }
+/* the first k keys in byte order, kept in a heap of (start, length) with the last one on top, over several calls (h = how many are in it); not sorted */
+EXPORT("kfirst") u32 kfirst(const u8* B, const i32* S, const i32* E, const u8* M, u32 n, i32 base, i32* PA, i32* PL, u32 h, u32 k) { SINK = wasm_i32x4_splat((int)n);
+  unsigned long long top = h == k ? bpre(B + PA[0], PL[0]) : ~0ull;
+  for (u32 r = 0; r < n; r++) { if (M && !M[r]) continue; i32 a = S[r] + base, L = E[r] - S[r]; const u8* p = B + a;
+    if (h < k) { u32 j = h++; while (j > 0) { u32 q = (j - 1) >> 1; if (kcmpb(p, L, B + PA[q], PL[q]) <= 0) break; PA[j] = PA[q]; PL[j] = PL[q]; j = q; } PA[j] = a; PL[j] = L; if (h == k) top = bpre(B + PA[0], PL[0]); continue; }
+    if (bpre(p, L) > top || kcmpb(p, L, B + PA[0], PL[0]) >= 0) continue;
+    u32 j = 0; for (;;) { u32 c = 2 * j + 1; if (c >= k) break; if (c + 1 < k && kcmpb(B + PA[c + 1], PL[c + 1], B + PA[c], PL[c]) > 0) c++; if (kcmpb(B + PA[c], PL[c], p, L) <= 0) break; PA[j] = PA[c]; PL[j] = PL[c]; j = c; } PA[j] = a; PL[j] = L; top = bpre(B + PA[0], PL[0]); }
+  return h;
 }
 /* one helper's part of a pile into the joined list (as kmerge, from the small form above; FL = 0: every count is 1) */
 EXPORT("kjoin") u32 kjoin(const u8* KB, const u8* KL, const double* FL, u32 n, i32 base, u32 pi, i32* tab, u32 cap, i32* gA, i32* gL, u32* gH, i32* gp, i32* gg, double* F, u32 n0) { SINK = wasm_i32x4_splat((int)n);

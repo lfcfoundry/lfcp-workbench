@@ -33,9 +33,9 @@ EXPORT("ktop") u32 ktop(const u8* KB, const i32* gA, const i32* gL, const double
   return h;
 }
 EXPORT("ksum") double ksum(void) { return SUM; }
-/* (Dec 21) is any fingerprint (kprint, never 0) in the list twice? tab = cap 64-bit slots */
-EXPORT("kcross") u32 kcross(const unsigned long long* H, u32 n, unsigned long long* tab, u32 cap) { SINK = wasm_i32x4_splat((int)n);
-  __builtin_memset(tab, 0, (unsigned long)cap * 8); u32 msk = cap - 1;
-  for (u32 i = 0; i < n; i++) { unsigned long long h = H[i]; u32 s = (u32)h & msk; for (;;) { unsigned long long t = tab[s]; if (!t) { tab[s] = h; break; } if (t == h) return 1; s = (s + 1) & msk; } }
+/* (Dec 21) is any fingerprint (kuniq) of this part already in the table of 32-bit tags? One call per helper; first = clear the table. 1 = yes */
+EXPORT("kcross") u32 kcross(const unsigned long long* H, u32 n, u32* tab, u32 cap, u32 first) { SINK = wasm_i32x4_splat((int)n);
+  if (first) __builtin_memset(tab, 0, (unsigned long)cap * 4); u32 msk = cap - 1;
+  for (u32 i = 0; i < n; i++) { unsigned long long h = H[i]; u32 s = (u32)h & msk, t = (u32)(h >> 32) | 1; while (tab[s]) { if (tab[s] == t) return 1; s = (s + 1) & msk; } tab[s] = t; }
   return 0;
 }
