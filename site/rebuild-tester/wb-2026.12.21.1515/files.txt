@@ -6,6 +6,10 @@ app/index.html
 app/worker.js
 rb/filt.c
 rb/host.js
+rb/kcount.c
+rb/kcount.wasm
+rb/kmerge.c
+rb/kmerge.wasm
 rb/numtxt.c
 rb/owner.js
 rb/packer.js
