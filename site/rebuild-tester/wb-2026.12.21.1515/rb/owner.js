@@ -249,6 +249,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
 const isoTs = (p) => p.kind === 'date' && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15);
 function qmake(sh, c) {   /* the query view's copy of column c (whole numbers as Float64 with NaN, dict and other dates as text), for a cold shard */
   const p = sh.plan[c], x = sh.cols[c], n = sh.n;
+  if (p.numText) return numTextF64(sh, c);
   if (p.kind === 'whole') { if (!x.nullBits) return Float64Array.from(x.v); const v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; return v; }
   if (p.kind === 'dict') { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } return { bytes: x.dict.bytes, start: st, end: en }; }
   const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } return { bytes: new TextEncoder().encode(t.join('')), start: st, end: en };
@@ -386,19 +387,21 @@ async function maybeCold() {
     for (const sh of hs) { if (hot + cold <= MEMB - LRUMAX) break; cold += sh.cold ? 0 : shBytes(sh) / 3.5; hot -= shBytes(sh); await coldShard(sh); }
     if (!NODEEP && MEMB < Infinity) { let lc = 0; for (const sh of shards.values()) if (sh.cold && !sh.cold.deep) lc += sh.cold.bytes; if (lc > MEMB * DEEPF) for (const sh of [...shards.values()]) if (sh.cold && !sh.cold.deep) await deepShard(sh); } } finally { coldBusy = null; done(); }
 }
+function numTextF64(sh, c) { const n = sh.n, v = new Float64Array(n); for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); v[r] = s === '' ? NaN : +s; } return v; }   /* numText: exact text cells that are plain numbers (12.50 next to 12.5): the query view holds their values, so filter, sort and summaries go by value as in live Workbench; pages and Save keep the text */
 function qview(sh) {   // lazy: a column that needs a copy (whole numbers with empties, dict as text, other dates) is built only when something reads it
   if (sh.q && sh.q.cols.length === sh.cols.length) return sh.q;
   const old = sh.q, kind = [], cols = [];
   for (let c = 0; c < sh.cols.length; c++) {
     if (old && c < old.cols.length) { kind.push(old.kind[c]); Object.defineProperty(cols, c, Object.getOwnPropertyDescriptor(old.cols, c)); continue; }
     if (sh.cold && c >= sh.plan.length) { kind.push(sh.kind[c] === 'text' ? 'text' : 'num'); Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); continue; }   /* added columns of a compact shard */
-    if (sh.cold && c < sh.plan.length) { const p = sh.plan[c]; kind.push(!p || p.kind === 'number' || p.kind === 'whole' ? 'num' : isoTs(p) ? 'ts' : 'text'); if (p.kind === 'number' || isoTs(p) || p.kind === 'text') Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else lazyCol(cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c), sh.id); continue; }   /* a cold shard: nothing is read until a step asks */
+    if (sh.cold && c < sh.plan.length) { const p = sh.plan[c]; kind.push(!p || p.kind === 'number' || p.kind === 'whole' || p.numText ? 'num' : isoTs(p) ? 'ts' : 'text'); if (p.kind === 'number' || isoTs(p) || (p.kind === 'text' && !p.numText)) Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else lazyCol(cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c), sh.id); continue; }   /* a cold shard: nothing is read until a step asks */
     const p = sh.plan[c], x = sh.cols[c], n = sh.n;
     if (!p || p.kind === 'number') { kind.push('num'); cols[c] = x; continue; }   // derived columns are numbers
     if (isoTs(p)) { kind.push('ts'); cols[c] = x; continue; }
-    if (p.kind === 'text') { kind.push('text'); cols[c] = x; continue; }
+    if (p.kind === 'text' && !p.numText) { kind.push('text'); cols[c] = x; continue; }
     let make;
-    if (p.kind === 'whole') { kind.push('num'); make = () => { if (!x.nullBits) return Float64Array.from(x.v); const v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; return v; }; }
+    if (p.numText) { kind.push('num'); make = () => numTextF64(sh, c); }
+    else     if (p.kind === 'whole') { kind.push('num'); make = () => { if (!x.nullBits) return Float64Array.from(x.v); const v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; return v; }; }
     else if (p.kind === 'dict') { kind.push('text'); make = () => { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } return { bytes: x.dict.bytes, start: st, end: en }; }; }
     else { kind.push('text'); make = () => { const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } return { bytes: new TextEncoder().encode(t.join('')), start: st, end: en }; }; }
     Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { const v = make(); Object.defineProperty(cols, c, { value: v, writable: true, configurable: true, enumerable: true }); return v; } });
@@ -1035,9 +1038,29 @@ function countWholeAll(kc, filters, W) {
   return { nk, flat, W, n: G };
 }
 const KBYTES = !/nokbytes/.test(location.hash);
-function countTextAll(kc, filters, W) {
-  const list = [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
+/* (Dec 19) count by one text column in WebAssembly (rb/kcount.c, 1.2 KB, compiled when the helper starts): the same hash, groups and bytes as the plain loops below, but no cold
+   JavaScript on the first summary (collisions, 150,000 different IDs: each helper 48-66 ms cold, 12-18 ms when the same code ran a second time). #nokcw = the plain loops */
+const KCW64 = 'AGFzbQEAAAABIwNgDX9/f39/f39/f39/f38Bf2AJf39/f39/f39/AX9gAAF/AwQDAAECBAUBcAEBAQUGAQEQgIAEBg8CfwFBoIgEC38AQaCIBAsHLgUGbWVtb3J5AgAGa2NvdW50AAAEa291dAABA2toaQACC19faGVhcF9iYXNlAwEKuwcD/AQBC39BACENQQAgBP0R/QsEgIiAgAACQAJAIAxFDQBBACgCkIiAgAAhDQwBCyAHRQ0AIAZB/wEgB0ECdPwLAAsCQCAERQ0AIAdBf2ohDkEAIQ8DQAJAAkAgA0UNACADIA9qLQAARQ0BCyABIA9BAnQiB2ooAgAiECAFaiERQcW78oh4IRICQCACIAdqKAIAIhMgEEwNACATIAVqIRRBxbvyiHghEiARIQcDQCANIAAgB2otAAAiFXIhDSASIBVzQZODgAhsIRIgB0EBaiIHIBRIDQALCyATIBBrIRYCQAJAIAYgEiAOcSIQQQJ0aiIHKAIAIhNBAEgNAAJAIBZBAUgNACAAIBFqIRcDQAJAIAogE0ECdCIHaigCACASRw0AIAkgB2ooAgAgFkcNACAAIAggB2ooAgBqIQcgFyEVIBYhFANAAkAgBy0AACAVLQAARg0AIBRFDQYMAgsgB0EBaiEHIBVBAWohFSAUQX9qIhQNAAwFCwsgBiAQQQFqIA5xIhBBAnRqIgcoAgAiE0EATg0ADAILCwJAIBYNAANAAkAgCiATQQJ0IgdqKAIAIBJHDQAgCSAHaigCAEUNBAsgBiAQQQFqIA5xIhBBAnRqIgcoAgAiE0EATg0ADAILCwNAIAYgEEEBaiAOcSIQQQJ0aiIHKAIAQQBODQALCyAHIAw2AgAgCCAMQQJ0IgdqIBE2AgAgCSAHaiAWNgIAIAsgDEEDdGpCgICAgICAgPg/NwMAIAogB2ogEjYCACAMQQFqIQwMAQsgCyATQQN0aiIHIAcrAwBEAAAAAAAA8D+gOQMACyAPQQFqIg8gBEcNAAsLQQAgDTYCkIiAgAAgDAuuAgEFf0EAIQlBACAE/RH9CwSAiICAAAJAIARFDQACQCAIQQFLDQAgCEEDdCEKQQAhCSAGIQggBCELA0AgCCAJNgIAIAUgCWogACABKAIAaiACKAIAIgz8CgAAIAcgAysDADkDACAIQQRqIQggAUEEaiEBIAJBBGohAiAHIApqIQcgA0EIaiEDIAwgCWohCSALQX9qIgsNAAwCCwsgCEEDdCIKQXhqIQ0gBiEIIAQhC0EAIQkDQCAIIAk2AgAgBSAJaiAAIAEoAgBqIAIoAgAiDPwKAAAgByADKwMAOQMAIAdBCGpBACAN/AsAIAhBBGohCCABQQRqIQEgAkEEaiECIANBCGohAyAHIApqIQcgDCAJaiEJIAtBf2oiCw0ACwsgBiAEQQJ0aiAJNgIAIAkLCwBBACgCkIiAgAAL';
+let KCX = null; const KCW = !/nokcw(?!arm)/.test(location.hash); if (KCW) try { KCX = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(KCW64), (c) => c.charCodeAt(0))), {}).exports; } catch (e) { KCX = null; }
+if (KCX && (!WKG || /wkkcwarm/.test(location.hash)) && !/nokcwarm/.test(location.hash)) try { const n = 2048, B = new Uint8Array(n * 16), off = new Int32Array(n + 1); for (let r = 0; r < n; r++) { off[r] = r * 16; for (let i = 0; i < 16; i++) B[r * 16 + i] = 97 + ((Math.imul(r % 1500, 2654435761) >>> (i % 24)) & 15); } off[n] = n * 16; const sh = { n, kind: ['text'], cols: [{ bytes: B, start: off.subarray(0, n), end: off.subarray(1) }] };
+  for (let k = 0; k < 12; k++) countTextW([sh], 0, null, 5, n); } catch (e) {}   /* (Dec 19) a few small counts when the helper starts (well under 1 ms each): the first real count then runs the browser's compiled code; #nokcwarm = off */
+function countTextW(list, kc, filters, W, tot) {
+  const X = KCX; let nb = 0; for (const r of list) nb += r.cols[kc].bytes.length; let cap = 1024; while (cap < tot * 2) cap <<= 1;
+  const al = (x) => (x + 7) & ~7; let p = al(X.__heap_base.value); const pB = p; p = al(p + nb); const pS = p; p += tot * 4; const pE = p; p += tot * 4; const pM = p; p = al(p + tot);
+  const pT = p; p += cap * 4; const pA = p; p += tot * 4; const pL = p; p += tot * 4; const pH = p; p += tot * 4; const pC = p; p += tot * 8; const need = p + nb + tot * 4 + 64 + tot * W * 8;
+  const mem = X.memory; if (mem.buffer.byteLength < need) mem.grow(Math.ceil((need - mem.buffer.byteLength) / 65536));
+  const U8 = new Uint8Array(mem.buffer), I32 = new Int32Array(mem.buffer); let base = 0, g = 0, at = 0;
+  for (const raw of list) { const m = raw.n, rx = raw.cols[kc]; U8.set(rx.bytes, pB + base); I32.set(rx.start.length === m ? rx.start : rx.start.subarray(0, m), (pS >> 2) + at); I32.set(rx.end.length === m ? rx.end : rx.end.subarray(0, m), (pE >> 2) + at);
+    let mk = 0; if (filters && filters.length) { const sh = qview(raw), mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); U8.set(mask, pM + at); mk = pM + at; }
+    g = X.kcount(pB, pS + at * 4, pE + at * 4, mk, m, base, pT, cap, pA, pL, pH, pC, g); base += rx.bytes.length; at += m; }
+  if (X.khi() & 0x80) return null;   /* text beyond plain ASCII: the plain loops (they decode and join such keys) */
+  const pK = al(p), L = X.kout(pB, pA, pL, pC, g, pK, al(pK + nb), al(al(pK + nb) + (g + 1) * 4), 1), pO = al(pK + nb), pF = al(pO + (g + 1) * 4);   /* counts only (cw = the full width): a fifth of the bytes to send and join */
+  return { kb: new Uint8Array(mem.buffer.slice(pK, pK + L)), ko: new Int32Array(mem.buffer.slice(pO, pO + (g + 1) * 4)), kh: new Int32Array(mem.buffer.slice(pH, pH + g * 4)), flat: new Float64Array(mem.buffer.slice(pF, pF + g * 8)), W: 1, cw: W, n: g };
+}
+function countTextAll(kc, filters, W, L) {
+  const list = L || [...shards.values()]; if (!list.length || !list.every((r) => r.kind[kc] === 'text')) return null;
   let tot = 0; for (const r of list) tot += r.n; if (tot > 2097152) return null;
+  if (KCX && KBYTES && !L) { try { const w = countTextW(list, kc, filters, W, tot); if (w) return w; } catch (e) {} }
   let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
   const fS = new Int32Array(tot), fR = new Int32Array(tot), fA = new Int32Array(tot), fL = new Int32Array(tot), fH = new Int32Array(tot), cnt = new Float64Array(tot), BS = [], SS = [], ES = []; let G = 0, hi = 0; const firstIn = new Int32Array(list.length);
   for (let si = 0; si < list.length; si++) { const raw = list[si], m = raw.n, rx = raw.cols[kc], B = rx.bytes, st = rx.start, en = rx.end; BS.push(B); SS.push(st); ES.push(en); const g0 = G;
@@ -1118,9 +1141,23 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
   return { keys: [...map.keys()], flat, W };
 }
 const TEXT_DERIVE = ['upper', 'lower', 'trim', 'first'];   /* these give text; the rest give numbers */
+/* (Dec 21) first letter straight from the cell's stored bytes: no text is made per row. A row that starts with a non-English character takes the old way (whole characters, same result).
+   Before, 1.0M rows of names cost each helper 130-175 ms in WebKitGTK on a real computer. #nofirstb = the old way for every row */
+const FIRSTB = !/nofirstb/.test(location.hash);
+function firstBytes(b, off, n, out, start, end, slow) { let L = 0; for (let r = 0; r < n; r++) { start[r] = L; const s = off[r]; if (off[r + 1] > s) { const x = b[s]; if (x < 128) out[L++] = x; else { const v = slow(r); for (let i = 0; i < v.length; i++) out[L++] = v[i]; } } end[r] = L; } return L; }
+function firstCodes(codes, fb, fo, n, out, start, end) { let L = 0; for (let r = 0; r < n; r++) { start[r] = L; const k = codes[r], e = fo[k + 1]; for (let i = fo[k]; i < e; i++) out[L++] = fb[i]; end[r] = L; } return L; }
+function firstCol(raw, c, one, enc) {   // null = this column is not kept as plain text cells
+  const x = raw.cols[c], p = raw.plan[c], n = raw.n; if (c >= raw.plan.length || !p || !x) return null; const start = new Int32Array(n), end = new Int32Array(n), out = new Uint8Array(n * 4); let L;
+  if (p.kind === 'text' && x.off && x.bytes) L = firstBytes(x.bytes, x.off, n, out, start, end, (r) => enc.encode(one(RbParse.cellText(raw, raw.plan, c, r))));
+  else if (p.kind === 'dict' && x.codes && x.dict) { const D = x.dict, m = D.off.length - 1, fb = new Uint8Array(m * 4), fo = new Int32Array(m + 1), e0 = new Int32Array(m), st = new Int32Array(m); firstBytes(D.bytes, D.off, m, fb, st, e0, (k) => enc.encode(one(utf.decode(D.bytes.subarray(D.off[k], D.off[k + 1]))))); for (let k = 0; k < m; k++) fo[k + 1] = e0[k]; L = firstCodes(x.codes, fb, fo, n, out, start, end); }
+  else return null;
+  return { bytes: out.slice(0, L), start, end };
+}
 function deriveText(src, fn, name) {   // a text column from the source cell's text (exactly as the file has it), kept as one byte buffer per shard
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'text', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const TF = self.__deriveText, enc = new TextEncoder();
-  for (const sh of qshards.values()) { shardEp(); const raw = shards.get(sh.id), n = sh.n, memo = new Map(), parts = [], start = new Int32Array(n), end = new Int32Array(n); let L = 0;
+  const one = (t) => { let v = TF(fn, t); if (v.length === 1 && v.charCodeAt(0) >= 0xd800 && v.charCodeAt(0) < 0xdc00) v = String.fromCodePoint(t.codePointAt(0)); return v; };
+  for (const sh of qshards.values()) { shardEp(); const fc = fn === 'first' && FIRSTB ? firstCol(shards.get(sh.id), c, one, enc) : null; if (fc) { const raw = shards.get(sh.id); sh.kind.push('text'); sh.cols.push(fc); raw.kind.push('text'); raw.cols.push(fc); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); continue; }
+    const raw = shards.get(sh.id), n = sh.n, memo = new Map(), parts = [], start = new Int32Array(n), end = new Int32Array(n); let L = 0;
     for (let r = 0; r < n; r++) { const t = c < raw.plan.length ? RbParse.cellText(raw, raw.plan, c, r) : derivedText(raw, c, r); let v = memo.get(t); if (v === undefined) { v = TF(fn, t); if (fn === 'first' && v.length === 1 && v.charCodeAt(0) >= 0xd800 && v.charCodeAt(0) < 0xdc00) v = String.fromCodePoint(t.codePointAt(0)); if (memo.size < 100000) memo.set(t, v); }   /* first letter: a whole character (an emoji is two UTF-16 units; half of one cannot be stored as UTF-8) */ parts.push(v); start[r] = L; L += v.length; end[r] = L; }
     const joined = parts.join(''), bytes = enc.encode(joined); let col;
     if (bytes.length === joined.length) col = { bytes, start, end };   // plain ASCII: character and byte positions agree
