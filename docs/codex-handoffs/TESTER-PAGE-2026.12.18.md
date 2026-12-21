@@ -46,3 +46,5 @@ Findings: rebuild wins whole job in every cell on every device now; misses are f
 - 2026.12.21.1445 (rebuild 59653f5): first-letter fallback in profileCsv (loose only, when no repeated value fits; filter on the derived pfx column in Workbench, substr/charAt/substring in rivals). Fixed: key rbns was used twice, so every 'shared-memory merge off' line in earlier reports was really #nospare; idle2 listed twice; same-answers check ignored blank columns; memory-only report no longer says fresh page.
 
 - 2026.12.21.1515: rebuild 9cd9b79 (faster first summary by text key, faster first-letter add column), first-page arm rbfb (#nofirstb-wkkcwarm) on desktops with 8 or fewer threads. Page otherwise as 2026.12.21.1445.
+
+- 2026.12.21.1740: rebuild da5c144; arm rbfb now #nofirstb-wkkcwarm-nocutq-nofp-nopile (older ways).
