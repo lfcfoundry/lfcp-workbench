@@ -119,6 +119,7 @@ async function small(url) {
   const pv = []; for (let i = 0; i < 3000; i++) pv.push('en ' + (i % 50 === 0 ? '"Foo_' + i + '"_Bar' : i % 70 === 0 ? '"Stray_' + i : 'Page_' + i) + ' ' + (i % 900) + ' ' + (i % 7));
   const sv = ['project title views bytes']; for (let i = 0; i < 4000; i++) sv.push('en ' + (i % 40 === 0 ? '"Foo_' + i : i % 55 === 0 ? 'Bar_' + i + '"' : 'Page_' + i) + ' ' + (i % 900) + ' ' + (i % 7)); sv.splice(2000, 0, 'en Short', '');
   const ws = ['Zoë', '日本語', '😀 smile', 'abc', '', 'éclair', 'x'], dl = ['id,title']; for (let i = 0; i < 400; i++) dl.push(i + ',' + ws[i % ws.length]);
+  const dt = ['id,title']; for (let i = 0; i < 6000; i++) dt.push(i + ',' + (ws[i % ws.length] && ws[i % ws.length] + ' ' + i));   // Dec 21: the same letters in a column kept as plain text (every cell different)
   const fw = ['id   name        score', '1    Ann Lee     10.5', '2    Bob         7', '3    Cy Young    8.25', '4    Di          9', '5    Ed Norton   6'].join('\n') + '\n';
   const dm = ['Order ID,Region name,Amount (USD)\r\n']; let dmTrue = 0; for (let i = 0; i < 6000; i++) { const a = i % 11 === 0 ? '' : i % 7 === 0 ? (i % 997) + '.5' : (i % 997) + '.' + String(i % 100).padStart(2, '0'); const rg = ['East', 'West', 'North'][i % 3]; if (rg === 'East' && a !== '' && +a >= 494.32) dmTrue++; dm.push(i + ',' + rg + ',' + a + '\r\n'); }   // Dec 19: 12.50 next to 12.5 kept the column as text and >= compared text (5,480 rows kept instead of 4,946)
   const mixed = ['id,name,score\r\n', ...plain]; mixed[4501] = '007,row 4500,0.25\r\n';
@@ -128,7 +129,7 @@ async function small(url) {
     ['weird', ['id,__proto__,1,"a""b",note\r\n1,x,2,y,"back\\slash"\r\n2,x,3,y,"tab\there"\r\n3,é,4,y,"😀   end"\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n'], 'weird.csv'],
     ['short1', ['a,b\r\n1,2\r\n3\r\n'], 'short.csv'], ['midShort', midShort, 'plainbad.csv'], ['mixed', mixed, 'mixed.csv'], ['decMix', dm, 'dec mix.csv'],
     ['views', [pv.join('\n') + '\n'], 'views.txt'], ['views2', [pv.join('\n') + '\nen Short 5\n'], 'views2.txt'], ['views3', [sv.join('\n') + '\n'], 'views3.txt'],
-    ['derive', [dl.join('\n') + '\n'], 'derive-bytes.csv'], ['fwGuess', [fw], 'fw.txt'], ['fwTyped', [fw], 'fw2.txt', { delimiter: 'fixed', widths: '5,12' }],
+    ['derive', [dl.join('\n') + '\n'], 'derive-bytes.csv'], ['deriveText', [dt.join('\n') + '\n'], 'derive-text.csv'], ['fwGuess', [fw], 'fw.txt'], ['fwTyped', [fw], 'fw2.txt', { delimiter: 'fixed', widths: '5,12' }],
     ['dbf', [F.dbfBytes], 'tiny.dbf'], ['dta', [F.dtaBytes], 'tiny.dta'], ['xls', [F.xlsBytes], 'tiny.xls'], ['xlsb', [F.xlbBytes], 'tiny.xlsb'], ['xlsm', [F.xlmBytes], 'tiny.xlsm'],
     ['pqBrotli', [F.pqbBytes], 'tiny-brotli.parquet'], ['arrowLz4', [F.arwBytes], 'tiny-nc.arrow'], ['arrowZstd', [F.zsBytes], 'zstd.arrows'], ['mostlyBad', [badRows.join('\r\n') + '\r\n'], 'bad.csv'],
   ];
@@ -136,13 +137,14 @@ async function small(url) {
     const r = await E.call(Object.assign({ type: 'import', file: new File(parts, name), delimiter: 'auto' }, opt || {}));
     if (r.type !== 'done') { A[k] = { type: r.type, message: r.message || '' }; continue; }
     const d = r.dataset; await E.call({ type: 'open', name: d.name });
-    if (k === 'derive') { await E.call({ type: 'derive', source: 'title', fn: 'first', name: 'f1' }); await E.call({ type: 'derive', source: 'title', fn: 'length', name: 'n1' }); }
+    if (k === 'derive' || k === 'deriveText') { await E.call({ type: 'derive', source: 'title', fn: 'first', name: 'f1' }); await E.call({ type: 'derive', source: 'title', fn: 'length', name: 'n1' }); }
     if (k === 'decMix') { const q = await E.call({ type: 'query', filters: { 'Region name': '=East', 'Amount (USD)': '>=494.32' }, sort: null }); A[k + 'Kept'] = { kept: q.count, want: dmTrue };
       await E.call({ type: 'query', filters: {}, sort: { col: 'Amount (USD)', dir: 'asc' } }); const sp = await E.call({ type: 'page', start: 3000, count: 5 }); const gq = await E.call({ type: 'groupby', key: 'Region name', aggs: [{ fn: 'avg', col: 'Amount (USD)' }, { fn: 'min', col: 'Amount (USD)' }, { fn: 'max', col: 'Amount (USD)' }], filters: {} });
       A[k + 'Num'] = { sorted: sp.rows ? sp.rows.map((x) => x[2]).join(' ') : '(' + sp.message + ')', group: JSON.stringify(gq.rows || gq.message || null) }; }
     await E.call({ type: 'query', filters: {}, sort: null });
     const x = await E.call({ type: 'export', delim: ',', bom: false });
     A[k] = { type: 'done', rows: d.rows, cols: d.columns.map((c) => c.name + ':' + c.type).join(','), csv: x.blob ? await x.blob.text() : '(' + x.message + ')' };
+    if (k === 'deriveText') { const pg = await E.call({ type: 'page', start: 0, count: 400 }); A[k].firstLen = pg.rows ? pg.rows.every((row, i) => { const t = ws[i % ws.length] && ws[i % ws.length] + ' ' + i; return String(row[2] ?? '') === ([...t][0] || '') && String(row[3]) === String(t.length); }) : false; }
     if (k === 'derive') { const pg = await E.call({ type: 'page', start: 0, count: 400 }); A[k].firstLen = pg.rows ? pg.rows.every((row, i) => { const t = ws[i % ws.length]; return String(row[2] ?? '') === ([...t][0] || '') && String(row[3]) === String(t.length); }) : false; }
   }
   { const id = E.next(), p = E.call({ type: 'import', file: messy(), delimiter: ',' }); E.post({ type: 'cancel', id }); const c = await p; A.cancel = { type: c.type }; }
@@ -158,6 +160,7 @@ const SMALL = {   // what a user must see for each file (the app's own self-test
   views: ['space-separated rows with quote marks in the titles import every row', (a) => a.rows === 2999],
   views2: ['the same list with a short row at the end imports', (a) => a.rows === 3000],
   views3: ['a big space-separated list with plain quote marks, a short row and a blank line is read as it is', (a) => a.rows === 4001 && a.csv.includes('Foo_0') && a.csv.includes('Bar_55')],
+  deriveText: ['first letter and length are right when every cell is different', (a) => a.firstLen === true, 1],
   derive: ['first letter and length are right for accents, CJK and emoji', (a) => a.firstLen === true, 1],   // the first letter of an emoji is the whole emoji (the current engine gives half of it)
   fwGuess: ['fixed-width text is guessed', (a) => a.rows === 5],
   fwTyped: ['typed widths with Delimiter set to Fixed width', (a) => a.rows === 5],

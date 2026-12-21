@@ -1141,9 +1141,23 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
   return { keys: [...map.keys()], flat, W };
 }
 const TEXT_DERIVE = ['upper', 'lower', 'trim', 'first'];   /* these give text; the rest give numbers */
+/* (Dec 21) first letter straight from the cell's stored bytes: no text is made per row. A row that starts with a non-English character takes the old way (whole characters, same result).
+   Before, 1.0M rows of names cost each helper 130-175 ms in WebKitGTK on a real computer. #nofirstb = the old way for every row */
+const FIRSTB = !/nofirstb/.test(location.hash);
+function firstBytes(b, off, n, out, start, end, slow) { let L = 0; for (let r = 0; r < n; r++) { start[r] = L; const s = off[r]; if (off[r + 1] > s) { const x = b[s]; if (x < 128) out[L++] = x; else { const v = slow(r); for (let i = 0; i < v.length; i++) out[L++] = v[i]; } } end[r] = L; } return L; }
+function firstCodes(codes, fb, fo, n, out, start, end) { let L = 0; for (let r = 0; r < n; r++) { start[r] = L; const k = codes[r], e = fo[k + 1]; for (let i = fo[k]; i < e; i++) out[L++] = fb[i]; end[r] = L; } return L; }
+function firstCol(raw, c, one, enc) {   // null = this column is not kept as plain text cells
+  const x = raw.cols[c], p = raw.plan[c], n = raw.n; if (c >= raw.plan.length || !p || !x) return null; const start = new Int32Array(n), end = new Int32Array(n), out = new Uint8Array(n * 4); let L;
+  if (p.kind === 'text' && x.off && x.bytes) L = firstBytes(x.bytes, x.off, n, out, start, end, (r) => enc.encode(one(RbParse.cellText(raw, raw.plan, c, r))));
+  else if (p.kind === 'dict' && x.codes && x.dict) { const D = x.dict, m = D.off.length - 1, fb = new Uint8Array(m * 4), fo = new Int32Array(m + 1), e0 = new Int32Array(m), st = new Int32Array(m); firstBytes(D.bytes, D.off, m, fb, st, e0, (k) => enc.encode(one(utf.decode(D.bytes.subarray(D.off[k], D.off[k + 1]))))); for (let k = 0; k < m; k++) fo[k + 1] = e0[k]; L = firstCodes(x.codes, fb, fo, n, out, start, end); }
+  else return null;
+  return { bytes: out.slice(0, L), start, end };
+}
 function deriveText(src, fn, name) {   // a text column from the source cell's text (exactly as the file has it), kept as one byte buffer per shard
   const c = colIdx(src); headers.push(name); plan.push({ kind: 'text', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const TF = self.__deriveText, enc = new TextEncoder();
-  for (const sh of qshards.values()) { shardEp(); const raw = shards.get(sh.id), n = sh.n, memo = new Map(), parts = [], start = new Int32Array(n), end = new Int32Array(n); let L = 0;
+  const one = (t) => { let v = TF(fn, t); if (v.length === 1 && v.charCodeAt(0) >= 0xd800 && v.charCodeAt(0) < 0xdc00) v = String.fromCodePoint(t.codePointAt(0)); return v; };
+  for (const sh of qshards.values()) { shardEp(); const fc = fn === 'first' && FIRSTB ? firstCol(shards.get(sh.id), c, one, enc) : null; if (fc) { const raw = shards.get(sh.id); sh.kind.push('text'); sh.cols.push(fc); raw.kind.push('text'); raw.cols.push(fc); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); continue; }
+    const raw = shards.get(sh.id), n = sh.n, memo = new Map(), parts = [], start = new Int32Array(n), end = new Int32Array(n); let L = 0;
     for (let r = 0; r < n; r++) { const t = c < raw.plan.length ? RbParse.cellText(raw, raw.plan, c, r) : derivedText(raw, c, r); let v = memo.get(t); if (v === undefined) { v = TF(fn, t); if (fn === 'first' && v.length === 1 && v.charCodeAt(0) >= 0xd800 && v.charCodeAt(0) < 0xdc00) v = String.fromCodePoint(t.codePointAt(0)); if (memo.size < 100000) memo.set(t, v); }   /* first letter: a whole character (an emoji is two UTF-16 units; half of one cannot be stored as UTF-8) */ parts.push(v); start[r] = L; L += v.length; end[r] = L; }
     const joined = parts.join(''), bytes = enc.encode(joined); let col;
     if (bytes.length === joined.length) col = { bytes, start, end };   // plain ASCII: character and byte positions agree
