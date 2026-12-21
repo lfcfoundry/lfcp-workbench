@@ -432,13 +432,21 @@ async function readInto(file, b0, end) {
   try { const rd = file.slice(b0, end).stream().getReader({ mode: 'byob' }); let off = 0; while (off < n) { const { done, value } = await rd.read(new Uint8Array(ab, off, n - off)); if (done) { ab = value ? value.buffer : ab; break; } ab = value.buffer; off += value.byteLength; } RDB[k] = ab; return new Uint8Array(ab, 0, off); }
   catch (e) { RDB = false; return new Uint8Array(await file.slice(b0, end).arrayBuffer()); }
 }
+/* (Dec 21) is a cut inside a quoted cell? Files with line breaks inside quotes (NYC collisions: one in every row) were read whole, found cut wrong, and read whole again. Now the next few rows after the cut are tried
+   both ways: the way that gives the header's number of columns is taken. Both helpers at a cut look at the same 64 KB, so they agree; the coordinator still checks every cut by counting quotes, and reads again if one is wrong.
+   #nocutq = the old way */
+const CUTQ = !/nocutq/.test(location.hash);
+function cutFits(b, i, q, lim, nc) { for (; i < lim; i++) { const c = b[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) break; } i++; let rows = 0, d = 0; q = 0;
+  for (; i < lim; i++) { const c = b[i]; if (c === 34) q ^= 1; else if (q) continue; else if (c === delim) d++; else if (c === 10) { if (d !== nc - 1) return false; d = 0; if (++rows === 4) return true; } }
+  return rows > 0 && !q; }
+function cutState(b, i) { const nc = headers.length; if (!CUTQ || nc < 2) return -1; const lim = Math.min(b.length, i + 65536); return cutFits(b, i, 0, lim, nc) ? 0 : cutFits(b, i, 1, lim, nc) ? 1 : -1; }   /* -1: neither way fits (uneven rows, stray quotes): the first line break, as before */
 async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state at b0 and b1 when known: cuts go to the first line end outside quotes */   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
   const pad = 65536; const end = Math.min(file.size, b1 + pad);
   const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : new Uint8Array(await file.slice(b0, end).arrayBuffer());
   const lineEnd = (i, q) => { for (; i < buf.length; i++) { const c = buf[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) return i + 1; } return buf.length; };
   if (q0 != null) { const s = first ? 0 : lineEnd(0, q0), e = b1 >= file.size ? buf.length : lineEnd(Math.min(buf.length, b1 - b0), q1); return { buf, s, e, qh: 0, qb: 0 }; }
-  let s = 0; if (!first) { while (s < buf.length && buf[s] !== 10) s++; s++; }
-  let e = b1 - b0; if (e >= buf.length) e = buf.length; else { while (e < buf.length && buf[e] !== 10) e++; if (e < buf.length) e++; }
+  const cutAt = (i) => { const q = cutState(buf, i); if (q >= 0) return lineEnd(i, q); while (i < buf.length && buf[i] !== 10) i++; return i + 1; };
+  const s = first ? 0 : cutAt(0); let e = b1 - b0; e = e >= buf.length ? buf.length : Math.min(buf.length, cutAt(e));
   if (b1 >= file.size) e = buf.length;
   const qp = quoteParity(buf, s, Math.min(buf.length, b1 - b0));   /* quote parity: lets the coordinator see a cut that fell inside a quoted cell */
   return { buf, s, e, qh: qp >> 1, qb: qp & 1 };
