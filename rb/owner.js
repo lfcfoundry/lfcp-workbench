@@ -766,7 +766,7 @@ function warmFilter() { if (!/norswarm0/.test(location.hash)) setTimeout(rsWarm,
   if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
   const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
   const steps = []; if (WFILT && !/nowfwarm/.test(location.hash)) steps.push(() => wWarm());
-  let left = +((/fwn=(\d+)/.exec(location.hash) || [0, RD_WK ? 0 : 1e9])[1]);   /* WebKitGTK practises the filter on made-up rows only: going over every real piece held up the first summary (#fwn=N = that many pieces) */
+  let left = +((/fwn=(\d+)/.exec(location.hash) || [0, RD_WK ? 1 : 1e9])[1]);   /* WebKitGTK practises the filter on one real piece: going over every piece held up the first summary, none made the e-commerce filter slower (#fwn=N = that many pieces) */
   for (const sh of qshards.values()) if (left-- > 0) steps.push(() => { const raw = shards.get(sh.id); if (!raw || raw.lz) return; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); });
   /* Dec 17: one piece per task, so a user step that arrives meanwhile starts at once (WebKitGTK: the whole warm-up was one 13-19 ms block that held the first summary on one helper); #oldfwarm = one block */
   if (/oldfwarm/.test(location.hash)) { for (const s of steps) { if (busy) { fWarm = false; return; } s(); } return; }
