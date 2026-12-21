@@ -18,12 +18,15 @@ EXPORT("kmerge") u32 kmerge(const u8* KB, const i32* KO, const u32* KH, const do
 static const u8* KBs; static const i32 *gAs, *gLs; static const double* CN;
 static int cmp(i32 x, i32 y) { double d = CN[y] - CN[x]; if (d > 0) return 1; if (d < 0) return -1; const u8* a = KBs + gAs[x]; const u8* b = KBs + gAs[y]; i32 la = gLs[x], lb = gLs[y], m = la < lb ? la : lb;
   for (i32 i = 0; i < m; i++) { int e = (int)a[i] - (int)b[i]; if (e) return e; } return la - lb; }
+static unsigned long long be8(const u8* p) { unsigned long long x; __builtin_memcpy(&x, p, 8); return __builtin_bswap64(x); }
+static unsigned long long pre(i32 i) { return gLs[i] >= 8 ? be8(KBs + gAs[i]) : ~0ull; }   /* a short worst key: no quick reject */
 // cnt[i] = F[i*W], idx[i] = i, SUM = all counts; H = the first k groups in order (count high first, then bytes), returns how many
 EXPORT("ktop") u32 ktop(const u8* KB, const i32* gA, const i32* gL, const double* F, u32 n, u32 W, double* cnt, u32* idx, i32* H, u32 k) { SINK = wasm_i32x4_splat((int)n);
   double s = 0; for (u32 i = 0; i < n; i++) { double c = F[(unsigned long)i * W]; cnt[i] = c; idx[i] = i; s += c; } SUM = s;
-  KBs = KB; gAs = gA; gLs = gL; CN = cnt; u32 h = 0; if (k > n) k = n;
+  KBs = KB; gAs = gA; gLs = gL; CN = cnt; u32 h = 0; if (k > n) k = n; i32 wi = -1; double wc = 0; unsigned long long wp = 0;
   for (u32 i = 0; i < n; i++) {
     if (h < k) { u32 j = h++; H[j] = (i32)i; while (j > 0) { u32 p = (j - 1) >> 1; if (cmp(H[j], H[p]) <= 0) break; i32 t = H[j]; H[j] = H[p]; H[p] = t; j = p; } continue; }
+    if (H[0] != wi) { wi = H[0]; wc = cnt[wi]; wp = pre(wi); } if (cnt[i] < wc) continue; if (cnt[i] == wc && gLs[i] >= 8 && be8(KBs + gAs[i]) > wp) continue;   /* most keys lose on the first 8 bytes (Dec 21) */
     if (cmp((i32)i, H[0]) >= 0) continue; H[0] = (i32)i; u32 j = 0; for (;;) { u32 l = 2 * j + 1, r = l + 1, m = j; if (l < h && cmp(H[l], H[m]) > 0) m = l; if (r < h && cmp(H[r], H[m]) > 0) m = r; if (m == j) break; i32 t = H[j]; H[j] = H[m]; H[m] = t; j = m; } }
   // heap holds the k best with the worst on top: sort ascending by cmp (insertion sort is fine for k = 1000? use heap pops instead)
   for (u32 e = h; e > 1; e--) { i32 t = H[0]; H[0] = H[e - 1]; H[e - 1] = t; u32 j = 0, hh = e - 1; for (;;) { u32 l = 2 * j + 1, r = l + 1, m = j; if (l < hh && cmp(H[l], H[m]) > 0) m = l; if (r < hh && cmp(H[r], H[m]) > 0) m = r; if (m == j) break; i32 t2 = H[j]; H[j] = H[m]; H[m] = t2; j = m; } }
