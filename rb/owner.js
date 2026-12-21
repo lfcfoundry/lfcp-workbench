@@ -1402,6 +1402,7 @@ function gatherPart(pos, S, R, kinds) {   // the given rows of this owner, in th
 }
 let qLoad = null;   // the query modules load right after this owner's parse, so the first summarize does not wait for them (about 0.2 s)
 const loadQ = () => qLoad ||= Promise.all([import('../src/query/query.mjs'), import('../src/query/derive.mjs')]).then(([q, d]) => { self.__matches = q.matches; self.__deriveNum = (fn) => (s) => d.derive([s], 1, fn)[0]; self.__deriveText = (fn, s) => { const v = d.derive([s], 1, fn)[0]; return v == null ? '' : String(v); }; });
+if (!/noqearly/.test(location.hash)) loadQ().catch(() => { qLoad = null; });   /* Dec 21: these two files are fetched while the helper starts, not after its parse. On the owner's laptop (Firefox 163, tester 2026.12.21.1740) the first step that needed the helpers waited 70-130 ms for them (#noqearly = after the parse) */
 function memPart() {
   const seen = new Set(), o = { cols: 0, view: 0, packed: 0, raw: 0, sel: 0, other: 0 };
   const add = (k, v, d) => { if (!v || d > 4) return; if (ArrayBuffer.isView(v)) { if (!seen.has(v.buffer)) { seen.add(v.buffer); o[k] += v.buffer.byteLength; } return; } if (v instanceof ArrayBuffer) { if (!seen.has(v)) { seen.add(v); o[k] += v.byteLength; } return; } if (typeof v === 'object') for (const key of Object.keys(v)) { const ds = Object.getOwnPropertyDescriptor(v, key); if (ds && 'value' in ds) add(k, ds.value, d + 1); } };
