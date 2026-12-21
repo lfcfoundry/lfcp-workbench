@@ -510,10 +510,10 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && spareW) { spareW = false; idle = false; }   // the spare's warm-up stops at its next gap
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod);
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod);
     ST = { t0: performance.now(), tp: 0, curPlan: plan, noPrepack: m.noPrepack };
   } else if (m.t === 'parse' && m.lfc && m.lazy) {   // a saved LFCP file, lazily (#lazyopen): every shard holds only its row count and the plan until a step asks for a column (ensure)
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); warmed = true; const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const F = m.file;
       let go; const gate = new Promise((r) => { go = r; });   /* reads wait for the plan: the coordinator's read of block 0 (plan and first page) goes first */
@@ -536,7 +536,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     if (!/nolzbgq/.test(location.hash) && m.groups.reduce((a, x) => a + x.g.rows, 0) * (m.nOwners || 1) >= +((/lzbgmin=(\d+)/.exec(location.hash) || [])[1] || 100000)) { const Q = +((/lzbgq=(\d+)/.exec(location.hash) || [])[1] || 100), go = () => { if (opQ.length || opRun || !anyLazy()) return; const w = LASTQ + Q - performance.now(); if (w > 1 && !/lzbgnow/.test(location.hash)) return setTimeout(go, w); BGQ = true; lzBackground(); }; setTimeout(go, Q); }   /* waits until no step came for Q ms (steps taken one right after another never meet it) */   /* (Dec 12) files of 100,000+ rows (#lzbgmin=N): the blocks are read 150 ms after this helper's open (#lzbgq=MS) unless a step came first (it stops between columns). Smaller files skip it: Firefox health records (70k rows) sort was 20% slower with it */
     if (!/nogrow/.test(location.hash)) setTimeout(preGrow, 0);   /* a lazy open: room for the first summary is made now, while the first page shows (WebKitGTK spends 10-17 ms on each WebAssembly memory grow) */
   } else if (m.t === 'parse' && m.lfc) {   // a saved LFCP file: each owner reads its blocks (LfcPack.open reads only the footer; R.columns fetches one block) straight into shards
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); const t0 = performance.now(); let tr = 0, tp = 0;
     try {
       await LfcPack.init(); const R = await LfcPack.open(m.file); let next = m.groups.length ? R.columns(m.groups[0].g.blk, { text: 'bytes' }) : null;
       for (let k = 0; k < m.groups.length; k++) {
@@ -547,7 +547,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
     const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
     try {
@@ -594,7 +594,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'end') {
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp, at0: performance.timeOrigin + ST.t0, at1: performance.timeOrigin + performance.now(), born: performance.timeOrigin, boot: BOOTMS }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse') {
-    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
+    LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
     let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
@@ -766,7 +766,8 @@ function warmFilter() { if (!/norswarm0/.test(location.hash)) setTimeout(rsWarm,
   if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
   const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
   const steps = []; if (WFILT && !/nowfwarm/.test(location.hash)) steps.push(() => wWarm());
-  for (const sh of qshards.values()) steps.push(() => { const raw = shards.get(sh.id); if (!raw || raw.lz) return; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); });
+  let left = +((/fwn=(\d+)/.exec(location.hash) || [0, RD_WK ? 1 : 1e9])[1]);   /* WebKitGTK practises the filter on one real piece: going over every piece held up the first summary, none made the e-commerce filter slower (#fwn=N = that many pieces) */
+  for (const sh of qshards.values()) if (left-- > 0) steps.push(() => { const raw = shards.get(sh.id); if (!raw || raw.lz) return; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); });
   /* Dec 17: one piece per task, so a user step that arrives meanwhile starts at once (WebKitGTK: the whole warm-up was one 13-19 ms block that held the first summary on one helper); #oldfwarm = one block */
   if (/oldfwarm/.test(location.hash)) { for (const s of steps) { if (busy) { fWarm = false; return; } s(); } return; }
   const run = () => { if (busy) { fWarm = false; return; } const s = steps.shift(); if (!s) return; s(); if (steps.length) setTimeout(run, 0); }; run();
@@ -1356,8 +1357,10 @@ function rsortW(key, sid, row, sign) { const n = key.length, X = RSX || new WebA
   X.rsort(kp, sp, rp, n, sign, ap, bp, iap, ibp, cp); B = mem.buffer; key.set(new Float64Array(B, kp, n)); sid.set(new Int32Array(B, sp, n)); row.set(new Int32Array(B, rp, n)); if (RSDROP || need > 33554432) RSX = null; else RSX = X;   /* (Dec 17) Chromium keeps no WebAssembly memory is kept between sorts (the compiled code is): Chromium runs out of memory with many helpers each holding WebAssembly memories */
   return { K: key, S: sid, R: row, text: null }; }
 const RSPIECE = (RD_WK || !/rswwkonly/.test(location.hash)) && !/rswone/.test(location.hash);   /* Dec 18 (lead 8): every browser now; 8- and 16-thread desktops waited on the slowest of 7-12 helpers' one-block practice at the first summary (#rswwkonly = WebKitGTK only) */   /* Dec 18: WebKitGTK compiles the sort off the helper's thread and runs the practice sorts one per task, each only while no step waits (one 30-60 ms block right after an import made the first summary wait on helpers that had not practised at page load); #rswone = one block */
-const RSWN = +(/rswn=(\d+)/.exec(location.hash) || [0, RD_WK ? 128 : 8192])[1], RSWK = +(/rswk=(\d+)/.exec(location.hash) || [0, RD_WK ? 6 : 3])[1];
-function rsWarmStep(k) { if (k >= RSWK) return; if (busy || opQ.length) { setTimeout(() => rsWarmStep(k), 4); return; } try { const n = RSWN, key = Float64Array.from({ length: n }, (_, i) => ((i * 2654435761) % 100003) / 7 - 5000 + (i % 13 === 0 ? NaN : 0)); rsortW(key, new Int32Array(n), new Int32Array(n), k & 1 ? -1 : 1); if (GSORT) gsWarm(key, k & 1 ? -1 : 1); } catch (e) { return; } setTimeout(() => rsWarmStep(k + 1), 0); }
+const RSW2 = RD_WK || /Firefox\//.test((self.navigator && self.navigator.userAgent) || '');   /* WebKitGTK and Firefox */
+const RSWN = +(/rswn=(\d+)/.exec(location.hash) || [0, RSW2 ? 128 : 8192])[1], RSWK = +(/rswk=(\d+)/.exec(location.hash) || [0, RSW2 ? 6 : 3])[1];
+const RSEARLY = (RSW2 && !/norsearly/.test(location.hash)) || /rsearly/.test(location.hash.replace(/norsearly/g, '')); function rsEarly() { if (RSEARLY) rsWarm(); }   /* Dec 21: in WebKitGTK and Firefox the sort practice starts with the import and runs between its file pieces, so none is left for the first filter and sort (#norsearly = after the import; #rsearly turns it on elsewhere) */
+function rsWarmStep(k) { if (k >= RSWK) return; if (!RSEARLY && (busy || opQ.length)) { setTimeout(() => rsWarmStep(k), 4); return; } try { const n = RSWN, key = Float64Array.from({ length: n }, (_, i) => ((i * 2654435761) % 100003) / 7 - 5000 + (i % 13 === 0 ? NaN : 0)); rsortW(key, new Int32Array(n), new Int32Array(n), k & 1 ? -1 : 1); if (GSORT) gsWarm(key, k & 1 ? -1 : 1); } catch (e) { return; } setTimeout(() => rsWarmStep(k + 1), 0); }
 let RSWARM = false; function rsWarm() { if (!RSON || RSWARM || /norswarm/.test(location.hash)) return; RSWARM = true; if (RSPIECE) { (RSM ? Promise.resolve() : WebAssembly.compile(Uint8Array.from(atob(RS64), (c) => c.charCodeAt(0))).then((m) => { RSM ||= m; })).then(() => setTimeout(() => rsWarmStep(0), 0), () => {}); return; } try { for (let k = 0; k < 3; k++) { const n = 8192, key = Float64Array.from({ length: n }, (_, i) => ((i * 2654435761) % 100003) / 7 - 5000 + (i % 13 === 0 ? NaN : 0)); rsortW(key, new Int32Array(n), new Int32Array(n), k & 1 ? -1 : 1); if (GSORT) gsWarm(key, k & 1 ? -1 : 1); } } catch (e) {} }   /* (Dec 17) compile the WebAssembly sort and run it a few times on small made-up keys while the tab is quiet: WebKitGTK runs new WebAssembly code slowly at first (lead 5's filter warm-up found the same). #norswarm = no warm-up */
 function sortPartNum(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row). Whole numbers and dict codes read directly.
   const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = shards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
@@ -1399,6 +1402,7 @@ function gatherPart(pos, S, R, kinds) {   // the given rows of this owner, in th
 }
 let qLoad = null;   // the query modules load right after this owner's parse, so the first summarize does not wait for them (about 0.2 s)
 const loadQ = () => qLoad ||= Promise.all([import('../src/query/query.mjs'), import('../src/query/derive.mjs')]).then(([q, d]) => { self.__matches = q.matches; self.__deriveNum = (fn) => (s) => d.derive([s], 1, fn)[0]; self.__deriveText = (fn, s) => { const v = d.derive([s], 1, fn)[0]; return v == null ? '' : String(v); }; });
+if (!/noqearly/.test(location.hash)) loadQ().catch(() => { qLoad = null; });   /* Dec 21: these two files are fetched while the helper starts, not after its parse. On the owner's laptop (Firefox 163, tester 2026.12.21.1740) the first step that needed the helpers waited 70-130 ms for them (#noqearly = after the parse) */
 function memPart() {
   const seen = new Set(), o = { cols: 0, view: 0, packed: 0, raw: 0, sel: 0, other: 0 };
   const add = (k, v, d) => { if (!v || d > 4) return; if (ArrayBuffer.isView(v)) { if (!seen.has(v.buffer)) { seen.add(v.buffer); o[k] += v.buffer.byteLength; } return; } if (v instanceof ArrayBuffer) { if (!seen.has(v)) { seen.add(v); o[k] += v.byteLength; } return; } if (typeof v === 'object') for (const key of Object.keys(v)) { const ds = Object.getOwnPropertyDescriptor(v, key); if (ds && 'value' in ds) add(k, ds.value, d + 1); } };
