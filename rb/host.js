@@ -1,5 +1,5 @@
 /* Page side of the rebuild's helper start (see mkW in rb/worker.js). Firefox 158 can freeze a worker that starts its own helpers,
-   so the page starts them and hands each one the port the loading worker made for it. Use: RbHost.attach(new Worker('rb/worker.js')). */
+   so the page starts them and hands each one the port the loading worker made for it. Use: RbHost.attach(new Worker('rb/worker.js'), 'rb/worker.js'); the address is optional. */
 (function (g) {
   g.RbHost = { attach(worker, url) {
     const hs = new Map(), pre = [], ua = (g.navigator || {}).userAgent || '';
