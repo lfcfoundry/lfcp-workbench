@@ -666,16 +666,21 @@ function byteKeysMergeW(ps, TOPN) {
    stand side by side here: the first rows are the best of each list's best, and the full list is put together only when a later step needs it (summary Save). One thread joining 1.0M keys took about 100 ms here. #nopile = the old way.
    A helper that could not join hands its piles back (fail): then all of them go through the one-place join above. */
 const PILES = !/nopile/.test(location.hash);
+const PILEKEEP = /Firefox\//.test((self.navigator || {}).userAgent || '');   /* Firefox copies buffers on this path even when they are handed over, so there the lists stay here and are not sent back */
+function unpile(p) {   /* a pile part in the plain form the one-place joins read */
+  const n = p.n, kl = p.kl, kb = p.kb, ko = new Int32Array(n + 1), kh = new Int32Array(n); let a = 0; for (let g = 0; g < n; g++) { let h = 2166136261 | 0; const e = a + kl[g]; for (let i = a; i < e; i++) h = Math.imul(h ^ kb[i], 16777619); kh[g] = h; a = e; ko[g + 1] = a; }
+  return { kb, ko, kh, flat: p.flat || new Float64Array(n).fill(1), W: 1, cw: p.cw, n }; }
 async function pileJoin(ps) {
-  const np = ps[0].pl.length, js = await Promise.all(ps[0].pl.map((_, p) => { const L = ps.map((x) => x.pl[p]); return ask(p, { op: 'gjoin', L, top: 1000 }, L.flatMap((x) => [x.kb.buffer, x.ko.buffer, x.kh.buffer, x.flat.buffer])); }));
-  if (js.some((j) => j.fail)) return { flat: js.flatMap((j) => j.L) };
+  const np = ps[0].pl.length, LS = ps[0].pl.map((_, p) => ps.map((x) => x.pl[p]));
+  const js = await Promise.all(LS.map((L, p) => ask(p, { op: 'gjoin', L, top: 1000, keep: PILEKEEP ? 1 : 0 }, PILEKEEP ? [] : L.flatMap((x) => (x.flat ? [x.kb.buffer, x.kl.buffer, x.flat.buffer] : [x.kb.buffer, x.kl.buffer])))));
+  js.forEach((j, p) => { if (!j.L) j.L = LS[p]; }); if (js.some((j) => j.fail)) return { flat: js.flatMap((j) => j.L.map(unpile)) };
   const base = []; let n = 0, sum = 0; for (const j of js) { base.push(n); n += j.n; sum += j.sum; }
-  const at = (i) => { let p = np - 1; while (base[p] > i) p--; return p; }, dec = new TextDecoder(), cache = new Map();
-  const keyAt = (i) => { let t = cache.get(i); if (t === undefined) { const p = at(i), j = js[p], x = i - base[p], L = j.L[j.gp[x]], g = j.gg[x]; t = dec.decode(L.kb.subarray(L.ko[g], L.ko[g + 1])); if (cache.size < 100000) cache.set(i, t); } return t; };
-  const cntAt = (i) => { const p = at(i), x = i - base[p]; return js[p].cnt.subarray(x, x + 1); };
-  const T = []; js.forEach((j, p) => { for (const x of j.top) T.push([cntAt(base[p] + x)[0], keyAt(base[p] + x), base[p] + x]); }); T.sort((a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : 1));   /* plain ASCII keys, all different: text order is byte order */
-  const order = () => { const S = { ps: [], gp: new Int32Array(n), gg: new Int32Array(n) }, cnt = new Float64Array(n), idx = new Uint32Array(n); js.forEach((j, p) => { const b = base[p], q = S.ps.length; S.ps.push(...j.L); S.gg.set(j.gg, b); cnt.set(j.cnt, b); for (let i = 0; i < j.n; i++) S.gp[b + i] = j.gp[i] + q; }); for (let i = 0; i < n; i++) idx[i] = i; return Array.from(idx).sort((a, b) => bkCmp(S, cnt, a, b)); };
-  return { pj: { lz: 1, W1: 1, n, sum, keyAt, cntAt, order, top: T.slice(0, 1000).map((t) => t[2]) } };
+  const T = []; js.forEach((j, p) => { for (let q = 0; q < j.top.length; q++) T.push([j.topC[q], j.topK[q], base[p] + j.top[q]]); }); T.sort((a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : 1));   /* plain ASCII keys, all different: text order is byte order */
+  const top = T.slice(0, 1000), quick = new Map(top.map((t) => [t[2], t])); let S = null;
+  const full = () => { if (S) return S; const gp = new Int32Array(n), gg = new Int32Array(n), cnt = new Float64Array(n), P = []; js.forEach((j, p) => { let b = base[p]; const q = P.length; for (const x of j.L) P.push(unpile(x)); if (j.seq) for (let k = 0; k < j.L.length; k++) { const x = P[q + k]; for (let i = 0; i < x.n; i++, b++) { gp[b] = q + k; gg[b] = i; cnt[b] = x.flat[i]; } } else { gg.set(j.gg, b); cnt.set(j.cnt, b); for (let i = 0; i < j.n; i++) gp[b + i] = j.gp[i] + q; } }); return (S = { ps: P, gp, gg, cnt }); };
+  const dec = new TextDecoder(), keyAt = (i) => { const t = quick.get(i); if (t) return t[1]; const s = full(), p = s.ps[s.gp[i]], g = s.gg[i]; return dec.decode(p.kb.subarray(p.ko[g], p.ko[g + 1])); }, cntAt = (i) => { const t = quick.get(i); return t ? [t[0]] : full().cnt.subarray(i, i + 1); };
+  const order = () => { const s = full(), idx = new Uint32Array(n); for (let i = 0; i < n; i++) idx[i] = i; return Array.from(idx).sort((a, b) => bkCmp(s, s.cnt, a, b)); };
+  return { pj: { W1: 1, n, sum, keyAt, cntAt, order, top: top.map((t) => t[2]) } };
 }
 function byteKeysMerge(ps) {
   const W = ps[0].W; let tot = 0; for (const p of ps) tot += p.n; let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
@@ -706,7 +711,7 @@ async function doGroup(m) {
   const qc = !lp && !op1 && !m.key2 && !m.practice && !(out && out.length) && !usesDerived && aggs.length && aggs.every((a) => a.fn === 'count') ? await lcGroup(headers.indexOf(m.key), aggs.length) : null;   /* Dec 17: a plain count by one label column comes from the label counts the helpers sent while reading (labIn), with no round trip to the helpers (WebKitGTK: the first summary waited ~20 ms on the slowest helper); #nolcsum = ask the helpers */
   const tA = performance.now(), hr = [], HD = [];   /* timing only (no behavior change): when each helper's part came back, and the merge after, so a device run shows where a slow summary waits */
   let ps = lp || op1 ? [] : qc ? [qc] : await Promise.all(owners.map((w, o) => ask(o, { op: 'group', key: m.key, key2: m.key2 || undefined, aggs, filters: out, np: PILES && KMX && !m.practice ? owners.length : 0, at: performance.timeOrigin + performance.now() }).then((p) => { hr[o] = Math.round(performance.now() - tA); if (p && p.dt) HD[o] = p.dt; GL[o] = p.two ? [p.n1.map((t) => lab(C1, t)), p.n2.map((t) => lab(C2, t))] : null; return p; }))); const tM = performance.now(); const map = new Map(); let PJ = null;
-  if (ps.some((p) => p.pl)) { if (ps.length > 1 && ps.length === ps[0].pl?.length && ps.every((p) => p.pl)) { const j = await pileJoin(ps); if (j.pj) { PJ = j.pj; ps = []; } else ps = j.flat; } else ps = ps.flatMap((p) => p.pl || [p]); }
+  if (ps.some((p) => p.pl)) { if (ps.length > 1 && ps.length === ps[0].pl?.length && ps.every((p) => p.pl)) { const j = await pileJoin(ps); if (j.pj) { PJ = j.pj; ps = []; } else ps = j.flat; } else ps = ps.flatMap((p) => (p.pl ? p.pl.map(unpile) : [p])); }
   if (!m.key2 && ps.some((p) => p.two) && !ps.every((p) => p.two)) ps.forEach((p, pi) => { if (p.two) { ps[pi] = { keys: Array.from(p.a1, (i) => p.n1[i]), flat: p.flat, W: p.W }; GL[pi] = null; } });   // one key, some owners answered with texts: all go the text way
   const at2 = new Map(), at1 = new Map(), K2 = []; let F2 = null; const PDc = aggs.map((a) => (a.fn === 'sum' || a.fn === 'avg' ? decP(plan[headers.indexOf(a.col)]) : 0));   // two keys: owners send label lists and pair numbers; texts are joined once per group here
   const NC2 = C2.size, tab = !lp && ps.some((p) => p.two) && C1.size * NC2 <= 1 << 22 ? new Int32Array(C1.size * NC2).fill(-1) : null;   // labels first: then pairs merge through one table

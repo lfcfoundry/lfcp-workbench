@@ -29,14 +29,26 @@ EXPORT("kout") u32 kout(const u8* B, const i32* fA, const i32* fL, const double*
 EXPORT("khi") u32 khi(void) { return HI; }
 
 /* (Dec 21) a big answer goes out in np piles by hash, one for each helper, which then joins that pile from all helpers: the piles share no key, so the coordinator only picks the best rows.
-   kb = all piles' bytes, ko = offsets inside each pile (each pile has its own extra end slot), gs/bs[p] = first group / byte of pile p (np + 1 values) */
-EXPORT("kpile") u32 kpile(const u8* B, const i32* fA, const i32* fL, const u32* fH, const double* cnt, u32 Gn, u32 np, u8* kb, i32* ko, u32* kh, double* flat, u32* gs, u32* bs) { SINK = wasm_i32x4_splat((int)Gn);
-  u32 ng[65], nb[65]; for (u32 p = 0; p <= np; p++) ng[p] = nb[p] = 0;
+   Kept small, because Firefox copies what helpers send each other (3 ms a megabyte): key bytes (kb), key lengths as one byte (kl), counts (flat) only when some count is above 1. gs/bs[p] = first group / byte of pile p (np + 1 values).
+   Returns 0 = done, all counts are 1 (no flat); 1 = done, with flat; 2 = a key is over 255 bytes: nothing written, the caller sends the plain answer */
+EXPORT("kpile") u32 kpile(const u8* B, const i32* fA, const i32* fL, const u32* fH, const double* cnt, u32 Gn, u32 np, u8* kb, u8* kl, double* flat, u32* gs, u32* bs) { SINK = wasm_i32x4_splat((int)Gn);
+  u32 ng[65], nb[65], big = 0, many = 0; for (u32 p = 0; p <= np; p++) ng[p] = nb[p] = 0;
 #define PILE(h) ((((h) * 2654435769u) >> 16) * np >> 16)
-  for (u32 g = 0; g < Gn; g++) { u32 p = PILE(fH[g]); ng[p]++; nb[p] += (u32)fL[g]; }
+  for (u32 g = 0; g < Gn; g++) { u32 p = PILE(fH[g]); ng[p]++; nb[p] += (u32)fL[g]; big |= (u32)fL[g]; many |= cnt[g] != 1; }
+  if (big > 255) return 2;
   u32 a = 0, b = 0; for (u32 p = 0; p <= np; p++) { gs[p] = a; bs[p] = b; u32 x = ng[p], y = nb[p]; ng[p] = a; nb[p] = b; a += x; b += y; }
-  for (u32 g = 0; g < Gn; g++) { u32 p = PILE(fH[g]), i = ng[p]++, o = nb[p]; ko[i + p] = (i32)(o - bs[p]); kh[i] = fH[g]; flat[i] = cnt[g]; __builtin_memcpy(kb + o, B + fA[g], (unsigned long)fL[g]); nb[p] = o + (u32)fL[g]; }
-  for (u32 p = 0; p < np; p++) ko[gs[p + 1] + p] = (i32)(bs[p + 1] - bs[p]);
-  return b;
+  for (u32 g = 0; g < Gn; g++) { u32 p = PILE(fH[g]), i = ng[p]++, o = nb[p], L = (u32)fL[g]; kl[i] = (u8)L; if (many) flat[i] = cnt[g]; __builtin_memcpy(kb + o, B + fA[g], L); nb[p] = o + L; }
+  return many;
 }
 #include "kmerge.c"
+/* one helper's part of a pile into the joined list (as kmerge, from the small form above; FL = 0: every count is 1) */
+EXPORT("kjoin") u32 kjoin(const u8* KB, const u8* KL, const double* FL, u32 n, i32 base, u32 pi, i32* tab, u32 cap, i32* gA, i32* gL, u32* gH, i32* gp, i32* gg, double* F, u32 n0) { SINK = wasm_i32x4_splat((int)n);
+  u32 msk = cap - 1; N = n0; if (n0 == 0) __builtin_memset(tab, 255, (unsigned long)cap * 4);
+  i32 a = base; for (u32 g = 0; g < n; g++) { i32 L = KL[g]; const u8* q = KB + a; u32 h = 2166136261u; for (i32 i = 0; i < L; i++) h = (h ^ q[i]) * 16777619u; u32 s = h & msk; double c = FL ? FL[g] : 1;
+    for (;;) { i32 t = tab[s];
+      if (t < 0) { tab[s] = (i32)N; gA[N] = a; gL[N] = L; gH[N] = h; gp[N] = (i32)pi; gg[N] = (i32)g; F[N] = c; N++; break; }
+      if (gH[t] == h && gL[t] == L) { const u8* p = KB + gA[t]; i32 i = 0; while (i < L && p[i] == q[i]) i++; if (i == L) { F[t] += c; break; } }
+      s = (s + 1) & msk; }
+    a += L; }
+  return N;
+}
