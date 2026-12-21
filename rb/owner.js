@@ -1054,7 +1054,7 @@ function countTextW(list, kc, filters, W, tot, np) {
     let mk = 0; if (filters && filters.length) { const sh = qview(raw), mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); U8.set(mask, pM + at); mk = pM + at; }
     g = X.kcount(pB, pS + at * 4, pE + at * 4, mk, m, base, pT, cap, pA, pL, pH, pC, g); base += rx.bytes.length; at += m; }
   if (X.khi() & 0x80) return null;   /* text beyond plain ASCII: the plain loops (they decode and join such keys) */
-  if (np > 1 && np <= 64 && g > 32768) {   /* very many different keys: in piles by hash, one for each helper (Dec 21, see worker.js pileJoin) */
+  if (np > 1 && np <= 64 && g > 100000) {   /* at 50,000 keys a helper (collisions table) it gave nothing */   /* very many different keys: in piles by hash, one for each helper (Dec 21, see worker.js pileJoin) */
     const qK = al(p), qL = qK + nb, qF = al(qL + g), qG = qF + g * 8, qB = qG + (np + 1) * 4, end = qB + (np + 1) * 4 + 64; if (mem.buffer.byteLength < end) mem.grow(Math.ceil((end - mem.buffer.byteLength) / 65536));
     const many = X.kpile(pB, pA, pL, pH, pC, g, np, qK, qL, qF, qG, qB); if (many < 2) { const b = mem.buffer, gs = new Uint32Array(b, qG, np + 1), bs = new Uint32Array(b, qB, np + 1), pl = [];
       for (let i = 0; i < np; i++) { const g0 = gs[i], g1 = gs[i + 1]; pl.push({ kb: new Uint8Array(b.slice(qK + bs[i], qK + bs[i + 1])), kl: new Uint8Array(b.slice(qL + g0, qL + g1)), flat: many ? new Float64Array(b.slice(qF + g0 * 8, qF + g1 * 8)) : null, W: 1, cw: W, n: g1 - g0 }); }
