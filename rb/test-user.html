@@ -152,8 +152,8 @@ async function small(url) {
       const r = await E.call({ type: 'import', file: new File([L.join('\n') + '\n'], 'cuts-' + trick + '.csv'), delimiter: 'auto' }); if (r.type !== 'done') { res.push(r.message); continue; } await E.call({ type: 'open', name: r.dataset.name }); await E.call({ type: 'query', filters: {}, sort: null });
       const x = await E.call({ type: 'export', delim: ',', bom: false }), t = x.blob ? (await x.blob.text()).replace(/\r\n/g, '\n').trimEnd() : ''; res.push({ rows: r.dataset.rows === 90000, same: t === L.join('\n') }); }
     A.cuts = res; }
-  /* Dec 21: 480,000 rows with almost as many different text keys (joined by all helpers in piles): the first rows, the group count, the row count and the whole saved summary against a plain count made here. Run twice: some keys come back, then none */
-  { const res = []; for (const uniq of [false, true]) { const rows = ['key,n'], M = new Map(); for (let i = 0; i < 480000; i++) { const v = uniq ? i : i % 5 === 0 ? (i * 7) % 90001 : i, k = 'K' + (Math.imul(v, 2654435761) >>> 0).toString(36) + (v % 3 ? 'x'.repeat(v % 23) : ''); M.set(k, (M.get(k) || 0) + 1); rows.push(k + ',' + (i % 10)); }
+  /* Dec 21: 480,000 rows with almost as many different text keys (joined by all helpers in piles): the first rows, the group count, the row count and the whole saved summary against a plain count made here. Run three times: some keys come back, then none, then just one (the first row's key again in the last row) */
+  { const res = []; for (const uniq of [false, true, 'one']) { const rows = ['key,n'], M = new Map(); for (let i = 0; i < 480000; i++) { const v = uniq ? (uniq === 'one' && i === 479999 ? 0 : i) : i % 5 === 0 ? (i * 7) % 90001 : i, k = 'K' + (Math.imul(v, 2654435761) >>> 0).toString(36) + (v % 3 ? 'x'.repeat(v % 23) : ''); M.set(k, (M.get(k) || 0) + 1); rows.push(k + ',' + (i % 10)); }
       const r = await E.call({ type: 'import', file: new File([rows.join('\n') + '\n'], 'many-keys-' + uniq + '.csv'), delimiter: 'auto' }); if (r.type !== 'done') { res.push(r.message); continue; } await E.call({ type: 'open', name: r.dataset.name });
       const g = await E.call({ type: 'groupby', key: 'key', aggs: [{ fn: 'count' }], filters: {} }), want = [...M].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)), same = !!g.rows && g.rows.length === 1000 && g.rows.every((x, i) => x[0] === want[i][0] && String(x[1]) === String(want[i][1]));
       const sv = await E.call({ type: 'exportSummary' });
@@ -167,7 +167,7 @@ const SMALL = {   // what a user must see for each file (the app's own self-test
   short1: ['a file with one short row is tidied and imported', (a) => a.rows === 2],
   midShort: ['a short row in the middle of a long file is tidied and imported', (a) => a.rows === 6000],
   cuts: ['a big file with line breaks inside quotes in every row, also when those lines look like rows, comes back cell for cell', (a) => a.length === 2 && a.every((x) => x.rows && x.same)],
-  manyKeys: ['a summary with 400,000 different text keys matches a plain count: first rows, group count, rows used and the whole saved summary', (a) => a.length === 2 && a.every((x) => x.same && x.all && x.groups && x.used && x.filtered)],
+  manyKeys: ['a summary with 400,000 different text keys matches a plain count: first rows, group count, rows used and the whole saved summary', (a) => a.length === 3 && a.every((x) => x.same && x.all && x.groups && x.used && x.filtered)],
   decMixNum: ['sort and summaries on that column go by value, as in the current engine', (a) => /^\d/.test(a.sorted) && a.group.length > 20],
   decMixKept: ['a number filter (>=) on a column with 12.50 next to 12.5 and empty cells keeps the right rows', (a) => a.kept === a.want],
   mixed: ['a text-like cell ("007") in a number column keeps that column as text', (a) => a.rows === 6000 && a.csv.includes('\n007,row 4500,')],
