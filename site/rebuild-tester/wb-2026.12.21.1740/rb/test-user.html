@@ -147,6 +147,18 @@ async function small(url) {
     if (k === 'deriveText') { const pg = await E.call({ type: 'page', start: 0, count: 400 }); A[k].firstLen = pg.rows ? pg.rows.every((row, i) => { const t = ws[i % ws.length] && ws[i % ws.length] + ' ' + i; return String(row[2] ?? '') === ([...t][0] || '') && String(row[3]) === String(t.length); }) : false; }
     if (k === 'derive') { const pg = await E.call({ type: 'page', start: 0, count: 400 }); A[k].firstLen = pg.rows ? pg.rows.every((row, i) => { const t = ws[i % ws.length]; return String(row[2] ?? '') === ([...t][0] || '') && String(row[3]) === String(t.length); }) : false; }
   }
+  /* Dec 21: files cut into pieces where most cuts fall inside a quoted cell with line breaks; in the second file those cells hold lines that look like whole rows. Every cell must come back as written */
+  { const res = []; for (const trick of [false, true]) { const L = ['id,place,note']; for (let i = 0; i < 90000; i++) L.push(i + ',"' + (trick ? '\n7,8,9\n4,5,6\n1,2,3\n0,0,0\n5,5,5\n' + i : '\n,  \n(40.' + (i % 9973) + ', -74.' + (i % 7919) + ')') + '",' + (i % 3 ? 'note ' + (i % 1001) : ''));
+      const r = await E.call({ type: 'import', file: new File([L.join('\n') + '\n'], 'cuts-' + trick + '.csv'), delimiter: 'auto' }); if (r.type !== 'done') { res.push(r.message); continue; } await E.call({ type: 'open', name: r.dataset.name }); await E.call({ type: 'query', filters: {}, sort: null });
+      const x = await E.call({ type: 'export', delim: ',', bom: false }), t = x.blob ? (await x.blob.text()).replace(/\r\n/g, '\n').trimEnd() : ''; res.push({ rows: r.dataset.rows === 90000, same: t === L.join('\n') }); }
+    A.cuts = res; }
+  /* Dec 21: 480,000 rows with almost as many different text keys (joined by all helpers in piles): the first rows, the group count, the row count and the whole saved summary against a plain count made here. Run three times: some keys come back, then none, then just one (the first row's key again in the last row) */
+  { const res = []; for (const uniq of [false, true, 'one']) { const rows = ['key,n'], M = new Map(); for (let i = 0; i < 480000; i++) { const v = uniq ? (uniq === 'one' && i === 479999 ? 0 : i) : i % 5 === 0 ? (i * 7) % 90001 : i, k = 'K' + (Math.imul(v, 2654435761) >>> 0).toString(36) + (v % 3 ? 'x'.repeat(v % 23) : ''); M.set(k, (M.get(k) || 0) + 1); rows.push(k + ',' + (i % 10)); }
+      const r = await E.call({ type: 'import', file: new File([rows.join('\n') + '\n'], 'many-keys-' + uniq + '.csv'), delimiter: 'auto' }); if (r.type !== 'done') { res.push(r.message); continue; } await E.call({ type: 'open', name: r.dataset.name });
+      const g = await E.call({ type: 'groupby', key: 'key', aggs: [{ fn: 'count' }], filters: {} }), want = [...M].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)), same = !!g.rows && g.rows.length === 1000 && g.rows.every((x, i) => x[0] === want[i][0] && String(x[1]) === String(want[i][1]));
+      const sv = await E.call({ type: 'exportSummary' });
+      const f = await E.call({ type: 'groupby', key: 'key', aggs: [{ fn: 'count' }], filters: { n: '>=3' } }); await E.call({ type: 'open', name: sv.name }); await E.call({ type: 'query', filters: {}, sort: null }); const x = await E.call({ type: 'export', delim: ',', bom: false }), t = x.blob ? (await x.blob.text()).trim().split(/\r?\n/).slice(1) : ['(' + x.message + ')'], all = t.length === want.length && t.every((l, i) => l === want[i][0] + ',' + want[i][1]); res.push({ same, all, groups: g.groups === M.size, used: g.rowsUsed === 480000, filtered: f.rowsUsed === 336000 }); }
+    A.manyKeys = res; }
   { const id = E.next(), p = E.call({ type: 'import', file: messy(), delimiter: ',' }); E.post({ type: 'cancel', id }); const c = await p; A.cancel = { type: c.type }; }
   E.end(); return A;
 }
@@ -154,6 +166,8 @@ const SMALL = {   // what a user must see for each file (the app's own self-test
   weird: ['awkward text and column names are read back exactly', (a) => a.rows === 4 && a.csv === 'id,__proto__,1,"a""b",note\r\n1,x,2,y,back\\slash\r\n2,x,3,y,tab\there\r\n3,\u00e9,4,y,\ud83d\ude00 \u2028 end\r\n4,x,5,y,"quote "" and, comma\nnext line"\r\n', 1],   // exact text: the current engine loses the __proto__ column's cells
   short1: ['a file with one short row is tidied and imported', (a) => a.rows === 2],
   midShort: ['a short row in the middle of a long file is tidied and imported', (a) => a.rows === 6000],
+  cuts: ['a big file with line breaks inside quotes in every row, also when those lines look like rows, comes back cell for cell', (a) => a.length === 2 && a.every((x) => x.rows && x.same)],
+  manyKeys: ['a summary with 400,000 different text keys matches a plain count: first rows, group count, rows used and the whole saved summary', (a) => a.length === 3 && a.every((x) => x.same && x.all && x.groups && x.used && x.filtered)],
   decMixNum: ['sort and summaries on that column go by value, as in the current engine', (a) => /^\d/.test(a.sorted) && a.group.length > 20],
   decMixKept: ['a number filter (>=) on a column with 12.50 next to 12.5 and empty cells keeps the right rows', (a) => a.kept === a.want],
   mixed: ['a text-like cell ("007") in a number column keeps that column as text', (a) => a.rows === 6000 && a.csv.includes('\n007,row 4500,')],
