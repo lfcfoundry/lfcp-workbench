@@ -48,3 +48,5 @@ Findings: rebuild wins whole job in every cell on every device now; misses are f
 - 2026.12.21.1515: rebuild 9cd9b79 (faster first summary by text key, faster first-letter add column), first-page arm rbfb (#nofirstb-wkkcwarm) on desktops with 8 or fewer threads. Page otherwise as 2026.12.21.1445.
 
 - 2026.12.21.1740: rebuild da5c144; arm rbfb now #nofirstb-wkkcwarm-nocutq-nofp-nopile (older ways).
+
+- 2026.12.21.1840: rebuild b2b3cb4; arm rbqe (#noqearly) in first-page mode; rbat arm dropped on >8 threads.
