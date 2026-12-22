@@ -248,7 +248,7 @@ const RbSave = (() => {
     return o;
   }
   // {t:'saveView', sid, nb, plan:{pb,pos,sh,row}, names, kinds, ts, opts} on an owner: gather, send pieces, pack own batches
-  function ownerSave(m, shards, post, raw) { if (stopped.has(m.sid)) return Promise.resolve(); const GS = (performance.timeOrigin + performance.now()); job = { np: m.np || N, GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb, ahead: m.ahead }; parts = new Map();
+  function ownerSave(m, shards, post, raw) { if (stopped.has(m.sid)) return Promise.resolve(); const GS = (performance.timeOrigin + performance.now()); job = { np: m.np || N, GS, sid: m.sid, names: m.names, kinds: m.kinds, ts: m.ts, opts: m.opts, post, nb: m.nb, ahead: rushed.has(m.sid) ? 0 : m.ahead }; parts = new Map();
     const { pb, pos, sh, row } = m.plan, nc = m.names.length; wSave(sh.length); const CA = colArrays(shards, nc, raw); if (/zprof/.test(self.location.hash)) fetch('/post', { method: 'POST', body: JSON.stringify({ gprof: 2, me, colArraysMs: Math.round(performance.timeOrigin + performance.now() - GS), kinds: CA.map((C) => C.k).join('') }) });
     const one = (b) => { const a = pb[b], z = pb[b + 1]; const { piece, tr } = gatherPart(b, a, z, copyP(pos, a, z), sh, row, CA); const dst = b % job.np; if (m.dp && dports) dports[dst].postMessage(piece, tr); else if (dst === me) onPiece(piece); else ports[dst].postMessage(piece, tr); };
     if (NOROUND) { for (let b = 0; b < m.nb; b++) one(b); job.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === job.sid) onPiece(p);
@@ -256,11 +256,14 @@ const RbSave = (() => {
     // collect one round of batches (one per packing helper), then let this owner pack what is complete before collecting more: Save holds about a round of pieces, not the whole view
     // (30x taxi Chromium: memory Save adds 1.26 -> 0.78 GB with the compact-shard read; time level)
     const jb = job; jb.sent = 0;
-    return (async () => { const W = 2 * jb.np; for (let b = 0; b < m.nb; b++) { if (jb.ahead) await new Promise((r) => setTimeout(r, 0)); if (jb.stop) return; while (!NOWIN && !jb.stop && (jb.acks || 0) < b + 1 - W) await new Promise((r) => { jb.wake = r; }); if (jb.stop) return; one(b); if ((b + 1) % jb.np === 0 && b + 1 < m.nb) { await new Promise((r) => setTimeout(r, 0)); await packing; } }
+    return (async () => { const W = 2 * jb.np; for (let b = 0; b < m.nb; b++) { if (jb.ahead) await yieldNow(); if (jb.stop) return; while (!NOWIN && !jb.stop && (jb.acks || 0) < b + 1 - W) await new Promise((r) => { jb.wake = r; }); if (jb.stop) return; one(b); if ((b + 1) % jb.np === 0 && b + 1 < m.nb) { await new Promise((r) => setTimeout(r, 0)); await packing; } }
       jb.GE = (performance.timeOrigin + performance.now()); for (const p of early.splice(0)) if (p.sid === jb.sid) onPiece(p);
       let mine = 0; if (!m.dp) for (let b = me; b < m.nb; b += jb.np) mine++; jb.mine = mine; if (jb.stop) return; return new Promise((res) => { jb.done = res; if (!mine || jb.sent === mine) res(); }); })();   // resolves once this owner's own batches are packed and sent
   }
   const early = [];
+  /* a yield without the 4 ms a repeated setTimeout costs; and once Save is tapped (rushJob) the Save made ahead no longer yields */
+  let YC = null; const YQ = []; function yieldNow() { if (!YC) { YC = new MessageChannel(); YC.port1.onmessage = () => YQ.shift()(); } return new Promise((r) => { YQ.push(r); YC.port2.postMessage(0); }); }
+  const rushed = new Set(); function rushJob(sid) { rushed.add(sid); if (job && job.sid === sid) job.ahead = 0; }
   const stopped = new Set();   /* a stopped Save's pieces can still arrive from the other helpers */
   function stopJob(sid) { stopped.add(sid); for (let i = early.length; i--;) if (early[i].sid === sid) early.splice(i, 1); const j = job; if (!j || j.sid !== sid) return; j.stop = true; parts = new Map(); const w = j.wake; if (w) { j.wake = null; w(); } if (j.done) j.done(); }
   function onAck(sid) { if (!job || job.sid !== sid) return; job.acks = (job.acks || 0) + 1; const w = job.wake; if (w) { job.wake = null; w(); } }
@@ -305,6 +308,7 @@ const RbSave = (() => {
   function saveView(owners, order, n, colInfo, opts, onBlock, packers, ctl) { PACKQ = !!(opts && opts.tier === 'quick'); const sid = Math.random(), { nb, P } = plans(order, n, owners.length), np = packersFor(n, owners.length); let left = nb, dead = false;
     return new Promise((res, rej) => { if (!nb) return res(0);
       /* the Save made ahead stops when a step comes in (ctl.stop): helpers drop what they have not packed yet, and blocks still on their way are ignored */
+      if (ctl) ctl.rush = () => { if (!dead && left) owners.forEach((w) => w.postMessage({ t: 'svRush', sid })); };
       if (ctl) ctl.stop = () => { if (dead || left === 0) return; dead = true; owners.forEach((w) => { if (w.onmessage === w.__svOn) w.onmessage = w.__prevOn; }); owners.concat(packers || []).forEach((w) => w.postMessage({ t: 'svStop', sid })); rej(new Error('stopped')); };
       if (packers) packers.slice(0, np).forEach((w) => { w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { if (dead) return; onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); }; w.postMessage({ t: 'pkJob', sid, nb, np, names: colInfo.names, kinds: colInfo.kinds, ts: colInfo.ts, opts }); });
       owners.forEach((w, o) => { const prev = w.onmessage; w.onmessage = (e) => { const d = e.data; if (d && d.t === 'svPacked' && d.sid === sid) { if (dead) return; onBlock(d.b, d.r); if (--left === 0) { owners.forEach((x) => { x.onmessage = x.__prevOn; }); res(nb); } } else if (d && d.t === 'svError') rej(new Error(d.message)); else if (prev) prev(e); }; w.__prevOn = prev; w.__svOn = w.onmessage;
@@ -316,6 +320,6 @@ const RbSave = (() => {
     for (let a = 0; a < N; a++) for (let j = 0; j < P; j++) { const ch = new MessageChannel(); dp[a][j] = ch.port1; pk[j][a] = ch.port2; }
     owners.forEach((w, k) => w.postMessage({ t: 'svPorts', me: k, n: N, ports: pt[k], dports: P ? dp[k] : null }, pt[k].filter(Boolean).concat(dp[k])));
     for (let j = 0; j < P; j++) packers[j].postMessage({ t: 'svPorts', me: -1, n: N, ports: pk[j] }, pk[j]); }
-  return { stopJob, BATCH, tsTextCol, kindOf, ownerPorts, packerJob, ownerSave, warm, saveView, wirePorts, plans, gatherPart, assemble };
+  return { stopJob, rushJob, BATCH, tsTextCol, kindOf, ownerPorts, packerJob, ownerSave, warm, saveView, wirePorts, plans, gatherPart, assemble };
 })();
 if (typeof self !== 'undefined') self.RbSave = RbSave;
