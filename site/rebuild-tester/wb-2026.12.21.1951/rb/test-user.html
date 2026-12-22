@@ -16,7 +16,7 @@ const live = q.get('live') || '../app/worker.js', rebuild = q.get('rb') || 'work
 const SKIP = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 'tmark', 'imported']);
 
 function engine(url) {
-  const w = new Worker(url); if (self.RbHost && url === rebuild) RbHost.attach(w); let seq = 0; const wait = new Map(); const errs = [];
+  const w = new Worker(url); if (self.RbHost && url === rebuild) RbHost.attach(w, url); let seq = 0; const wait = new Map(); const errs = [];
   w.onerror = (e) => errs.push(e.message);
   w.onmessage = (e) => { const m = e.data || {}; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'cancelled') return; wait.delete(m.id); g.r(m); };
   const call = (m, ms = 120000) => new Promise((r) => { const id = 'u' + (++seq); const t = setTimeout(() => { wait.delete(id); r({ type: 'error', message: 'no answer in ' + ms / 1000 + ' s to ' + m.type }); }, ms); wait.set(id, { imp: m.type === 'import', r: (x) => { clearTimeout(t); r(x); } }); w.postMessage(Object.assign({ id }, m)); });
