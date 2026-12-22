@@ -1049,6 +1049,23 @@ function countWholeAll(kc, filters, W) {
   const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) { nk[g] = k + lo; flat[g * W] = cnt[k]; g++; } if (nn) { nk[g] = NaN; flat[g * W] = nn; }
   return { nk, flat, W, n: G };
 }
+/* Count by a date column (Dec 21): dates on whole days (held in ms) are counted as day numbers in one flat array, like whole numbers, and go to the coordinator as numbers; it writes the text
+   only for the groups it compares or shows. The text was written for every row here before (collisions by crash date, 150,000 rows: helpers 40-60 ms on the owner's machine, DuckDB 19 ms for
+   the whole step). Date-times, and any piece with a time of day, keep the old way. #notscnt = old way */
+const TSCNT = !/notscnt/.test(location.hash), DAYMS = 864e5;
+function dayRange(v, m, R) { let lo = R[0], hi = R[1]; for (let r = 0; r < m; r++) { const d = v[r] / DAYMS; if (d !== d) continue; if (d !== Math.floor(d)) return false; if (d < lo) lo = d; if (d > hi) hi = d; } R[0] = lo; R[1] = hi; return true; }
+function dayCount(v, m, lo, cnt, mask) { let nn = 0; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const d = v[r] / DAYMS; if (d !== d) nn++; else cnt[d - lo]++; } return nn; }
+function countDaysAll(kc, filters, W) {
+  const P0 = plan && plan[kc]; if (!TSCNT || !P0 || P0.kind !== 'date') return null;
+  const list = [...shards.values()]; if (!list.length || !list.every((r) => !r.lz && !r.cold && r.kind[kc] === 'ts' && r.cols[kc] instanceof Float64Array)) return null;
+  const R = CWR; R[0] = Infinity; R[1] = -Infinity; for (const raw of list) if (!dayRange(raw.cols[kc], raw.n, R)) return null; let lo = R[0], hi = R[1];
+  if (!(hi - lo < 4194304)) { if (lo !== Infinity) return null; lo = hi = 0; }
+  const cnt = new Float64Array(hi - lo + 1); let nn = 0;
+  for (const raw of list) { const m = raw.n; let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); } nn += dayCount(raw.cols[kc], m, lo, cnt, mask); }
+  let G = nn ? 1 : 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) G++;
+  const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) { nk[g] = k + lo; flat[g * W] = cnt[k]; g++; } if (nn) { nk[g] = NaN; flat[g * W] = nn; }
+  return { nk, flat, W, n: G, dd: P0.fmt };   /* dd: the keys are day numbers of a date column with this text format */
+}
 const KBYTES = !/nokbytes/.test(location.hash);
 /* (Dec 19) count by one text column in WebAssembly (rb/kcount.c, 1.2 KB, compiled when the helper starts): the same hash, groups and bytes as the plain loops below, but no cold
    JavaScript on the first summary (collisions, 150,000 different IDs: each helper 48-66 ms cold, 12-18 ms when the same code ran a second time). #nokcw = the plain loops */
@@ -1131,7 +1148,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
   const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly || (!/oldcnt/.test(location.hash) && !(filters && filters.length) && shards.size && [...shards.values()].every((r) => r.kind[kc] === 'dict'))) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; }   /* Dec 17: a count by one label column with no filter also uses the label numbers and the WebAssembly count pass (WebKitGTK e-commerce first summary helpers 6-12 vs 9-34 ms; same answers). Label keys only: other kinds never reach twoKeyLabels, whose first call costs WebKitGTK a few ms (taxi first summary 37.5-43 vs 32 ms); #oldcnt = old path */ const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
-  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4, null, self.__np) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
+  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4, null, self.__np) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) || countDaysAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }

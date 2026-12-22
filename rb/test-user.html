@@ -159,6 +159,14 @@ async function small(url) {
       const sv = await E.call({ type: 'exportSummary' });
       const f = await E.call({ type: 'groupby', key: 'key', aggs: [{ fn: 'count' }], filters: { n: '>=3' } }); await E.call({ type: 'open', name: sv.name }); await E.call({ type: 'query', filters: {}, sort: null }); const x = await E.call({ type: 'export', delim: ',', bom: false }), t = x.blob ? (await x.blob.text()).trim().split(/\r?\n/).slice(1) : ['(' + x.message + ')'], all = t.length === want.length && t.every((l, i) => l === want[i][0] + ',' + want[i][1]); res.push({ same, all, groups: g.groups === M.size, used: g.rowsUsed === 480000, filtered: f.rowsUsed === 336000 }); }
     A.manyKeys = res; }
+  /* Dec 21: a count by a date column (helpers count whole days as numbers; the coordinator writes the date text): first 1,000 groups in order, group count, rows used, also with a filter, against a plain count made here.
+     Four files: plain dates with some empty cells, dates written with a zero time (as in the collisions file), month-first dates (their text order is not their date order), and one with a single time of day (the old way) */
+  { const res = [], p2 = (n) => String(n).padStart(2, '0'); for (const kind of ['iso', 'isoT', 'us', 'time']) { const rows = ['day,n'], M = new Map(), N = 120000; for (let i = 0; i < N; i++) { const d = new Date(Date.UTC(2012, 0, 1) + (((i * 7919) % 3001) * (i % 7 ? 1 : 0) + (i % 5 === 0 ? i % 40 : 0)) * 864e5), Y = d.getUTCFullYear(), Mo = p2(d.getUTCMonth() + 1), D = p2(d.getUTCDate());
+        let k = kind === 'us' ? Mo + '/' + D + '/' + Y : Y + '-' + Mo + '-' + D + (kind === 'iso' ? '' : 'T00:00:00.000'); if (kind === 'iso' && i % 97 === 0) k = ''; if (kind === 'time' && i === 77777) k = k.slice(0, 10) + 'T13:45:10.000'; M.set(k, (M.get(k) || 0) + 1); rows.push(k + ',' + (i % 10)); }
+      const r = await E.call({ type: 'import', file: new File([rows.join('\n') + '\n'], 'date-keys-' + kind + '.csv'), delimiter: 'auto' }); if (r.type !== 'done') { res.push(r.message); continue; } await E.call({ type: 'open', name: r.dataset.name });
+      const g = await E.call({ type: 'groupby', key: 'day', aggs: [{ fn: 'count' }], filters: {} }), want = [...M].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)), same = !!g.rows && g.rows.length === 1000 && g.rows.every((x, i) => x[0] === want[i][0] && String(x[1]) === String(want[i][1]));
+      const f = await E.call({ type: 'groupby', key: 'day', aggs: [{ fn: 'count' }], filters: { n: '>=3' } }); res.push({ same, groups: g.groups === M.size, used: g.rowsUsed === N, filtered: f.rowsUsed === N * 0.7 }); }
+    A.dateKeys = res; }
   { const id = E.next(), p = E.call({ type: 'import', file: messy(), delimiter: ',' }); E.post({ type: 'cancel', id }); const c = await p; A.cancel = { type: c.type }; }
   E.end(); return A;
 }
@@ -168,6 +176,7 @@ const SMALL = {   // what a user must see for each file (the app's own self-test
   midShort: ['a short row in the middle of a long file is tidied and imported', (a) => a.rows === 6000],
   cuts: ['a big file with line breaks inside quotes in every row, also when those lines look like rows, comes back cell for cell', (a) => a.length === 2 && a.every((x) => x.rows && x.same)],
   manyKeys: ['a summary with 400,000 different text keys matches a plain count: first rows, group count, rows used and the whole saved summary', (a) => a.length === 3 && a.every((x) => x.same && x.all && x.groups && x.used && x.filtered)],
+  dateKeys: ['a count by a date column matches a plain count: first rows in order, group count and rows used, with and without a filter, for four ways of writing dates', (a) => a.length === 4 && a.every((x) => x.same && x.groups && x.used && x.filtered)],
   decMixNum: ['sort and summaries on that column go by value, as in the current engine', (a) => /^\d/.test(a.sorted) && a.group.length > 20],
   decMixKept: ['a number filter (>=) on a column with 12.50 next to 12.5 and empty cells keeps the right rows', (a) => a.kept === a.want],
   mixed: ['a text-like cell ("007") in a number column keeps that column as text', (a) => a.rows === 6000 && a.csv.includes('\n007,row 4500,')],
