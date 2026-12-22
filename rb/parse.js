@@ -118,20 +118,24 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
 }
 
 // Columns for LfcPack.packBlock (no copies for text, dict, numbers; date columns in ISO form go as typed timestamps, other date forms as text).
-function packCols(sh, plan, headers, tsNeg) {   // tsNeg: column numbers saved as dates in text even when ISO (a value before 1970 somewhere in the table: lfc-pack's time columns start at 1970)
+function packCols(sh, plan, headers, tsNeg) { const g = packColsGen(sh, plan, headers, tsNeg, 0); for (;;) { const x = g.next(); if (x.done) return x.value; } }
+// The same work with a stop every `step` rows of a long loop and after each column (step 0 = no stops), so quiet-time storing can let a tapped step go first.
+function* packColsGen(sh, plan, headers, tsNeg, step) {   // tsNeg: column numbers saved as dates in text even when ISO (a value before 1970 somewhere in the table: lfc-pack's time columns start at 1970)
   const o = Object.create(null), n = sh.n, enc = new TextEncoder();
   for (let c = 0; c < plan.length; c++) {
     const x = sh.cols[c], p = plan[c]; let v;
     if (p.kind === 'number') v = x;
-    else if (p.kind === 'whole') { if (!x.nullBits) v = x.v; else { v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; } }
+    else if (p.kind === 'whole') { if (!x.nullBits) v = x.v; else { v = new Float64Array(n); const D = step || n; for (let a = 0; a < n; a += D) { wholeNaN(v, x, a, Math.min(n, a + D)); if (step) yield; } } }
     else if (p.kind === 'dict') { const k = x.dict.off.length - 1; v = { kind: 'dict', labels: { bytes: x.dict.bytes, start: x.dict.off.subarray(0, k), end: x.dict.off.subarray(1) }, ids: x.codes }; }
     else if (p.kind === 'date' && !(tsNeg && tsNeg.has(c)) && (p.fmt & 15) === 2 && (p.fmt & 32) && !(p.fmt & 4096) && [0, 3, 6].includes((p.fmt >> 8) & 15)) { const fw = (p.fmt >> 8) & 15; v = { kind: 'ts', unit: 'ms', values: x, fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; }
-    else if (p.kind === 'date') { const parts = [], start = new Int32Array(n), end = new Int32Array(n), seen = new Map(); let len = 0; for (let r = 0; r < n; r++) { const k = x[r]; let at = seen.get(k); if (at === undefined) { const t = cellText(sh, plan, c, r); parts.push(t); at = [len, len + t.length]; len += t.length; seen.set(k, at); } start[r] = at[0]; end[r] = at[1]; } v = { bytes: enc.encode(parts.join('')), start, end }; }   // each distinct date is written once and rows point at it (same file bytes; e-commerce whole-table Save -20%)
+    else if (p.kind === 'date') { const parts = [], start = new Int32Array(n), end = new Int32Array(n), seen = new Map(); const D = step || n, st = { len: 0 }; for (let a = 0; a < n; a += D) { dateSpans(sh, plan, c, x, a, Math.min(n, a + D), parts, start, end, seen, st); if (step) yield; } v = { bytes: enc.encode(parts.join('')), start, end }; }   // each distinct date is written once and rows point at it (same file bytes; e-commerce whole-table Save -20%)
     else v = { bytes: x.bytes, start: x.off.subarray(0, n), end: x.off.subarray(1) };
-    o[headers[c]] = v;
+    o[headers[c]] = v; if (step) yield;
   }
   return o;
 }
+function wholeNaN(v, x, a, b) { for (let r = a; r < b; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; }
+function dateSpans(sh, plan, c, x, a, b, parts, start, end, seen, st) { for (let r = a; r < b; r++) { const k = x[r]; let at = seen.get(k); if (at === undefined) { const t = cellText(sh, plan, c, r); parts.push(t); at = [st.len, st.len + t.length]; st.len += t.length; seen.set(k, at); } start[r] = at[0]; end[r] = at[1]; } }
 // Widening after the fact: whole -> number needs no file bytes (exact), anything else needs the range parsed again.
 function dictToText(x, R) {   // label codes -> text { bytes, off(n+1) } (one new buffer for this column)
   const o = x.dict.off, B = x.dict.bytes, cd = x.codes; let L = 0, nulls = 0; for (let r = 0; r < R; r++) { const k = cd[r]; L += o[k + 1] - o[k]; }
@@ -196,5 +200,5 @@ function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, wi
     if (!fmt) throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return { kind: 'date', fmt };
   });
 }
-self.RbParse = { KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, widenInPlace, widest };
+self.RbParse = { KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, packColsGen, widenInPlace, widest };
 })();
