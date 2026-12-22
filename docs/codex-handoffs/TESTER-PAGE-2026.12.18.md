@@ -50,4 +50,4 @@ Findings: rebuild wins whole job in every cell on every device now; misses are f
 - 2026.12.21.1740: rebuild da5c144; arm rbfb now #nofirstb-wkkcwarm-nocutq-nofp-nopile (older ways).
 
 - 2026.12.21.1840: rebuild b2b3cb4; arm rbqe (#noqearly) in first-page mode; rbat arm dropped on >8 threads.
-- 2026.12.21.1918 (rebuild 40eac00): the page passes the worker address to RbHost.attach so Firefox helpers start with the main worker; one first-page arm in Firefox (#nopre) is the old way; the #noqearly arm is gone (confirmed on the owner's laptop).
+- 2026.12.21.1951 (rebuild 9c194ab, adds a Firefox #uqwarm arm): the page passes the worker address to RbHost.attach so Firefox helpers start with the main worker; one first-page arm in Firefox (#nopre) is the old way; the #noqearly arm is gone (confirmed on the owner's laptop).
