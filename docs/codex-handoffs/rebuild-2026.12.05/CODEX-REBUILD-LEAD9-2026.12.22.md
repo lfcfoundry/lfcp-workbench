@@ -40,12 +40,15 @@ Without pauses the whole job is within -16% to +5%.
 
 Losses that stand: Add Column after a pause on collisions and e-commerce in Chromium and Firefox; e-commerce first summary after a pause in Firefox and WebKitGTK; Firefox collisions reopen after a pause 8 -> 20. The packers use the threads the step wants on a 4-thread machine; machines with more threads have not been measured. The first summary after a pause still loses to live in 7 of 9 cases.
 
-Storing with nothing tapped ends later on taxi (6 runs): Chromium 3586 -> 3740 (+4%), Firefox 2737 -> 3200 (+17%), WebKitGTK 3083 -> 3669 (+19%). Import level. Stored files byte-identical, 9 of 9 (three tables, three browsers). Self-test 69/69, 69/69, 66/67 (the known import with no answer, below).
+Storing with nothing tapped ends later on taxi (6 runs): Chromium 3586 -> 3740 (+4%), Firefox 2737 -> 3200 (+17%), WebKitGTK 3083 -> 3669 (+19%). Import level. Stored files byte-identical, 9 of 9 (three tables, three browsers). Self-test 69/69, 69/69, 66/67 on 5077fc8 (the import with no answer, fixed below), 69/69/67 on 2452987.
 
-## Known problem, older than this change: a WebKitGTK import with no answer (blocks shipping)
-- The self-test fails about 1 WebKitGTK run in 8 with "no answer in 120 s to import", on different checks. Seen on the old build (60a1fb2) and on an early build of this change, so this change did not bring it in.
-- Loops of single imports do not show it: 354 with `hang.html`, 38 each with `cutloop.html`, on the old build.
-- Not proven: `rbFlush` waits up to 120 s for an earlier store that never settles. Two places in owner.js can leave a helper's packing paused for good: `svHold` is not released when a Save ends while another step runs (`--busy === 0` is false), and a second `pjHold` inside 0.1 s loses the first one's `busy--`.
+## Fixed: a WebKitGTK import that now and then never answered (older than this change)
+- Sign: the self-test failed about 1 WebKitGTK run in 8 with "no answer in 120 s to import", on 60a1fb2 too. In 6 of 24 runs a helper was stuck for 6 s or longer; most recovered before the 120 s limit.
+- Cause: not storing. The helper's own code arrived late (7.9 s and 120 s in two logged cases), at the moment a page timer ran. My reading: WebKitGTK passes a nested worker's scripts through the page's thread, and that thread sleeps through the delivery.
+- Fix (rb/worker.js, WebKitGTK only): while a request from the page has no answer, the worker posts an empty `{type:'nudge'}` to the page after 60 ms, then 120, 240 and every 500 ms. A page that uses rb/worker.js must ignore message types it does not know (app.js does). `#nonudge` = off.
+- Proof: 17 of 17 WebKitGTK self-tests clean, no helper later than 2.9 s (those are the test page's own busy moments). Self-test 69/69/67. Speed level: taxi import 702 -> 682 ms (20 runs), taxi whole job 983 -> 1006, collisions whole job 429 -> 433 (12 runs).
+- Did not help: asking the helper itself to answer (it stuck again, run 8 of 9).
+- Seen while reading, not fixed and not shown to matter: `svHold` in owner.js is not released when a Save ends while another step runs, and a second `pjHold` inside 0.1 s loses the first one's `busy--`. Either would pause that helper's storing for good.
 
 ## How to race it
 - Race page with a pause before every step: `rp.html ...&prewait=1500&thinkall=600`; collisions as the tester runs it: `&ds=nyc&tst=1&k=crash_date`. Quiet storing time: `&steps=none&hold=4000`. Stored-file fingerprint: `&sha=1`.
