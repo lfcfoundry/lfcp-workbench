@@ -430,9 +430,11 @@ let RDB = null, RDK = 0; const RD_WK = /AppleWebKit/.test((self.navigator || {})
    /* two reused read buffers (one being parsed, one being read ahead): no new 4 MB buffer per range, which some browsers free late */
 async function readInto(file, b0, end) {
   const n = end - b0; RDB ||= [null, null]; const k = RDK; RDK ^= 1; let ab = RDB[k]; if (!ab || ab.byteLength < n) ab = new ArrayBuffer(Math.max(n, 8519680));
-  try { const rd = file.slice(b0, end).stream().getReader({ mode: 'byob' }); let off = 0; while (off < n) { const { done, value } = await rd.read(new Uint8Array(ab, off, n - off)); if (done) { ab = value ? value.buffer : ab; break; } ab = value.buffer; off += value.byteLength; } RDB[k] = ab; return new Uint8Array(ab, 0, off); }
-  catch (e) { RDB = false; return new Uint8Array(await file.slice(b0, end).arrayBuffer()); }
-}
+  try { const rd = file.slice(b0, end).stream().getReader({ mode: 'byob' }); let off = 0; while (off < n) { const { done, value } = await rd.read(new Uint8Array(ab, off, n - off)); if (done) { ab = value ? value.buffer : ab; break; } ab = value.buffer; off += value.byteLength; } RDB[k] = ab; if (off === n) return new Uint8Array(ab, 0, off); } catch (e) { RDB = false; }
+  return readPlain(file, b0, end); }
+/* (Dec 21) every byte asked for, or an error: when WebKitGTK loses its file reader process in the middle of an import, a read ends early without an error, and the import said 'done' with 0 rows */
+const READ_BAD = 'The browser stopped reading this file before its end. Please pick the file again.';
+async function readPlain(file, b0, end) { let u = null; try { u = new Uint8Array(await file.slice(b0, end).arrayBuffer()); } catch (e) { throw new Error(READ_BAD); } if (u.length !== end - b0) throw new Error(READ_BAD); return u; }
 /* (Dec 21) is a cut inside a quoted cell? Files with line breaks inside quotes (NYC collisions: one in every row) were read whole, found cut wrong, and read whole again. Now the next few rows after the cut are tried
    both ways: the way that gives the header's number of columns is taken. Both helpers at a cut look at the same 64 KB, so they agree; the coordinator still checks every cut by counting quotes, and reads again if one is wrong.
    #nocutq = the old way */
@@ -443,7 +445,7 @@ function cutFits(b, i, q, lim, nc) { for (; i < lim; i++) { const c = b[i]; if (
 function cutState(b, i) { const nc = headers.length; if (!CUTQ || nc < 2) return -1; const lim = Math.min(b.length, i + 65536); return cutFits(b, i, 0, lim, nc) ? 0 : cutFits(b, i, 1, lim, nc) ? 1 : -1; }   /* -1: neither way fits (uneven rows, stray quotes): the first line break, as before */
 async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state at b0 and b1 when known: cuts go to the first line end outside quotes */   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
   const pad = 65536; const end = Math.min(file.size, b1 + pad);
-  const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : new Uint8Array(await file.slice(b0, end).arrayBuffer());
+  const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : await readPlain(file, b0, end);
   const lineEnd = (i, q) => { for (; i < buf.length; i++) { const c = buf[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) return i + 1; } return buf.length; };
   if (q0 != null) { const s = first ? 0 : lineEnd(0, q0), e = b1 >= file.size ? buf.length : lineEnd(Math.min(buf.length, b1 - b0), q1); return { buf, s, e, qh: 0, qb: 0 }; }
   const cutAt = (i) => { const q = cutState(buf, i); if (q >= 0) return lineEnd(i, q); while (i < buf.length && buf[i] !== 10) i++; return i + 1; };
@@ -597,15 +599,15 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'parse') {
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
-    let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
+    try { let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
-      if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]);
+      if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]), next.catch(() => {});   /* its error is met at the await above */
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1, m.ranges[k][3], m.ranges[k][4]]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
       self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, qh: rd.qh, qb: rd.qb, b0 });
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
-    }
+    } } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }   /* a read that failed used to leave the import waiting for ever */
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now(), born: performance.timeOrigin, boot: BOOTMS }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     LAB.clear();
