@@ -430,9 +430,11 @@ let RDB = null, RDK = 0; const RD_WK = /AppleWebKit/.test((self.navigator || {})
    /* two reused read buffers (one being parsed, one being read ahead): no new 4 MB buffer per range, which some browsers free late */
 async function readInto(file, b0, end) {
   const n = end - b0; RDB ||= [null, null]; const k = RDK; RDK ^= 1; let ab = RDB[k]; if (!ab || ab.byteLength < n) ab = new ArrayBuffer(Math.max(n, 8519680));
-  try { const rd = file.slice(b0, end).stream().getReader({ mode: 'byob' }); let off = 0; while (off < n) { const { done, value } = await rd.read(new Uint8Array(ab, off, n - off)); if (done) { ab = value ? value.buffer : ab; break; } ab = value.buffer; off += value.byteLength; } RDB[k] = ab; return new Uint8Array(ab, 0, off); }
-  catch (e) { RDB = false; return new Uint8Array(await file.slice(b0, end).arrayBuffer()); }
-}
+  try { const rd = file.slice(b0, end).stream().getReader({ mode: 'byob' }); let off = 0; while (off < n) { const { done, value } = await rd.read(new Uint8Array(ab, off, n - off)); if (done) { ab = value ? value.buffer : ab; break; } ab = value.buffer; off += value.byteLength; } RDB[k] = ab; if (off === n) return new Uint8Array(ab, 0, off); } catch (e) { RDB = false; }
+  return readPlain(file, b0, end); }
+/* (Dec 21) every byte asked for, or an error: when WebKitGTK loses its file reader process in the middle of an import, a read ends early without an error, and the import said 'done' with 0 rows */
+const READ_BAD = 'The browser stopped reading this file before its end. Please pick the file again.';
+async function readPlain(file, b0, end) { let u = null; try { u = new Uint8Array(await file.slice(b0, end).arrayBuffer()); } catch (e) { throw new Error(READ_BAD); } if (u.length !== end - b0) throw new Error(READ_BAD); return u; }
 /* (Dec 21) is a cut inside a quoted cell? Files with line breaks inside quotes (NYC collisions: one in every row) were read whole, found cut wrong, and read whole again. Now the next few rows after the cut are tried
    both ways: the way that gives the header's number of columns is taken. Both helpers at a cut look at the same 64 KB, so they agree; the coordinator still checks every cut by counting quotes, and reads again if one is wrong.
    #nocutq = the old way */
@@ -443,7 +445,7 @@ function cutFits(b, i, q, lim, nc) { for (; i < lim; i++) { const c = b[i]; if (
 function cutState(b, i) { const nc = headers.length; if (!CUTQ || nc < 2) return -1; const lim = Math.min(b.length, i + 65536); return cutFits(b, i, 0, lim, nc) ? 0 : cutFits(b, i, 1, lim, nc) ? 1 : -1; }   /* -1: neither way fits (uneven rows, stray quotes): the first line break, as before */
 async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state at b0 and b1 when known: cuts go to the first line end outside quotes */   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
   const pad = 65536; const end = Math.min(file.size, b1 + pad);
-  const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : new Uint8Array(await file.slice(b0, end).arrayBuffer());
+  const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : await readPlain(file, b0, end);
   const lineEnd = (i, q) => { for (; i < buf.length; i++) { const c = buf[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) return i + 1; } return buf.length; };
   if (q0 != null) { const s = first ? 0 : lineEnd(0, q0), e = b1 >= file.size ? buf.length : lineEnd(Math.min(buf.length, b1 - b0), q1); return { buf, s, e, qh: 0, qb: 0 }; }
   const cutAt = (i) => { const q = cutState(buf, i); if (q >= 0) return lineEnd(i, q); while (i < buf.length && buf[i] !== 10) i++; return i + 1; };
@@ -597,15 +599,15 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'parse') {
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; delim = m.delim.charCodeAt(0); enc = m.enc; FILE = m.file; DATA0 = m.dataStart; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); P ||= RbParse.makeParser(m.mod); const t0 = performance.now(); let tr = 0, tp = 0;
     let curPlan = plan;   // a column widened in one range stays widened for this owner's next ranges
-    let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
+    try { let next = m.ranges.length ? readRange(m.file, m.ranges[0][0], m.ranges[0][1], m.ranges[0][0] === m.dataStart, m.ranges[0][3], m.ranges[0][4]) : null;
     for (let k = 0; k < m.ranges.length; k++) {
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
-      if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]);
+      if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]), next.catch(() => {});   /* its error is met at the await above */
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1, m.ranges[k][3], m.ranges[k][4]]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
       self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, qh: rd.qh, qb: rd.qb, b0 });
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
-    }
+    } } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }   /* a read that failed used to leave the import waiting for ever */
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now(), born: performance.timeOrigin, boot: BOOTMS }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     LAB.clear();
@@ -1047,6 +1049,23 @@ function countWholeAll(kc, filters, W) {
   const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) { nk[g] = k + lo; flat[g * W] = cnt[k]; g++; } if (nn) { nk[g] = NaN; flat[g * W] = nn; }
   return { nk, flat, W, n: G };
 }
+/* Count by a date column (Dec 21): dates on whole days (held in ms) are counted as day numbers in one flat array, like whole numbers, and go to the coordinator as numbers; it writes the text
+   only for the groups it compares or shows. The text was written for every row here before (collisions by crash date, 150,000 rows: helpers 40-60 ms on the owner's machine, DuckDB 19 ms for
+   the whole step). Date-times, and any piece with a time of day, keep the old way. #notscnt = old way */
+const TSCNT = !/notscnt/.test(location.hash), DAYMS = 864e5;
+function dayRange(v, m, R) { let lo = R[0], hi = R[1]; for (let r = 0; r < m; r++) { const d = v[r] / DAYMS; if (d !== d) continue; if (d !== Math.floor(d)) return false; if (d < lo) lo = d; if (d > hi) hi = d; } R[0] = lo; R[1] = hi; return true; }
+function dayCount(v, m, lo, cnt, mask) { let nn = 0; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const d = v[r] / DAYMS; if (d !== d) nn++; else cnt[d - lo]++; } return nn; }
+function countDaysAll(kc, filters, W) {
+  const P0 = plan && plan[kc]; if (!TSCNT || !P0 || P0.kind !== 'date') return null;
+  const list = [...shards.values()]; if (!list.length || !list.every((r) => !r.lz && !r.cold && r.kind[kc] === 'ts' && r.cols[kc] instanceof Float64Array)) return null;
+  const R = CWR; R[0] = Infinity; R[1] = -Infinity; for (const raw of list) if (!dayRange(raw.cols[kc], raw.n, R)) return null; let lo = R[0], hi = R[1];
+  if (!(hi - lo < 4194304)) { if (lo !== Infinity) return null; lo = hi = 0; }
+  const cnt = new Float64Array(hi - lo + 1); let nn = 0;
+  for (const raw of list) { const m = raw.n; let mask = null; if (filters && filters.length) { const sh = qview(raw); mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); } nn += dayCount(raw.cols[kc], m, lo, cnt, mask); }
+  let G = nn ? 1 : 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) G++;
+  const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < cnt.length; k++) if (cnt[k]) { nk[g] = k + lo; flat[g * W] = cnt[k]; g++; } if (nn) { nk[g] = NaN; flat[g * W] = nn; }
+  return { nk, flat, W, n: G, dd: P0.fmt };   /* dd: the keys are day numbers of a date column with this text format */
+}
 const KBYTES = !/nokbytes/.test(location.hash);
 /* (Dec 19) count by one text column in WebAssembly (rb/kcount.c, 1.2 KB, compiled when the helper starts): the same hash, groups and bytes as the plain loops below, but no cold
    JavaScript on the first summary (collisions, 150,000 different IDs: each helper 48-66 ms cold, 12-18 ms when the same code ran a second time). #nokcw = the plain loops */
@@ -1129,7 +1148,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
   const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly || (!/oldcnt/.test(location.hash) && !(filters && filters.length) && shards.size && [...shards.values()].every((r) => r.kind[kc] === 'dict'))) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; }   /* Dec 17: a count by one label column with no filter also uses the label numbers and the WebAssembly count pass (WebKitGTK e-commerce first summary helpers 6-12 vs 9-34 ms; same answers). Label keys only: other kinds never reach twoKeyLabels, whose first call costs WebKitGTK a few ms (taxi first summary 37.5-43 vs 32 ms); #oldcnt = old path */ const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
-  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4, null, self.__np) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
+  if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4, null, self.__np) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) || countDaysAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
     let mask = null; if (filters && filters.length) { mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); }

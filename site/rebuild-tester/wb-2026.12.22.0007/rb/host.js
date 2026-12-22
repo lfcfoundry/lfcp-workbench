@@ -9,7 +9,8 @@
     let purl = null; if (url && /Firefox\//.test(ua) && /prestart/.test(url) && !/nopre|nohost|owners=|allthreads/.test(url)) { const u = new URL(url, g.location.href); purl = new URL('owner.js' + u.hash, u).href;
       for (let i = Math.max(1, Math.min(4, (g.navigator.hardwareConcurrency || 4) - 1)); i > 0; i--) pre.push(new Worker(purl)); }
     worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return;
-      if (m.type === 'rbSpawn') { const h = pre.length && m.url === purl ? pre.shift() : new Worker(m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); }
+      if (m.type === 'rbSpawn') { const h = pre.length && m.url === purl ? pre.shift() : new Worker(m.url), P = e.ports[0] || m.port; h.addEventListener('error', (e) => { if (!e.message || /NetworkError/.test(e.message)) worker.postMessage({ type: 'rbDead', hid: m.hid }); });   /* its code did not load */
+        h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); }
       else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } });
     worker.postMessage({ type: 'rbHost', v: 2 }); return worker; } };
 })(typeof self !== 'undefined' ? self : this);
