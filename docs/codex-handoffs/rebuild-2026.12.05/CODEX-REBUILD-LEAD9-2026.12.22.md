@@ -91,3 +91,10 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - Slower after a pause: taxi filter Firefox 18 / 23, Chromium 15.5 / 20.5; taxi first summary Firefox 59 / 72.5; collisions filter 9 / 13.5 and Save 16 / 21.5 in Firefox.
 - Without pauses the whole job is within about 5% (taxi repeated with 12 runs a side: Firefox 825.5 / 819, WebKitGTK 942 / 912). Storing ends within 3%. Stored files byte-identical, 9 of 9. Self-test 69, 69, 67 checks, none failed.
 - For the next phone run: `#busylog` (gaps in the helpers and the main worker, with the jobs begun in them), `#askrev` (helpers asked last to first), and `tm` on the reply to a filter (each helper's wait and work).
+
+## Lead 10, second part (Dec 22): sort soon after a filter, and the phone's slow shop filter
+- `rb/worker.js` `prePack`, `rb/save.js` `saveView`/`stopJob`: the Save made ahead stops when a step comes in (message `svStop`; helpers drop unpacked pieces, late blocks are ignored). `#noprestop` = old way.
+- `rb/worker.js` `fileOrder`: a filtered view's file order is built from whole runs for fresh imports too, and returns each helper's own list (`PS`, `PR`) so Save's plan copies it. `#oldfordi` = old way.
+- `rb/owner.js` `rsWarmStep`/`rsWarmHalf`: Chromium's sort practice uses 2,048 rows, 4 rounds, the two sorts in separate tasks (was 8,192 rows, 3 rounds). `#rsbig` = old way. Firefox and WebKitGTK already use 128 rows.
+- Phone run of Dec 22, 5:02 PM on f7fbbc7: 7 of 20 shop filters took 41-75 ms; one helper started 36-66 ms late, held by one practice round. `#nofp1` is not the cause.
+- Sort 0.35 s after a filter, middle ms, before vs after (live): taxi WebKitGTK 157 vs 59 (30), Chromium 122 vs 59 (17), Firefox 202 vs 73 (17); e-commerce 91 vs 36 (29), 67 vs 41 (24), 116 vs 57 (18). Still behind live: building the row order and one pack already begun.
