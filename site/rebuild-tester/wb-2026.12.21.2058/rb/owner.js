@@ -153,6 +153,7 @@ function lfcCols(b, cols, want) {
    The plan comes from block 0 (text kept as labels or as cells, date form) and the footer's number ranges over all blocks (whole numbers only when every block fits 32 bits), so every owner
    makes the same plan without asking the others. */
 let LZPRE = null; let LZR = null, LZC = null, LZdrop = null, lzPlanRes = null, lzPlanEarly = null;
+let opT0 = 0;   /* when the running step began (runOp) */
 let JOB = false, HALT = false; const WSTOP = () => (JOB || HALT) && !/nowstop/.test(location.hash);   /* HALT: a user step came in while this spare practised (#nohalt = keep practising) */
 async function warmRead(blocks) {   /* a spare owner runs the saved-file read a few times on small made-up blocks, so the first real open does not pay for first-run code (Chromium taxi block 0: 27 ms cold, 5-10 ms warm) */
   rsWarm();   /* spares too: they take over after a reopen */
@@ -1057,15 +1058,18 @@ if (KCX && (!WKG || /wkkcwarm/.test(location.hash)) && !/nokcwarm/.test(location
     const s2 = { n: n2, kind: ['text'], cols: [{ bytes: B2, start: st, end: en }] }; for (let k = 0; k < 6; k++) uniqTextW([s2], 0, null, n2); }   /* Dec 21: ID columns (uniqTextW) practised too; on the owner's laptop their first real run took 33-38 ms a helper, 10 ms here. OFF by default: in the cloud races it gave no clear gain; #uqwarm turns it on for a laptop run */
   } catch (e) {}   /* (Dec 19) a few small counts when the helper starts (well under 1 ms each): the first real count then runs the browser's compiled code; #nokcwarm = off */
 /* (Dec 21) an ID column (no key twice in this helper): only a fingerprint per key and this helper's first 1,000 keys go out (worker.js printJoin). null = some key comes twice, which shows within the first rows of most other columns */
+let UQT = null;   /* timing only, for device runs: the parts of the last ID-column count, in 1/10 ms (start after the step began, memory, copy in, fingerprints, first keys, copy out) */
 function uniqTextW(list, kc, filters, tot) {
+  const now = () => performance.now(), u0 = now(); let uM = 0, uC = 0, uF = 0, uK = 0, u1 = 0;
   const X = KCX, al = (x) => (x + 7) & ~7; let nb = 0; for (const r of list) nb += r.cols[kc].bytes.length; let cap = 1024; while (cap < tot * 1.5) cap <<= 1;
   const pB = al(X.__heap_base.value), pS = al(pB + nb), pE = pS + tot * 4, pT = pE + tot * 4, pH = al(pT + cap * 4), pA = pH + tot * 8, pL = pA + 4000, pM = pL + 4000, end = pM + tot + 64, mem = X.memory; if (mem.buffer.byteLength < end) mem.grow(Math.ceil((end - mem.buffer.byteLength) / 65536));
-  const b = mem.buffer, U8 = new Uint8Array(b), I32 = new Int32Array(b); let base = 0, at = 0, g = 0, h = 0;
-  for (const raw of list) { const m = raw.n, rx = raw.cols[kc]; U8.set(rx.bytes, pB + base); I32.set(rx.start.length === m ? rx.start : rx.start.subarray(0, m), (pS >> 2) + at); I32.set(rx.end.length === m ? rx.end : rx.end.subarray(0, m), (pE >> 2) + at);
+  const b = mem.buffer, U8 = new Uint8Array(b), I32 = new Int32Array(b); let base = 0, at = 0, g = 0, h = 0; uM = now() - u0;
+  for (const raw of list) { u1 = now(); const m = raw.n, rx = raw.cols[kc]; U8.set(rx.bytes, pB + base); I32.set(rx.start.length === m ? rx.start : rx.start.subarray(0, m), (pS >> 2) + at); I32.set(rx.end.length === m ? rx.end : rx.end.subarray(0, m), (pE >> 2) + at);
     let mk = 0; if (filters && filters.length) { const sh = qview(raw), mask = new Uint8Array(m).fill(1); for (const [c, f] of filters) maskFor(sh, c, f, mask); U8.set(mask, pM + at); mk = pM + at; }
-    g = X.kuniq(pB, pS + at * 4, pE + at * 4, mk, m, base, pT, cap, pH, g) >>> 0; if (g === 4294967295) return null; h = X.kfirst(pB, pS + at * 4, pE + at * 4, mk, m, base, pA, pL, h, 1000); base += rx.bytes.length; at += m; }
+    uC -= u1 - (u1 = now()); g = X.kuniq(pB, pS + at * 4, pE + at * 4, mk, m, base, pT, cap, pH, g) >>> 0; if (g === 4294967295) return null; uF -= u1 - (u1 = now()); h = X.kfirst(pB, pS + at * 4, pE + at * 4, mk, m, base, pA, pL, h, 1000); uK -= u1 - (u1 = now()); base += rx.bytes.length; at += m; }
   const A = new Int32Array(b, pA, h), Ln = new Int32Array(b, pL, h);
-  return { fp: new Float64Array(b.slice(pH, pH + g * 8)), n: g, topK: Array.from(A, (a, i) => utf.decode(U8.subarray(pB + a, pB + a + Ln[i]))) };
+  const out = { fp: new Float64Array(b.slice(pH, pH + g * 8)), n: g, topK: Array.from(A, (a, i) => utf.decode(U8.subarray(pB + a, pB + a + Ln[i]))) };
+  UQT = [u0 - opT0, uM, uC, uF, uK, now() - u1].map((x) => Math.round(x * 10)); return out;
 }
 function countTextW(list, kc, filters, W, tot, np) {
   if (np > 1 && !self.__nofp && tot >= 4096) { const u = uniqTextW(list, kc, filters, tot); if (u) return u; }
@@ -1425,7 +1429,7 @@ async function runOp(m) {
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; }
     else if (m.op === 'numc') { const c = colIdx(m.col), parts = []; for (const sh of shards.values()) { const v = qview(sh).cols[c]; parts.push([sh.id, Float64Array.from(v)]); } self.postMessage({ t: 'part', qid: m.qid, part: { parts } }, parts.map((x) => x[1].buffer)); return; }   /* (Dec 18) a number column as numbers, for the page's remembered copy after a Save (worker.js ncBuild) */
     else if (m.op === 'gjoin') { if (pjOff) pjOff(); part = pileJoinPart(m.L, m.top, m.keep); const tr = part.L ? pileBufs(part.L) : []; if (part.gp) tr.push(part.gp.buffer, part.gg.buffer, part.cnt.buffer); self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
-    else if (m.op === 'group') { self.__np = m.np || 0; self.__nofp = m.nofp; part = groupPart(m.key, m.aggs, m.filters, m.key2); self.__np = 0; if (part) part.dt = dtOf(m); if (part && part.fp) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.fp.buffer]); return; } if (part && part.pl) { if (!pjOff) pjHold(); self.postMessage({ t: 'part', qid: m.qid, part }, part.pl.flatMap((x) => pileBufs([x]))); return; } if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } if (part && part.nk) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.nk.buffer, part.flat.buffer]); return; } }
+    else if (m.op === 'group') { UQT = null; self.__np = m.np || 0; self.__nofp = m.nofp; part = groupPart(m.key, m.aggs, m.filters, m.key2); self.__np = 0; if (part) part.dt = dtOf(m); if (part && part.fp) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.fp.buffer]); return; } if (part && part.pl) { if (!pjOff) pjHold(); self.postMessage({ t: 'part', qid: m.qid, part }, part.pl.flatMap((x) => pileBufs([x]))); return; } if (part && part.kb) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.kb.buffer, part.ko.buffer, part.kh.buffer, part.flat.buffer]); return; } if (part && part.nk) { self.postMessage({ t: 'part', qid: m.qid, part }, [part.nk.buffer, part.flat.buffer]); return; } }
     else if (m.op === 'derive') { deriveCol(m.source, m.fn, m.name); part = { dt: dtOf(m) }; }
     else if (m.op === 'gatherAll') { const cols = [], tr = [], sh0 = anyLazy() ? [] : [...shards.values()];   // one-place summaries: this owner's label columns (codes + labels) and number columns (as decimals, empty = NaN), piece by piece
       for (let c = 0; c < headers.length; c++) { const per = []; for (const raw of sh0) { const k = raw.kind[c], x = raw.cols[c]; if (k === 'dict') { const codes = Int32Array.from(x.codes); tr.push(codes.buffer); per.push({ codes, labels: dictStr(x) }); continue; }
@@ -1449,8 +1453,8 @@ async function runOp(m) {
     self.postMessage({ t: 'part', qid: m.qid, part });
   } catch (err) { self.postMessage({ t: 'part', qid: m.qid, error: String(err && err.message || err) }); } finally { busy--; lastOpMs = performance.now() - opT0; }
 }
-let lastOpMs = 0, opT0 = 0;
-const dtOf = (m) => ({ w: m.at ? Math.round(performance.timeOrigin + opT0 - m.at) : -1, ms: Math.round(performance.now() - opT0), pk: cur, pq: packQ.length, idle: idle ? 1 : 0 });   /* (Dec 18, lead 8) timing only, for device runs: how long a summary or add column waited to start in this helper (w), ran (ms), and whether storing was packing a piece (pk = piece id, -1 none; pq = pieces left; idle) */
+let lastOpMs = 0;
+const dtOf = (m) => ({ w: m.at ? Math.round(performance.timeOrigin + opT0 - m.at) : -1, ms: Math.round(performance.now() - opT0), pk: cur, pq: packQ.length, idle: idle ? 1 : 0, uq: UQT || undefined });   /* (Dec 18, lead 8) timing only, for device runs: how long a summary or add column waited to start in this helper (w), ran (ms), and whether storing was packing a piece (pk = piece id, -1 none; pq = pieces left; idle) */
 const prevOn = self.onmessage;
 // lfc-pack's WebAssembly compiled once by the coordinator and shared (LfcPack.modules, lfc-pack 1.8.2): owners init lfc-pack with those modules,
 // so browsers that share compiled code between copies (Chromium, WebKitGTK) also share the coordinator's one warm-up (#noshmod: each owner compiles its own)

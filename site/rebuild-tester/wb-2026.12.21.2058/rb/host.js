@@ -3,9 +3,10 @@
 (function (g) {
   g.RbHost = { attach(worker, url) {
     const hs = new Map(), pre = [], ua = (g.navigator || {}).userAgent || '';
-    /* url (optional) = the address the loading worker was made with. Firefox then starts the import's helpers now, side by side with the loading worker, instead of after that worker has loaded
-       its own code. Same count as ownerCap in rb/worker.js; #nopre = off. The first rbSpawn messages take them. */
-    let purl = null; if (url && /Firefox\//.test(ua) && !/nopre|nohost|owners=|allthreads/.test(url)) { const u = new URL(url, g.location.href); purl = new URL('owner.js' + u.hash, u).href;
+    /* url (optional) = the address the loading worker was made with. With #prestart in it (OFF by default since Dec 21: on a 16-thread laptop it was level to 6% slower,
+       because the loading worker then loads in 250 ms instead of 80) Firefox starts the import's helpers now, side by side with the loading worker, instead of after that worker has loaded
+       its own code. Same count as ownerCap in rb/worker.js. The first rbSpawn messages take them. */
+    let purl = null; if (url && /Firefox\//.test(ua) && /prestart/.test(url) && !/nopre|nohost|owners=|allthreads/.test(url)) { const u = new URL(url, g.location.href); purl = new URL('owner.js' + u.hash, u).href;
       for (let i = Math.max(1, Math.min(4, (g.navigator.hardwareConcurrency || 4) - 1)); i > 0; i--) pre.push(new Worker(purl)); }
     worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return;
       if (m.type === 'rbSpawn') { const h = pre.length && m.url === purl ? pre.shift() : new Worker(m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); }
