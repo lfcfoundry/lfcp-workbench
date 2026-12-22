@@ -53,3 +53,21 @@ Storing with nothing tapped ends later on taxi (6 runs): Chromium 3586 -> 3740 (
 ## How to race it
 - Race page with a pause before every step: `rp.html ...&prewait=1500&thinkall=600`; collisions as the tester runs it: `&ds=nyc&tst=1&k=crash_date`. Quiet storing time: `&steps=none&hold=4000`. Stored-file fingerprint: `&sha=1`.
 - Same against same: two copies of each build, alternating order.
+
+## Later the same morning (5879bfc)
+- First summary by a date column: the main worker's join by days (`dayKeysMerge`, `bnTop`, `dayText`) ran in slow first-run code. `warmDays` practices it on made-up days 0.4 s after the page opens, only while no file is picked. `#nodaywarm` = off. Not in WebKitGTK, where it gave nothing (cricket dates 29.5 ms without, 33 with).
+- Filter: the helper that holds block 0 sends the cells of its first kept rows with its count, so the first page needs no second ask (`FPG` in worker.js; `#nofp1` = off). About 1 to 2 ms on taxi, 0 to 1 ms on collisions.
+- Race fix: the DuckDB arm now does the same job as Workbench (first 1,000 groups, ties by text, rows read out, summary before the filter). Before, it returned 10 groups after its filter and sort had already run.
+
+First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
+| File, column | Firefox 158 | Chromium 156 | WebKitGTK 2.54.5 |
+|---|---|---|---|
+| Collisions, crash_date | 25 / 15 / 30.5 | 32.5 / 23.5 / 77.5 | 30 / 27.5 / 71.5 (practice on, since turned off) |
+| Cricket (held out), start_date | 20 / 17.5 / 35 | 25 / 16 / 78.5 | 29.5 / 33 / none (practice since turned off) |
+| Cricket, striker (text) | 13 / 13 / 34.5 | 11 / 12.5 / 70 | 25 / 24 / none |
+
+- No DuckDB time in WebKitGTK on cricket: "Parquet file is likely corrupted" on reading its own saved file, 12 of 12 runs.
+- Whole job with Save and reopen, practice off / on: collisions with the file picked at once 726 / 725.5 (Firefox), 638.5 / 646.5 (Chromium), 786.5 / 763.5 (WebKitGTK). Taxi 835 / 839.5, 804.5 / 810.5, 851.5 / 882.
+- Self-test on 5879bfc: 69, 69 and 67 checks, none failed.
+- Taxi filter against Arrow: Firefox 11 against 11.5, Chromium 13 against 12 (behind), WebKitGTK 14.5 against 17.5. Collisions filter 7.5 to 13 against 4 to 8.5 (behind in all three).
+- First summary 0.6 s after an import still trails live on 4 threads: collisions 50, 46, 62 against 20, 18, 33 (Firefox, Chromium, WebKitGTK); taxi 56.5, 79.5, 39 against 27, 35, 96. The wait moves between message delivery, helpers and join from run to run, which fits packers and helpers sharing 4 threads. Not proven; needs a run on a device with more threads.
