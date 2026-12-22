@@ -1,6 +1,7 @@
 // rb/filt.c: filter kernels for the rebuild's helpers (WebAssembly SIMD). Same results as the plain JavaScript loops in rb/owner.js (maskFor, wholeMask, rowsFromMask).
 // op: 0 gt, 1 gte, 2 lt, 3 lte, 4 eq, 5 ne. NaN (an empty cell) fails every compare except ne, as in JavaScript. Whole numbers are compared as doubles (exact for 32-bit values).
 // Build: clang --target=wasm32 -O3 -msimd128 -nostdlib -Wl,--no-entry -Wl,--export-memory -Wl,--initial-memory=1048576 -Wl,--max-memory=4294967296 -Wl,-z,stack-size=65536 -Wl,--strip-all filt.c -o filt.wasm
+//   (FILT64 in rb/owner.js). FILT64S, for the memory shared by a helper's WebAssembly parts: the same with -Wl,--initial-memory=2162688 -Wl,--export=__heap_base -Wl,--import-memory
 #include <wasm_simd128.h>
 typedef unsigned char u8; typedef int i32; typedef unsigned int u32;
 extern unsigned char __heap_base;
@@ -27,3 +28,10 @@ __attribute__((export_name("rows"))) i32 rows(const u8 *m, i32 n, i32 *out) {   
   for (; r < n; r++) if (m[r]) out[k++] = r;
   return k;
 }
+// Count by a date column (Dec 22): dates held in ms that fall on whole days, counted as day numbers. Same results as dayRange and dayCount in rb/owner.js (no filter).
+__attribute__((export_name("dayRange"))) i32 dayRange(const double *x, i32 n, double *R) {   // widens R[0] (lowest day) and R[1] (highest); 0 when a value is not on a whole day
+  double lo = R[0], hi = R[1];
+  for (i32 r = 0; r < n; r++) { double d = x[r] / 864e5; if (d != d) continue; if (d != __builtin_floor(d)) return 0; if (d < lo) lo = d; if (d > hi) hi = d; }
+  R[0] = lo; R[1] = hi; return 1; }
+__attribute__((export_name("dayCount"))) i32 dayCount(const double *x, i32 n, double lo, u32 *cnt) {   // cnt[day - lo]++ for every row; returns how many rows are empty
+  i32 nn = 0; for (i32 r = 0; r < n; r++) { double d = x[r] / 864e5; if (d != d) nn++; else cnt[(i32)(d - lo)]++; } return nn; }
