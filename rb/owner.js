@@ -678,6 +678,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'pkServe') { pkServe(m.port);
   } else if (m.t === 'ping') { self.postMessage({ t: 'pong' });
   } else if (m.t === 'idle') { if (!m.on && !/nohalt/.test(location.hash)) { HALT = true; spareW = false; } idle = m.on; if (idle) { bzAt('quiet'); pump(); warmLabels(); rsWarm(); lzBackground(); topIdle(); bzAt('quiet jobs begun'); if (LCMAX > 256) labelCounts(true);  }
+  } else if (m.t === 'svStop') { RbSave.stopJob(m.sid);
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init(); if (anyLazy()) await ensure([...shards.keys()], allCols());
