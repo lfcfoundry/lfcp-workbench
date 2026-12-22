@@ -969,7 +969,7 @@ const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYY
    This thread's own quiet-time practice and the spares' practice wait until the copy is made. #nopkaway = old way */
 const PKAWAY = !/nopkaway/.test(location.hash); let PKW = null, pkThen = null;
 function dropPk() { if (!PKW) return; const l = PKW; PKW = null; pkThen = null; l.forEach((w) => { if (w.__fail) w.__fail(); w.terminate(); }); }
-function usePk() { if (!PKAWAY || PKW || !storeP || storeDone || !owners.length || lzOpen || PACKERS || !headers) return; const room = memRoom() - owners.length - SPARE.length, n = Math.min(owners.length, SPARE.length + room); if (n < 1) return;
+function usePk() { if (!PKAWAY || PKW || !storeP || storeDone || !owners.length || lzOpen || PACKERS || !headers) return; const room = memRoom() - owners.length - SPARE.length, n = Math.min(owners.length, SPARE.length + room, +((/pkn=(\d+)/.exec(location.hash) || [])[1] || 99)); if (n < 1) return;
   const l = PKW = [], own = owners.slice(), sp = storeP; while (l.length < n) { let w = SPARE.pop(); if (w && w.__dead) { w.terminate(); w = null; } if (!w) { w = mkW('owner.js' + location.hash); if (LMODS) LMODS.then((mods) => w.postMessage({ t: 'lfcmods', mods })); w.__new = true; } w.onmessage = null; l.push(w); }
   l.forEach((w) => { w.__fail = () => own.forEach((o) => o.postMessage({ t: 'pkOff' })); });
   own.forEach((o, i) => { const ch = new MessageChannel(); l[i % n].postMessage({ t: 'pkServe', port: ch.port2 }, [ch.port2]); o.postMessage({ t: 'pkPort', port: ch.port1 }, [ch.port1]); });
