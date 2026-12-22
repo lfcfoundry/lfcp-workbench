@@ -199,7 +199,7 @@ const LABEL = {
   sumTwoKeys: 'summary by two keys', sumTwoKeysAvg: 'summary by two keys with average', sumAgain: 'the same summary asked again',
   saveSummary: 'Save summary', summaryReopened: 'saved summary opens with the same cells', addColumns: 'add columns (day, length, capitals)', addedCells: 'added columns: every cell',
   sumOnAdded: 'summary on added columns', filterOnAdded: 'filter and sort on an added column', excelExport: 'Excel-friendly export has the byte-order mark and the same cells',
-  saveRows: 'Save writes every row', saveName: 'Save answers with a file name (the download is named from it)', saveReopened: 'saved file opens with the same cells as the current engine', saveSame: 'saved file gives back every cell, added columns included', reopenTwice: 'the same saved file opened a second time gives every cell', pickedOpen: 'the saved .lfcp picked from disk opens with every cell', workerErrors: 'no errors inside the engine', reopenedBy: 'saved files open in the right engine (the rebuild, or the current engine with #norbopen)', crossOpen: 'a dataset the current app saved opens through the rebuild with the same cells',
+  saveRows: 'Save writes every row', saveName: 'Save answers with a file name (the download is named from it)', saveReopened: 'saved file opens with the same cells as the current engine', saveSame: 'saved file gives back every cell, added columns included', reopenTwice: 'the same saved file opened a second time gives every cell', pickedOpen: 'the saved .lfcp picked from disk opens with every cell', workerErrors: 'no errors inside the engine', reopenedBy: 'saved files open in the right engine (the rebuild, or the current engine with #norbopen)', listOpen: 'a saved table tapped in the list of a freshly opened page (newest and older) shows the same first page and cells', crossOpen: 'a dataset the current app saved opens through the rebuild with the same cells',
 };
 const t0 = performance.now(), file = await given();
 const L = await walk(live, file), R = await walk(rebuild, file), T = truth(R), out = [];
@@ -207,12 +207,17 @@ const L = await walk(live, file), R = await walk(rebuild, file), T = truth(R), o
 if (navigator.storage && navigator.storage.getDirectory) {
   const E1 = engine(live), r1 = await E1.call({ type: 'import', file, delimiter: 'auto' }); let t1 = '', t2 = '', by = '';
   if (r1.type === 'done') { await E1.call({ type: 'open', name: r1.dataset.name }); t1 = await text(await E1.call({ type: 'export', delim: ',', bom: false })); const E2 = engine(rebuild), o = await E2.call({ type: 'open', name: r1.dataset.name }); by = o.rebuild ? 'rebuild' : 'current engine'; t2 = await text(await E2.call({ type: 'export', delim: ',', bom: false })); E2.end(); }
+  if (r1.type === 'done') {   // a freshly opened page reads the newest saved table's first rows while its list shows: tapped then, its first page, its cells, and an older table tapped instead must be the same as without that read
+    const look = async (url, names, list) => { const E = engine(url), res = []; if (list) { await E.call({ type: 'list' }); await new Promise((r) => setTimeout(r, 700)); } for (const nm of names) { const o = await E.call({ type: 'open', name: nm }), q = await E.call({ type: 'query', filters: {}, sort: null }), p = await E.call({ type: 'page', start: 0, count: 60 }); res.push(o.type + '|' + q.count + '|' + JSON.stringify(p.rows) + '|' + (await text(await E.call({ type: 'export', delim: ',', bom: false })))); } E.end(); return res; };
+    const cat = (await E1.call({ type: 'list' })).datasets.slice().sort((a, b) => (b.created || 0) - (a.created || 0)), nw = cat[0].name, old = (cat.find((d) => d.name !== nw) || cat[0]).name;
+    const [w1] = await look(rebuild, [nw], false), [a1, a2] = await look(rebuild, [nw, old], true), [b1, b2] = await look(rebuild, [old, nw], true), ok = w1.startsWith('opened|') && w1.length > 200 && a1 === w1 && b2 === w1 && a2 === b1;
+    L.listOpen = 'x'; R.listOpen = ok ? 'x' : 'newest ' + (a1 === w1) + ' ' + (b2 === w1) + ', older ' + (a2 === b1) + ' ' + w1.slice(0, 80); T.listOpen = ok; }
   E1.end(); L.crossOpen = R.crossOpen = 'x'; T.crossOpen = !!t1 && t1 === t2 && by === (!/norbopen/.test(rebuild) ? 'rebuild' : 'current engine'); if (!T.crossOpen) R.crossOpen = by + ': ' + (t1 === t2 ? 'same cells' : 'cells differ' + firstDiff(t1, t2));
 }
 const liveWrong = [];
 for (const k of Object.keys(LABEL)) {
   if (!(k in L) && !(k in R)) continue;
-  const same = L[k] === R[k] || k === 'reopenedBy' || k === 'crossOpen', known = k in T, ok = (known ? T[k] : same) && !(k === 'imported' && R[k] !== 'done');
+  const same = L[k] === R[k] || k === 'reopenedBy' || k === 'crossOpen' || k === 'listOpen', known = k in T, ok = (known ? T[k] : same) && !(k === 'imported' && R[k] !== 'done');
   const why = known && !T[k] ? 'rebuild gives the wrong answer' + (same ? ' (so does the current engine)' : '') + (typeof R[k] === 'string' ? ': ' + R[k].slice(0, 160) : '')
     : !known && !same ? 'rebuild differs from the current engine' + (typeof R[k] === 'string' && typeof L[k] === 'string' ? firstDiff(L[k], R[k]) : '')
     : known && !same ? 'right; the current engine gives a different (wrong) answer' + firstDiff(L[k], R[k]) : '';
