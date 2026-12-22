@@ -80,3 +80,14 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - Self-test 69, 69, 67 checks, none failed.
 - Still open: taxi picked at once, one Filter of about 0.5 s in 10 runs on both sides (534 pushed, 455 fixed).
 - Tried and dropped: ending the packers when a step is tapped (`#pkkill`): Chromium whole job with pauses 391.5 to 447 (collisions), 770 to 848 (taxi).
+
+## Add Column after a pause, part 2: storing's own preparation (lead 10, on top of d8da10e)
+- With 4 helpers (`#threads=5`) and a 0.6 s pause, Add Column on collisions took up to 0.5 s in Chromium. `#busylog` showed three jobs that ran in one go in quiet time:
+  1. `RbParse.packCols` made a whole shard ready before its first piece was copied. Now `packColsGen` in steps of 2,048 rows (`packAwayGently` in rb/owner.js); a shard that changes meanwhile is made in one go as before.
+  2. Save's practice packed all columns at once. Now 4 columns a pack, with a stop before each (`__WG` in rb/save.js).
+  3. The main worker's reading practice packed 16,384 rows of 7 columns at once. Now column by column (`warmEarly` in rb/worker.js; WebKitGTK keeps the old way there). Without this part, Firefox's online shop Add Column went from 33.5 to 71 ms.
+- `#nogently` = old way for all three.
+- 0.6 s pauses, 8 runs a side, d8da10e / fix, middle ms. Add Column on collisions: Chromium 156 65 / 55.5, Firefox 158 27.5 / 14, WebKitGTK 2.54.5 51 / 28 (live 6.5, 4.5, 7). Taxi 37 / 35, 30 / 27, 47.5 / 38.5. Online shop 33 / 31, 26.5 / 28, 36.5 / 25.5.
+- Slower after a pause: taxi filter Firefox 18 / 23, Chromium 15.5 / 20.5; taxi first summary Firefox 59 / 72.5; collisions filter 9 / 13.5 and Save 16 / 21.5 in Firefox.
+- Without pauses the whole job is within about 5% (taxi repeated with 12 runs a side: Firefox 825.5 / 819, WebKitGTK 942 / 912). Storing ends within 3%. Stored files byte-identical, 9 of 9. Self-test 69, 69, 67 checks, none failed.
+- For the next phone run: `#busylog` (gaps in the helpers and the main worker, with the jobs begun in them), `#askrev` (helpers asked last to first), and `tm` on the reply to a filter (each helper's wait and work).
