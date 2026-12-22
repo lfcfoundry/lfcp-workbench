@@ -137,6 +137,19 @@ function spareFoot(name, blob) {   /* a save kept in browser storage: a moment l
 let SAVEPRE = null;
 let spareQ = null; function sparePre(msg) { spareQ = msg; if (idleOn) spareFlush(); }   /* handed to the spare helpers only once the page is idle, so they never compete with a running step (the newest save only) */
 function spareFlush() { const msg = spareQ; if (!msg || !idleOn || !SPARE.length) return; spareQ = null; for (const w of SPARE) w.postMessage(msg); }
+/* (Dec 21, lead 8) A page that asks for its saved-files list has just opened, and the next tap is often the newest saved table. Its footer and first block are read and decoded while the list is
+   made and read by the person, the way the newest Save already is (SAVEPRE). A freshly opened page paid for that read inside the tap, with code that had not run yet (Chromium taxi: 33 of 48 ms;
+   the current engine 38). One table at most, only while no table is open or being read, and none whose first block is over 2 million cells. #nolistpre = off */
+let listPreOn = false;
+async function listPre() {
+  if (listPreOn || SAVEPRE || headers || impId != null || /nolistpre|nosavepre/.test(location.hash)) return; listPreOn = true;
+  const quiet = () => !headers && impId == null && !SAVEPRE && !legacyOpen;
+  try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR), cat = JSON.parse(await (await (await dir.getFileHandle(CATALOG)).getFile()).text()); let e = null; for (const c of cat) if (!e || (c.created || 0) >= (e.created || 0)) e = c;
+    if (!e || !quiet()) return; const file = await (await dir.getFileHandle(e.name)).getFile(), seen = [], rdc = (o, n) => file.slice(o, o + n).arrayBuffer().then((b) => { const u = new Uint8Array(b); seen.push([o, u]); return u; }); rdc.size = file.size;
+    if (!quiet()) return; const pre = (async () => { await LfcPack.init(); const R = await LfcPack.open(rdc), k = R.blocks[0]; if (!k || k.kind !== 'f' || k.table || k.rows * e.columns.length > 2e6) throw new Error('not read ahead'); const b0 = R.columns(0, { text: 'bytes' }); b0.catch(() => {}); return { R, seen, b0 }; })();
+    const sp = SAVEPRE = { name: e.name, size: file.size, mod: file.lastModified, pre }; pre.catch(() => { if (SAVEPRE === sp) SAVEPRE = null; });
+  } catch { /* no saved files, or no browser storage */ } finally { listPreOn = false; }
+}
 async function findSaved(name) {
   const mf = MEMF.get(name); if (mf) return mf;
   const cc = CATC.get(name); if (cc && !/nocatc/.test(location.hash)) { try { return { file: await (await cc.dir.getFileHandle(name)).getFile(), entry: cc.entry }; } catch { CATC.delete(name); } }   /* saved in this tab: its catalog entry is already known, so the saved-files list is not read again (Chromium e-com first rows 4-5 ms; #nocatc = old way) */
@@ -254,7 +267,7 @@ const LAZY = () => !/nolazyopen/.test(location.hash);   /* saved files open lazi
 async function lzRedo(m, f) { lzOpen = false; const name = srcName; owners.forEach((w) => w.terminate()); owners = []; await openSaved({ id: m.id, name, eager: true, quiet: true }); return f(m); }
 async function openSaved(m) {
   const p0 = performance.now(); const got = await findSaved(m.name); if (!got) throw new Error('not here'); PH = { find: performance.now() - p0 };
-  const sp = !got.pre && SAVEPRE && SAVEPRE.name === m.name && got.file && got.file.size === SAVEPRE.size ? SAVEPRE.pre : null; if (sp) SAVEPRE = null;
+  const sp = !got.pre && SAVEPRE && SAVEPRE.name === m.name && got.file && got.file.size === SAVEPRE.size && (SAVEPRE.mod == null || SAVEPRE.mod === got.file.lastModified) ? SAVEPRE.pre : null; if (sp) SAVEPRE = null;
   const pre = got.pre ? await got.pre.catch(() => null) : sp ? await sp.catch(() => null) : null; got.pre = null;   // read ahead after the save (memKeep): used once
   let seen = [], R, b0p = null; if (pre) { seen = pre.seen; R = pre.R; b0p = pre.b0; } else { const rdc = (o, n) => got.file.slice(o, o + n).arrayBuffer().then((b) => { const u = new Uint8Array(b); seen.push([o, u]); return u; }); rdc.size = got.file.size;
   await LfcPack.init(); R = await LfcPack.open(rdc); } PH.foot = performance.now() - p0; PH.t0 = p0;
@@ -984,6 +997,7 @@ const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).cat
 self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'recover') { doRecover(m); return; }
   if (m.type === 'cancel' && m.id != null && rbQ.some((x) => x.data && x.data.id === m.id)) { rbCancelled.add(m.id); send('cancelled', m.id, {}); return; }   /* an import still waiting behind the store */
+  if (m.type === 'list') listPre();
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
   if (m.type === 'import' && rbCancelled.delete(m.id)) return;
   if (m.type === 'import' && !/noflush/.test(location.hash)) { const f = rbFlush(); if (f) return rbHold(f, e); }
