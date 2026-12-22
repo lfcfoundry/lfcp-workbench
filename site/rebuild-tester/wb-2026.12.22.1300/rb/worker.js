@@ -1,4 +1,4 @@
-/* build 2026.12.22.1119 rebuild d7b089a */
+/* build 2026.12.22.1300 rebuild d7b089a */
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 const PWS = !/nopwshare/.test(location.hash);   /* page-load warm-up of the count module, shared with the helpers (WebKitGTK grants count 34.5 -> 23 ms, Arrow 27) */
 'use strict';
