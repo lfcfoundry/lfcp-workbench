@@ -1,4 +1,4 @@
-/* build 2026.12.22.0109 rebuild 913d204 */
+/* build 2026.12.22.0138 rebuild 60a1fb2 */
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 const PWS = !/nopwshare/.test(location.hash);   /* page-load warm-up of the count module, shared with the helpers (WebKitGTK grants count 34.5 -> 23 ms, Arrow 27) */
 'use strict';
@@ -656,9 +656,26 @@ function numKeysMerge(ps) {
       for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; } }
   const S = { vals, n, txt: new Array(n), F: F.subarray(0, n * W), dd: ps[0].dd || 0 }; S.ord = !!S.dd && ((S.dd & 15) === 1 || (S.dd & 15) === 2) && !(lo < -354285) && !(hi > 2932896); S.keyAt = (i) => nkText(S, i); return S;   /* dd (Dec 21): the numbers are days of a date column; their text is that date */
 }
-function nkText(S, i) { let t = S.txt[i]; if (t === undefined) { const v = S.vals[i]; t = S.txt[i] = v !== v ? '' : S.dd ? RbParse.dateText(v * 864e5, S.dd) : String(v); } return t; }
+/* Count by a date column (Dec 22): each helper sends rows per day from its first day on (cn, lo) and its empty rows (nn). Adding the lists is the whole join; the result looks like numKeysMerge's
+   (days as numbers, text only when compared or shown). cnToNk turns one helper's list into number keys when another helper could not count by days. */
+function cnToNk(p) { const c = p.cn, W = p.W; let G = p.nn ? 1 : 0; for (let k = 0; k < c.length; k++) if (c[k]) G++; const nk = new Float64Array(G), flat = new Float64Array(G * W); let g = 0; for (let k = 0; k < c.length; k++) if (c[k]) { nk[g] = k + p.lo; flat[g * W] = c[k]; g++; } if (p.nn) { nk[g] = NaN; flat[g * W] = p.nn; } p.nk = nk; p.flat = flat; p.n = G; p.cn = null; }
+function dayKeysMerge(ps) {
+  const W = ps[0].W; let lo = Infinity, hi = -Infinity, nn = 0; for (const p of ps) { nn += p.nn; if (!p.cn.length) continue; if (p.lo < lo) lo = p.lo; if (p.lo + p.cn.length - 1 > hi) hi = p.lo + p.cn.length - 1; }
+  const A = new Float64Array(lo === Infinity ? 0 : hi - lo + 1); for (const p of ps) { const c = p.cn, o = p.lo - lo; for (let k = 0; k < c.length; k++) A[o + k] += c[k]; }
+  let n = nn ? 1 : 0; for (let k = 0; k < A.length; k++) if (A[k]) n++; const vals = new Float64Array(n), F = new Float64Array(n * W); let g = 0; for (let k = 0; k < A.length; k++) if (A[k]) { vals[g] = k + lo; F[g * W] = A[k]; g++; } if (nn) { vals[g] = NaN; F[g * W] = nn; }
+  const S = { vals, n, txt: new Array(n), F, dd: ps[0].dd || 0 }; S.ord = !!S.dd && ((S.dd & 15) === 1 || (S.dd & 15) === 2) && !(lo < -354285) && !(hi > 2932896); S.keyAt = (i) => nkText(S, i); return S;
+}
+const P2 = Array.from({ length: 100 }, (_, i) => (i < 10 ? '0' : '') + i);
+/* The text of a whole day in a year-first format, years 1000 to 9999 (S.ord): year, month and day by whole-number steps, then the format's fixed ending for midnight (made once with dateText).
+   The same text as RbParse.dateText (Dec 22: 1,000 calls of it were 5-8 ms of the first summary by date in the cloud, in first-run code). */
+function dayText(S, v) { const z = v + 719468, era = Math.floor(z / 146097), doe = z - era * 146097, yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365), doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100)), mp = Math.floor((5 * doy + 2) / 153), d = doy - Math.floor((153 * mp + 2) / 5) + 1, m = mp < 10 ? mp + 3 : mp - 9, y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+  return y + '-' + P2[m] + '-' + P2[d] + (S.end ??= RbParse.dateText(0, S.dd).slice(10)); }
+function nkText(S, i) { let t = S.txt[i]; if (t === undefined) { const v = S.vals[i]; t = S.txt[i] = v !== v ? '' : S.dd ? (S.ord ? dayText(S, v) : RbParse.dateText(v * 864e5, S.dd)) : String(v); } return t; }
 function bnCmp(S, cnt, x, y) { const d = cnt[y] - cnt[x]; if (d) return d; if (S.ord) { const a = S.vals[x], b = S.vals[y]; return a !== a ? (b !== b ? 0 : -1) : b !== b ? 1 : a < b ? -1 : a > b ? 1 : 0; }   /* ord (Dec 21): year-first dates from year 1000 to 9999 sort the same as numbers and as text (empty first), so ties need no text */ const a = nkText(S, x), b = nkText(S, y); return a < b ? -1 : a > b ? 1 : 0; }
-function bnTop(S, cnt, k) { const n = S.n, H = new Int32Array(Math.min(k, n)); let h = 0;
+function bnTop(S, cnt, k) { const n = S.n;
+  if (n > k * 2 && !/nobncand/.test(location.hash)) { let mx = 0, whole = true; for (let i = 0; i < n; i++) { const c = cnt[i]; if (c > mx) mx = c; if (c !== Math.floor(c) || c < 0) whole = false; }   /* Dec 22: only the groups whose count can reach the first k are sorted (as the text way does): one pass, a small table of how many groups have each count, then the browser's own sort on about k groups; #nobncand = the heap below */
+    if (whole && mx <= 1048576) { const hst = new Uint32Array(mx + 2); for (let i = 0; i < n; i++) hst[cnt[i]]++; let thr = mx, acc = 0; for (; thr > 0; thr--) { acc += hst[thr]; if (acc >= k) break; } const cand = []; for (let i = 0; i < n; i++) if (cnt[i] >= thr) cand.push(i); if (cand.length >= Math.min(k, n)) return cand.sort((x, y) => bnCmp(S, cnt, x, y)).slice(0, k); } }
+  const H = new Int32Array(Math.min(k, n)); let h = 0;
   const down = (i) => { for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h && bnCmp(S, cnt, H[l], H[m]) > 0) m = l; if (r < h && bnCmp(S, cnt, H[r], H[m]) > 0) m = r; if (m === i) return; const t = H[i]; H[i] = H[m]; H[m] = t; i = m; } };
   for (let i = 0; i < n; i++) { if (h < H.length) { let j = h++; H[j] = i; while (j > 0) { const p = (j - 1) >> 1; if (bnCmp(S, cnt, H[j], H[p]) <= 0) break; const t = H[j]; H[j] = H[p]; H[p] = t; j = p; } continue; }
     if (bnCmp(S, cnt, i, H[0]) >= 0) continue; H[0] = i; down(0); }
@@ -753,8 +770,9 @@ async function doGroup(m) {
   const at2 = new Map(), at1 = new Map(), K2 = []; let F2 = null; const PDc = aggs.map((a) => (a.fn === 'sum' || a.fn === 'avg' ? decP(plan[headers.indexOf(a.col)]) : 0));   // two keys: owners send label lists and pair numbers; texts are joined once per group here
   const NC2 = C2.size, tab = !lp && ps.some((p) => p.two) && C1.size * NC2 <= 1 << 22 ? new Int32Array(C1.size * NC2).fill(-1) : null;   // labels first: then pairs merge through one table
   let K1 = null, K2b = null, NK = 0;   // two keys through the table: the join runs in WebAssembly (rb/pairs.c merge), and the joined key texts are made only for rows that are shown or saved
+  const DAYS = !lp && !m.key2 && ps.length > 0 && ps.every((p) => p.cn && p.dd === ps[0].dd && p.W === ps[0].W); if (!DAYS) for (const p of ps) if (p.cn) cnToNk(p);
   if (ps.some((p) => p.nk) && !ps.every((p) => p.nk)) for (const p of ps) if (p.nk) { p.keys = Array.from(p.nk, (v) => (v !== v ? '' : p.dd ? RbParse.dateText(v * 864e5, p.dd) : String(v))); p.nk = null; }   /* whole numbers in some helpers only: all go the text way */
-  const BN = !lp && !m.key2 && ps.length && ps.every((p) => p.nk) ? numKeysMerge(ps) : null;
+  const BN = !lp && !m.key2 && ps.length && ps.every((p) => p.nk) ? numKeysMerge(ps) : DAYS ? dayKeysMerge(ps) : null;
   if (ps.some((p) => p.kb) && !ps.every((p) => p.kb)) { const d = new TextDecoder(); for (const p of ps) if (p.kb) { p.keys = Array.from({ length: p.n }, (_, g) => d.decode(p.kb.subarray(p.ko[g], p.ko[g + 1]))); p.kb = null; } cwFull(ps); }   /* some helper sent texts (not plain ASCII): all go the text way */
   const BK = PJ || BN || (!lp && !m.key2 && ps.length && ps.every((p) => p.kb) ? (KMX && ps.every((p) => p.W === 1 || p.W === 1 + aggs.length * 4) ? byteKeysMergeW(ps, 1000) : null) || byteKeysMerge(cwFull(ps)) : null);   /* count by one plain-text column (Dec 11): the helpers' key bytes join here by hash; texts only for rows shown or saved */
   if (BK) { F2 = BK.F; NK = BK.n; }
