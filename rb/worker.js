@@ -5,6 +5,15 @@ const PWS = !/nopwshare/.test(location.hash);   /* page-load warm-up of the coun
 const FFX = /Firefox\//.test((self.navigator || {}).userAgent || '') && !/nohost/.test(location.hash); let HOST = false, HOST2 = false, hostId = 0;
 self.addEventListener('message', (e) => { if (e.data && e.data.type === 'rbHost') { HOST = true; HOST2 = e.data.v >= 2; e.stopImmediatePropagation(); } else if (e.data && e.data.type === 'rbDead') { const f = HDEAD.get(e.data.hid); if (f) f(); e.stopImmediatePropagation(); } });
 /* (Dec 21) a helper whose code did not load (lost connection) is marked dead. An import that has it ends with an error, not an endless wait, and the next import makes a new one */
+/* Dec 22 (lead 9): in WebKitGTK a helper's scripts and file reads pass through the page's own thread, and that thread sometimes sleeps through one: the helper then waits until something else wakes the page
+   (self-test: helpers whose code arrived 7.9 s and 120 s late, the moment a page timer ran; the import had no answer until then). So while the page waits for an answer, this worker sends it an empty
+   message after 60 ms, then 120, 240 and every 500 ms, which wakes it. The page ignores the message. #nonudge = off */
+if (/AppleWebKit\//.test((self.navigator || {}).userAgent || '') && !/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') && !/nonudge/.test(location.hash)) {
+  const open = new Set(), post = self.postMessage.bind(self), more = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 'tmark', 'imported', 'earlyChart']); let t = 0, n = 0;
+  const tick = () => { t = 0; if (!open.size || n > 2400) return; post({ type: 'nudge' }); n++; t = setTimeout(tick, Math.min(500, 60 << Math.min(n, 4))); };
+  self.addEventListener('message', (e) => { const m = e.data; if (!m || m.id == null) return; open.add(m.id); n = 0; clearTimeout(t); t = setTimeout(tick, 60); });
+  self.postMessage = (m, tr) => { if (m && m.id != null && !more.has(m.type)) open.delete(m.id); return post(m, tr); };
+}
 const HDEAD = new Map(); let hidLast = 0; const loadErr = (e) => !('message' in e) || !e.message || /NetworkError/.test(e.message);   /* the script itself (a plain event) or one it imports */
 function mkW(url, attach) { hidLast = 0; const w = mkW0(url, attach); if (attach) return w; const dead = () => { if (w.__dead) return; w.__dead = true; if (w.__fail) w.__fail(); }; if (hidLast) HDEAD.set(hidLast, dead); else w.addEventListener('error', (e) => { if (loadErr(e)) dead(); }); return w; }
 function mkW0(url, attach) { if (!(HOST && FFX)) return new Worker(url); const ch = new MessageChannel(), hid = hidLast = ++hostId, p = ch.port1; let om = null; self.postMessage({ type: 'rbSpawn', hid, url: new URL(url, self.location.href).href, port: ch.port2, attach: !!attach }, [ch.port2]);
