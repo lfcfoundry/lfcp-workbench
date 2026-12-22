@@ -71,3 +71,12 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - Self-test on 5879bfc: 69, 69 and 67 checks, none failed.
 - Taxi filter against Arrow: Firefox 11 against 11.5, Chromium 13 against 12 (behind), WebKitGTK 14.5 against 17.5. Collisions filter 7.5 to 13 against 4 to 8.5 (behind in all three).
 - First summary 0.6 s after an import still trails live on 4 threads: collisions 50, 46, 62 against 20, 18, 33 (Firefox, Chromium, WebKitGTK); taxi 56.5, 79.5, 39 against 27, 35, 96. The wait moves between message delivery, helpers and join from run to run, which fits packers and helpers sharing 4 threads. Not proven; needs a run on a device with more threads.
+
+## Fix: Add Column stall in WebKitGTK (edbad96, on top of d7b089a)
+- d7b089a: Add Column 0.6 s after a summary took 0.64 to 0.82 s in 5 of 30 WebKitGTK runs, 0 of 30 with `#nopkaway`. The helpers had answered in under 60 ms; the main worker was held.
+- Cause: the page-load practice (`warmEarly`), cut short by a picked file, went on at the first quiet moment, and its memory clean-up landed on the next tap. The sooner the file is picked, the likelier: at 0.9 s the middle Add Column was 450 ms.
+- Fix: in WebKitGTK the rest of the practice goes on only after 2.5 s with nothing asked (`weGap`, `#weq=MS`, `#weq=1` = old way).
+- WebKitGTK 2.54.5, pushed / fixed, middle (worst) ms, 0.6 s pauses: Add Column on collisions, file picked at 0.9 s, 450 (652) / 51 (92), 14 runs each; at 1.5 s 53.5 (537) / 37.5 (73), 12 runs each. Whole job with Save and reopen: collisions 536 / 487, taxi 862 / 873.5, e-commerce 491 / 486, taxi picked at once 1548.5 / 1405.5. E-commerce reopen 9 / 12.
+- Self-test 69, 69, 67 checks, none failed.
+- Still open: taxi picked at once, one Filter of about 0.5 s in 10 runs on both sides (534 pushed, 455 fixed).
+- Tried and dropped: ending the packers when a step is tapped (`#pkkill`): Chromium whole job with pauses 391.5 to 447 (collisions), 770 to 848 (taxi).
