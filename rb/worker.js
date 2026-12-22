@@ -967,9 +967,11 @@ let legacyOpen = null;
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 /* Dec 22 (lead 9): while the stored copy is made, the coming spare helpers do its packing (packAway in owner.js), so the table's own helpers stay free for tapped steps.
    This thread's own quiet-time practice and the spares' practice wait until the copy is made. #nopkaway = old way */
+/* How many pack: the threads left over by the table's helpers, this thread and the page, at least one (4 threads: 1, 8: 2, 16: 4). Three packers on 4 threads crowded the step they were meant to free
+   (Chromium 156, collisions, 0.6 s pauses, 4 rounds: summary 31 vs 19.5 ms, add column 41.5 vs 28.5). #pkn=N to try others */
 const PKAWAY = !/nopkaway/.test(location.hash); let PKW = null, pkThen = null;
 function dropPk() { if (!PKW) return; const l = PKW; PKW = null; pkThen = null; l.forEach((w) => { if (w.__fail) w.__fail(); w.terminate(); }); }
-function usePk() { if (!PKAWAY || PKW || !storeP || storeDone || !owners.length || lzOpen || PACKERS || !headers) return; const room = memRoom() - owners.length - SPARE.length, n = Math.min(owners.length, SPARE.length + room, +((/pkn=(\d+)/.exec(location.hash) || [])[1] || 99)); if (n < 1) return;
+function usePk() { if (!PKAWAY || PKW || !storeP || storeDone || !owners.length || lzOpen || PACKERS || !headers) return; const room = memRoom() - owners.length - SPARE.length, n = Math.min(owners.length, SPARE.length + room, +((/pkn=(\d+)/.exec(location.hash) || [])[1] || Math.max(1, nThreads() - owners.length - 2))); if (n < 1) return;
   const l = PKW = [], own = owners.slice(), sp = storeP; while (l.length < n) { let w = SPARE.pop(); if (w && w.__dead) { w.terminate(); w = null; } if (!w) { w = mkW('owner.js' + location.hash); if (LMODS) LMODS.then((mods) => w.postMessage({ t: 'lfcmods', mods })); w.__new = true; } w.onmessage = null; l.push(w); }
   l.forEach((w) => { w.__fail = () => own.forEach((o) => o.postMessage({ t: 'pkOff' })); });
   own.forEach((o, i) => { const ch = new MessageChannel(); l[i % n].postMessage({ t: 'pkServe', port: ch.port2 }, [ch.port2]); o.postMessage({ t: 'pkPort', port: ch.port1 }, [ch.port1]); });
