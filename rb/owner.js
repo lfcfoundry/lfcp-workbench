@@ -659,7 +659,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'nostore') { noStore = true; packed.clear();
   } else if (m.t === 'lzbg') { if (!opQ.length && !opRun) { BGQ = true; lzBackground(); }
   } else if (m.t === 'lcgo') { labelCounts(true);
-  } else if (m.t === 'pkPort') { pkOff(); PKP = m.port; PKP.onmessage = (e) => { const f = pkJobs.get(e.data.id); pkJobs.delete(e.data.id); if (f) f(e.data.b); };
+  } else if (m.t === 'pkPort') { PKP = m.port;   /* a piece already sent over an earlier port still answers there */ PKP.onmessage = (e) => { const f = pkJobs.get(e.data.id); pkJobs.delete(e.data.id); if (f) f(e.data.b); };
   } else if (m.t === 'pkOff') { pkOff();
   } else if (m.t === 'pkServe') { pkServe(m.port);
   } else if (m.t === 'ping') { self.postMessage({ t: 'pong' });
