@@ -40,7 +40,7 @@ function makeParser(mod) {
     for (let c = 0; c < n; c++) if (plan[c].kind === 'dict' && plan[c].tryDict && meta[c].distinct > Math.max(256, R / 4)) {   // tried as labels but too varied here: plain text from now on
       const t = dictToText(cols[c], R); cols[c] = t.col; meta[c] = { nulls: t.nulls }; plan[c] = plan[c].numText ? { kind: 'text', fmt: 0, numText: 1 } : { kind: 'text', fmt: 0 }; widened.push(c); }
     for (let c = 0; c < n; c++) if (plan[c].numText && !plainNums(cols[c], R)) delete plan[c].numText;   /* every cell of this range must be a plain number (no 007, no N/A), as live Workbench keeps such a column as text */
-    return { shard: { n: R, buf, cols, padded: X.padded(),  truncated: X.truncated(), hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
+    return { shard: { n: R, buf, cols, padded: X.padded(),  truncated: X.truncated(), open: X.open_quote(), hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
   }
   return { parseRange };
 }
