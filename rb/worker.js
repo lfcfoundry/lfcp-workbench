@@ -1072,7 +1072,7 @@ const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = []
 /* Dec 23 (lead 11): a second file picked while the first is still being stored no longer waits for that store (taxi 4-6 s, 13 s in WebKitGTK). The old helpers finish storing
    behind the new import (packing at once, no quiet-time jobs) and close when the store is done; the new import gets other helpers. Only when the threads fit (Chromium's
    per-tab limit) and the file is under 600 MB (WebKitGTK closes a tab above 8 GB). #noshed = old way (wait for the store) */
-const rbDetach = () => { if (/noshed/.test(location.hash) || !storeP || storeDone || !headers || DETACH.has(importGen) || srcSize > 600 * 1048576 || 2 * owners.length + SPARE.length > memRoom()) return false;
+const rbDetach = () => { if (/noshed/.test(location.hash) || !storeP || storeDone || !headers || DETACH.size || srcSize > 600 * 1048576 || 2 * owners.length + SPARE.length > memRoom()) return false;
   const old = owners, p = storeP; DETACH.set(importGen, catColumns().slice(0, plan.length)); const g = importGen; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; dropPk();
   p.catch(() => null).then(() => { DETACH.delete(g); old.forEach((w) => w.terminate()); }); return true; };
 const rbFlush = (imp) => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; if (imp && rbDetach()) { rbDone = storeP; return null; } relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
