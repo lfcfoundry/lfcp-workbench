@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.1039 */
+/* build 2026.12.23.1259 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -93,7 +93,7 @@ self.onmessage = async (e) => {
   else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
   else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
   else if (m.type === 'open') openView(m);
-  else if (m.type === 'query') queryView(m);
+  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; }); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'page') pageView(m);
   else if (m.type === 'export') exportView(m);
   else if (m.type === 'derive') deriveColumn(m);
@@ -2743,6 +2743,11 @@ async function ensureFullA() {   // the async form: waits for the helper's order
 }
 const MAX_COLUMN_ROWS = 20000000;   // column path: only the filtered and sorted columns are decoded, one block at a time
 let view = null, queryMod = null, colMod = null, lastDry = null;   // lastDry: the last Save made ahead (exportLfcp dry), kept for a Save of the same rows
+// What the open view shows now: cgen counts every step that changed its rows (a filter or sort other than none, a new column, a reopen that cleared a filter),
+// so a Save made ahead is kept while nothing changed (opening the table just imported, a plain no-filter query), and dropped by any real change, even one undone later.
+const PLAINQ = JSON.stringify({ f: {}, s: null });
+const qKey = (m) => { const f = {}; for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
+const viewSig = () => (view.cgen || 0) + '|' + view.total + '|' + view.columns.map((c) => c.name + ':' + c.type + ':' + (c.decimals || 0)).join(',');
 function scheduleWarm(m, total, delay) {
   // Warm the sort columns: whole-number, decimal and date columns are decoded on helper threads while the person looks at the first page,
   // so the first sort of one of them only has the selection scan left (the decode was most of a first sort).
@@ -2772,7 +2777,7 @@ async function openView(m) {
   setTimeout(prepSave, 0);
   if (view && (view.live || view.preview) && view.name === m.name) return send('opened', m.id, { name: m.name, total: view.total, columns: view.columns });   // still being saved: the kept columns answer
   if (view && !view.live && view.name === m.name && view.R && view.cols && !m.fresh) {   // the same dataset is already open (just imported): keep its decoded columns, start with no filter
-    view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map();
+    view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map(); if ((view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = PLAINQ;
     send('opened', m.id, { dictKept: Object.keys(view.dictCols || {}), name: m.name, total: view.total, columns: view.columns, reused: true });
     return scheduleWarm(m, view.total, m.warmDelay == null ? 0 : m.warmDelay);   // the columns the import did not keep are decoded in the background, as after a fresh open
   }
@@ -3229,6 +3234,7 @@ async function queryView(m) {
   setTimeout(prepSave, 0);
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   const t0 = performance.now(), active = Object.keys(m.filters || {}).filter((k) => m.filters[k]), plain = !m.sort && !active.length;
+  { const k = qKey(m); if (k !== PLAINQ || (view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = k; }   // only a no-filter query on a no-filter view leaves the rows as they were
   view.pending = null; zoneMinBlocks = m.gate || 0;
   if (plain) { view.filtered = false; return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: 0, decodedAll: !!view.rows }); }
   const colOk = view.flat && view.total <= MAX_COLUMN_ROWS;
@@ -3453,6 +3459,7 @@ function fromSeconds(ts, fn) {   // hour, minute, day, month or year of UTC epoc
 const DATE_AT = { month: [5, 7], day: [8, 10], hour: [11, 13], minute: [14, 16] };   // [first digit, shortest text]
 async function deriveColumn(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
+  view.cgen = (view.cgen || 0) + 1;
   try {
     deriveMod ||= MODS() && MODS().derive ? { derive: MODS().derive, isNumberDerive: MODS().isNumberDerive } : await import('../src/query/derive.mjs');
     const t0 = performance.now(), src = view.columns.find((c) => c.name === m.source), name = String(m.name || '').trim();
@@ -3636,7 +3643,7 @@ function warmSave() {
 // m.dry: a Save made ahead in quiet time for the format 3 download, built in memory only (no library entry, no file, no repack); it answers with the bytes and stops.
 async function exportLfcp(m) {
   if (!view) return m.repack ? undefined : send('error', m.id, { message: 'No dataset is open.' });
-  if (m.reuse && lastDry && lastDry.view === view && !storingCopy && !m.repack) {   // the page's Save made ahead holds these rows: keep its bytes as this Save's file (no packing)
+  if (m.reuse && lastDry && lastDry.view === view && lastDry.sig === viewSig() && lastDry.dryId === m.reuse && !storingCopy && !m.repack) {   // the page's Save made ahead holds these rows: keep its bytes as this Save's file (no packing)
     const D = lastDry; lastDry = null; const t0 = performance.now();
     const name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     const entry = { name, source: 'view of ' + D.srcName, rows: D.count, bytes: D.outBytes, columns: D.outCols, created: Date.now(), storage: STORAGE };
@@ -3647,7 +3654,7 @@ async function exportLfcp(m) {
     if (OPFS && !m.noRepack) scheduleRepack(Object.assign({}, m, { reuse: false }), entry, msgEpoch);
     return send('exportedLfcp', m.id, { reused: true, name, rows: D.count, bytes: D.outBytes, blob: D.blob, ms: Math.round(performance.now() - t0) });
   }
-  const ep = m.repack ? m.__ep : msgEpoch, srcView = view.name;   // ep: the message count at this Save (the idle repack stops as soon as it changes)
+  const ep = m.repack ? m.__ep : msgEpoch, srcView = view.name, dsig = m.dry ? viewSig() : '', dview = view;   // ep: the message count at this Save (the idle repack stops as soon as it changes)
   let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
     const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); const sortBy = await ensureFullA();
@@ -3752,7 +3759,7 @@ async function exportLfcp(m) {
     // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
     let blob, v; if (memSave) { let n = 0; for (const q of memParts) n += q.byteLength; const all = new Uint8Array(n); n = 0; for (const q of memParts) { all.set(q, n); n += q.byteLength; } memParts = null; v = await validateBytes(count, all); blob = new Blob([all]); } else { blob = await store.file(name); v = await validate(name, count, blob); }   // a file built in memory is checked on its bytes (no Blob reads)
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    if (m.dry) { lastDry = { view, srcName, count, outCols, outBytes, blob }; send('exportedLfcp', m.id, { dry: true, ep, epNow: msgEpoch, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) }); return; }
+    if (m.dry) { lastDry = view === dview && viewSig() === dsig ? { view, sig: dsig, dryId: m.id, srcName, count, outCols, outBytes, blob } : null; send('exportedLfcp', m.id, { dry: true, dryId: lastDry ? m.id : null, ep, epNow: msgEpoch, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) }); return; }
     const entry = { name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE };
     if (m.repack) { let did = false; if (outBytes < m.__oldBytes && msgEpoch === ep && view.name === srcView) { await catEdit((cat) => { const i = cat.findIndex((c) => c.name === m.repack); if (i < 0) return null; cat[i] = Object.assign({}, entry, { created: cat[i].created }); did = true; return cat; }); } if (did) await store.remove(m.repack); else await store.remove(name); return; }   // the smaller file replaces the Save's file in the library (not smaller, or the page did something meanwhile: it is dropped)
     if (memSave) { const sw = storedWait; persistQ = persistQ.then(() => sw).then(async () => { const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } await catEdit((cat) => { cat.push(entry); return cat; }); }).catch((e) => { store.remove(name); send('notice', m.id, { text: 'The saved view could not be kept in the library: ' + String(e && e.message || e) }); }); }   // stored once the import's copy is done; the answer (with the file) does not wait
