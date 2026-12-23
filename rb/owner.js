@@ -750,7 +750,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'svPorts') { RbSave.ownerPorts(m);
   } else if (m.t === 'saveView') {   // Save of a filtered or sorted view (rb/save.js): pre-packing and storing yield to it
     busy++; if (!svHold) svHold = new Promise((r) => { svRel = r; }); await LfcPack.init(); if (anyLazy()) await ensure([...shards.keys()], allCols());
-    try { await RbSave.ownerSave(m, qshards, (x, tr) => self.postMessage(x, tr), (id) => shards.get(id)); } catch (err) { self.postMessage({ t: 'svError', message: String(err && err.message || err) }); }
+    try { await RbSave.ownerSave(m, qshards, (x, tr) => self.postMessage(x, tr), (id) => shards.get(id)); } catch (err) { self.postMessage({ t: 'svError', sid: m.sid, message: String(err && err.message || err) }); }
     finally { if (--busy === 0 && svRel) { svRel(); svHold = svRel = null; } }
   } else if (m.t === 'pack') {
     const out = []; const t0 = performance.now(); let err = null;
