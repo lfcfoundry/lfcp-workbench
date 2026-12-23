@@ -98,3 +98,10 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - `rb/owner.js` `rsWarmStep`/`rsWarmHalf`: Chromium's sort practice uses 2,048 rows, 4 rounds, the two sorts in separate tasks (was 8,192 rows, 3 rounds). `#rsbig` = old way. Firefox and WebKitGTK already use 128 rows.
 - Phone run of Dec 22, 5:02 PM on f7fbbc7: 7 of 20 shop filters took 41-75 ms; one helper started 36-66 ms late, held by one practice round. `#nofp1` is not the cause.
 - Sort 0.35 s after a filter, middle ms, before vs after (live): taxi WebKitGTK 157 vs 59 (30), Chromium 122 vs 59 (17), Firefox 202 vs 73 (17); e-commerce 91 vs 36 (29), 67 vs 41 (24), 116 vs 57 (18). Still behind live: building the row order and one pack already begun.
+
+## Lead 10, third part (Dec 22): Save tapped soon after opening a file
+- Cause: the workers that pack the stored copy shared the cores with the Save, and the Save made ahead yielded to steps with a 4 ms timer even after Save was tapped.
+- `rb/worker.js` `pkHold`/`relAhead`/`relLate`: while a filtered or sorted view is saved, ahead or on a tap, those workers start no new block or piece. When a step stops the Save made ahead they go on at the next quiet moment, after 1 s, or when a whole-table Save needs them. `rb/owner.js` `pkHeld`, `pkServe`. `#nopkhold` = old way, `#nolaterel` = go on at once.
+- `rb/save.js` `rushJob`, `yieldNow`: a tapped Save makes the ahead-made one stop yielding, and its yields use a message instead of a timer. `#norush` = old way.
+- Filter, sort, Save 0.35 s apart right after opening, Save middle ms, before vs after (6 runs a side; WebKitGTK taxi 16): WebKitGTK e-commerce 350 vs 223, taxi 352 vs 252; Chromium taxi 153 vs 120; Firefox e-commerce 84 vs 45, taxi 133 vs 114, collisions 133 vs 73.
+- Phone run of Dec 22, 7:21 PM on 84c3691: shop filter 5.5 ms middle, 20 worst (`#rsbig`: 5 of 10 runs over 30 ms), so the smaller sort practice is proven. Add Column on taxi after a 0.35 s pause took 185-239 ms in 4 of 8 rebuild runs; helpers were done in 19 ms, cause not proven.
