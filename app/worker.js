@@ -2739,7 +2739,7 @@ async function ensureFullA() {   // the async form: waits for the helper's order
   ensureFull(); return 'f';
 }
 const MAX_COLUMN_ROWS = 20000000;   // column path: only the filtered and sorted columns are decoded, one block at a time
-let view = null, queryMod = null, colMod = null;
+let view = null, queryMod = null, colMod = null, lastDry = null;   // lastDry: the last Save made ahead (exportLfcp dry), kept for a Save of the same rows
 function scheduleWarm(m, total, delay) {
   // Warm the sort columns: whole-number, decimal and date columns are decoded on helper threads while the person looks at the first page,
   // so the first sort of one of them only has the selection scan left (the decode was most of a first sort).
@@ -3633,6 +3633,17 @@ function warmSave() {
 // m.dry: a Save made ahead in quiet time for the format 3 download, built in memory only (no library entry, no file, no repack); it answers with the bytes and stops.
 async function exportLfcp(m) {
   if (!view) return m.repack ? undefined : send('error', m.id, { message: 'No dataset is open.' });
+  if (m.reuse && lastDry && lastDry.view === view && !storingCopy && !m.repack) {   // the page's Save made ahead holds these rows: keep its bytes as this Save's file (no packing)
+    const D = lastDry; lastDry = null; const t0 = performance.now();
+    const name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
+    const entry = { name, source: 'view of ' + D.srcName, rows: D.count, bytes: D.outBytes, columns: D.outCols, created: Date.now(), storage: STORAGE };
+    try {
+      const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await D.blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; }
+      await catEdit((cat) => { cat.push(entry); return cat; });
+    } catch (err) { try { await store.remove(name); } catch {} return send('error', m.id, { message: 'Save failed: ' + String(err && err.message || err) }); }
+    if (OPFS && !m.noRepack) scheduleRepack(Object.assign({}, m, { reuse: false }), entry, msgEpoch);
+    return send('exportedLfcp', m.id, { reused: true, name, rows: D.count, bytes: D.outBytes, blob: D.blob, ms: Math.round(performance.now() - t0) });
+  }
   const ep = m.repack ? m.__ep : msgEpoch, srcView = view.name;   // ep: the message count at this Save (the idle repack stops as soon as it changes)
   let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
@@ -3738,7 +3749,7 @@ async function exportLfcp(m) {
     // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
     let blob, v; if (memSave) { let n = 0; for (const q of memParts) n += q.byteLength; const all = new Uint8Array(n); n = 0; for (const q of memParts) { all.set(q, n); n += q.byteLength; } memParts = null; v = await validateBytes(count, all); blob = new Blob([all]); } else { blob = await store.file(name); v = await validate(name, count, blob); }   // a file built in memory is checked on its bytes (no Blob reads)
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
-    if (m.dry) { send('exportedLfcp', m.id, { dry: true, ep, epNow: msgEpoch, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) }); return; }
+    if (m.dry) { lastDry = { view, srcName, count, outCols, outBytes, blob }; send('exportedLfcp', m.id, { dry: true, ep, epNow: msgEpoch, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) }); return; }
     const entry = { name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE };
     if (m.repack) { let did = false; if (outBytes < m.__oldBytes && msgEpoch === ep && view.name === srcView) { await catEdit((cat) => { const i = cat.findIndex((c) => c.name === m.repack); if (i < 0) return null; cat[i] = Object.assign({}, entry, { created: cat[i].created }); did = true; return cat; }); } if (did) await store.remove(m.repack); else await store.remove(name); return; }   // the smaller file replaces the Save's file in the library (not smaller, or the page did something meanwhile: it is dropped)
     if (memSave) { const sw = storedWait; persistQ = persistQ.then(() => sw).then(async () => { const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } await catEdit((cat) => { cat.push(entry); return cat; }); }).catch((e) => { store.remove(name); send('notice', m.id, { text: 'The saved view could not be kept in the library: ' + String(e && e.message || e) }); }); }   // stored once the import's copy is done; the answer (with the file) does not wait

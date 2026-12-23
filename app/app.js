@@ -15,12 +15,12 @@
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. Any step that changes the rows drops it (viewGen).
   const VIEWMSG = new Set(['open', 'query', 'derive', 'delete', 'gen', 'genclean', 'import']);
-  let viewGen = 0, pre = null, preT = 0, preBusy = false;
+  let viewGen = 0, pre = null, preT = 0, preBusy = null;   // preBusy: the Save made ahead now running ({ g, p })
   function schedulePre() { clearTimeout(preT); if (/[?&]noprepack=1/.test(location.search)) return; preT = setTimeout(prePack, 2000); }
   async function prePack() {
-    if (preBusy || pre || !G.cols.length || active) return; const g = viewGen; preBusy = true;
+    if (preBusy || pre || !G.cols.length || active) return; const g = viewGen; let done; preBusy = { g, p: new Promise((r) => (done = r)) };
     try { const r = await call({ type: 'exportLfcp', dry: true }); window.__preLast = { type: r.type, g, viewGen, ep: r.ep, epNow: r.epNow, ms: r.ms, msg: r.message }; if (r.type !== 'exportedLfcp' || g !== viewGen || r.ep !== r.epNow) return; const b3 = await toFormat3(r); if (g === viewGen) pre = { g, b3, rows: r.rows }; }
-    catch { /* a Save made ahead is only a head start: the Save itself still works */ } finally { preBusy = false; }
+    catch { /* a Save made ahead is only a head start: the Save itself still works */ } finally { preBusy = null; done(); }
   }
   const table = (rows, keys) => rows.length ? '<div class="wrap"><table><thead><tr>' + keys.map((k) => '<th>' + esc(k) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + keys.map((k) => '<td title="' + esc(r[k]) + '">' + esc(r[k]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p>No rows.</p>';
 
@@ -198,8 +198,9 @@
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
   async function saveLfcp(download) {
-    status('Saving LFCP…'); const ready = download && pre && pre.g === viewGen ? pre : null;
-    const r = await call({ type: 'exportLfcp' }); if (ready && r.type !== 'error') r.pre = ready.b3;
+    status('Saving LFCP…'); if (download && preBusy && preBusy.g === viewGen) await preBusy.p;   // a Save made ahead for these rows is under way: use it rather than pack the same rows twice
+    const ready = download && pre && pre.g === viewGen ? pre : null;
+    const r = await call({ type: 'exportLfcp', reuse: !!ready }); if (ready && r.type !== 'error') r.pre = ready.b3;
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0;
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
