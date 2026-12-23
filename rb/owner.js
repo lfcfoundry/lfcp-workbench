@@ -693,6 +693,9 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'lcgo') { labelCounts(true);
   } else if (m.t === 'pkPort') { PKP = m.port;   /* a piece already sent over an earlier port still answers there */ PKP.onmessage = (e) => { const f = pkJobs.get(e.data.id); pkJobs.delete(e.data.id); if (f) f(e.data.b); };
   } else if (m.t === 'pkOff') { pkOff();
+  } else if (m.t === 'tops') { topsRun(m).catch(() => {});
+  } else if (m.t === 'topsOff') { TPJ = null;
+  } else if (m.t === 'topsCells') { topsCells(m).catch(() => {});
   } else if (m.t === 'pkHold') { pkHeld(m.on);
   } else if (m.t === 'pkServe') { pkServe(m.port);
   } else if (m.t === 'ping') { self.postMessage({ t: 'pong' });
@@ -1541,10 +1544,31 @@ function memPart() {
   return o;
 }
 const opQ = []; let opRun = null;
+/* First rows ready before a sort is tapped (Dec 23): after a filter each helper works out the first TPT rows of every number and date-time column, both directions, among the rows it keeps, and sends them to the
+   page's worker, so a sort tapped next is a lookup there instead of a whole sort in every helper. All of it runs in pieces of about 1 ms: a tapped step waits for one piece at most, and the work goes on after
+   that step while the filter stays the same. The whole sort still runs right after the first page is out. #notops = off (worker.js) */
+let TPJ = null; const TPT = 256, TPCAP = 1024, tpCh = new MessageChannel(), tpQ = []; tpCh.port1.onmessage = () => { const f = tpQ.shift(); if (f) f(); }; const tpYield = () => new Promise((r) => { tpQ.push(r); tpCh.port2.postMessage(0); });
+function tpCut(L) { const n = L.n, K = L.K, ix = new Array(n); for (let i = 0; i < n; i++) ix[i] = i; ix.sort((a, b) => K[a] - K[b]);   /* a stable sort: equal keys stay in file order */
+  const m = Math.min(TPT, n), k2 = new Float64Array(TPCAP), s2 = new Int32Array(TPCAP), r2 = new Int32Array(TPCAP); for (let i = 0; i < m; i++) { const j = ix[i]; k2[i] = K[j]; s2[i] = L.S[j]; r2[i] = L.R[j]; } L.K = k2; L.S = s2; L.R = r2; L.n = m; if (m === TPT) { L.full = true; L.thr = k2[TPT - 1]; } }
+function tpScan(x, nb, rows, a, b, id, L, sg) { for (let q = a; q < b; q++) { const r = rows === null ? q : rows[q], k = nb !== null && (nb[r >> 3] >> (r & 7)) & 1 ? NaN : sg * x[r];
+  if (k !== k) { if (L.nn < TPT) { L.NS[L.nn] = id; L.NR[L.nn++] = r; } continue; } if (L.full && !(k < L.thr)) continue; L.K[L.n] = k; L.S[L.n] = id; L.R[L.n] = r; if (++L.n === TPCAP) tpCut(L); } }
+async function tpGap(tok, st) { if (performance.now() - st.t < 1) return true; do { await tpYield(); while (TPJ === tok && (opQ.length || opRun)) await new Promise((r) => setTimeout(r, 2)); if (TPJ !== tok) return false; } while (opQ.length || opRun); st.t = performance.now(); return true; }
+async function topsRun(m) { const tok = TPJ = { g: m.g }, st = { t: 0 }; if (!plan || !headers) return; if (!await tpGap(tok, st)) return; const ids = [...shards.keys()].sort((a, b) => a - b), all = ids.map((id) => shards.get(id)); if (all.some((x) => x.cold || x.lz)) return;
+  let n = 0; for (const sh of all) { const rs = rowsOf(sh); n += rs ? rs.length : sh.n; } let used = 0;
+  for (let c = 0; c < headers.length && used < 40; c++) { if (c < plan.length && (plan[c].numText || !(plan[c].kind === 'number' || plan[c].kind === 'whole' || isoTs(plan[c])))) continue;
+    if (!all.every((raw) => raw.kind[c] === 'whole' || (raw.kind[c] !== 'dict' && qview(raw).kind[c] !== 'text' && qview(raw).cols[c] instanceof Float64Array))) continue; used++; const out = [], tr = [];
+    for (const dir of ['desc', 'asc']) { const L = { K: new Float64Array(TPCAP), S: new Int32Array(TPCAP), R: new Int32Array(TPCAP), n: 0, full: false, thr: 0, nn: 0, NS: new Int32Array(TPT), NR: new Int32Array(TPT) }, sg = dir === 'desc' ? -1 : 1;
+      for (const raw of all) { const wh = raw.kind[c] === 'whole', x = wh ? raw.cols[c].v : qview(raw).cols[c], nb = (wh && raw.cols[c].nullBits) || null, rows = rowsOf(raw), N = rows ? rows.length : raw.n;
+        for (let a = 0; a < N; a += 4096) { tpScan(x, nb, rows, a, Math.min(N, a + 4096), raw.id, L, sg); if (!await tpGap(tok, st)) return; } }
+      tpCut(L); const nk = L.n, k = Math.min(TPT, nk + L.nn), K = new Float64Array(k).fill(NaN), S = new Int32Array(k), R = new Int32Array(k); for (let i = 0; i < nk; i++) K[i] = sg * L.K[i]; S.set(L.S.subarray(0, nk)); R.set(L.R.subarray(0, nk)); if (k > nk) { S.set(L.NS.subarray(0, k - nk), nk); R.set(L.NR.subarray(0, k - nk), nk); }
+      out.push({ dir, K, S, R, n }); tr.push(K.buffer, S.buffer, R.buffer); if (!await tpGap(tok, st)) return; }
+    self.postMessage({ t: 'tops', g: m.g, col: headers[c], lists: out }, tr); }
+  self.postMessage({ t: 'topsEnd', g: m.g }); }
+async function topsCells(m) { const tok = TPJ; if (!tok || tok.g !== m.g) return; const st = { t: 0 }; for (const L of m.lists) { const rows = []; for (let i = 0; i < L.S.length; i++) { if (!(i & 7) && !await tpGap(tok, st)) return; const p = { S: L.S.subarray(i, i + 1), R: L.R.subarray(i, i + 1) }; pgCells(p, { pg: 1, cols: m.cols }); rows.push(p.pg[0]); } self.postMessage({ t: 'topsRows', g: m.g, key: L.key, S: L.S, R: L.R, rows }); } }
 let FULLC = null, FULLP = null;   /* (Dec 12) after a quick first-rows sort pick, the whole sort is worked out at the next quiet moment and kept, so "all rows" never sorts twice (a step taken right after the sort paid for the pick plus a second sort: Chromium e-com +5% in the timing flow). Any other step drops it. #nofullc = old way */
 let FULLROWS = false; function fullPre(col, dir) { FULLC = null; FULLROWS = false; if (/nofullc/.test(location.hash)) return; const tok = {}, t0 = performance.now(); FULLP = tok; const go = () => { if (FULLP !== tok) return; if (opQ.length || opRun || (!FULLROWS && performance.now() - t0 < 40)) return setTimeout(go, 4);   /* the first page's rows go first */ SORTUQ = null; const part = sortPart(col, dir); if (SORTUQ) { part.uq = SORTUQ; SORTUQ = null; } if (FULLP === tok) FULLC = { col, dir, part }; }; setTimeout(go, 4); }
 async function runOp(m) {
-  if (!TOPSAFE.has(m.op)) TOPC.clear();
+  if (!TOPSAFE.has(m.op)) TOPC.clear(); if (m.op === 'filter' || !TOPSAFE.has(m.op)) TPJ = null;
   if (m.op !== 'rows' && m.op !== 'mem' && !(m.op === 'sort' && !m.top)) { FULLC = null; FULLP = null; } if (m.op === 'rows') FULLROWS = true;
   opT0 = performance.now(); opEp++; if (lruBytes > LRUMAX) trimLRU(null); busy++; try {
     if (!self.__matches) await loadQ();
