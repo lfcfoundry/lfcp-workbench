@@ -48,10 +48,11 @@ async function open(file) {
 // line starts are turned into CSV by helpers at the same time (rb/jsonw.js) and handed on in file order. Returns null when the rows do not start lines.
 async function parallel(file, X, nc, arr, first, heads, text) {
   const W = Math.max(1, Math.min(4, ((self.navigator || {}).hardwareConcurrency || 4) - 1)); if (W < 2 || file.size < (8 << 20)) return null;
-  const L = Math.min(first.length, LEARN); let starts = 0; for (let i = first.indexOf(10); i >= 0 && i < L - 1; i = first.indexOf(10, i + 1)) if (first[i + 1] === 123) starts++;
+  const rowAt = (u, i) => { let j = i + 1; while (j < u.length && (u[j] === 32 || u[j] === 9 || u[j] === 13)) j++; return j < u.length && u[j] === 123; };   /* a line that starts a row: spaces or tabs, then "{" (DuckDB writes its arrays with a tab first) */
+  const L = Math.min(first.length, LEARN); let starts = 0; for (let i = first.indexOf(10); i >= 0 && i < L - 1; i = first.indexOf(10, i + 1)) if (rowAt(first, i)) starts++;
   { const X2 = X; X2.reset(1, arr); const p = X2.in_ptr(L); new Uint8Array(X2.memory.buffer, p, L).set(first.subarray(0, L)); X2.run(L, 0, 0); const r = X2.rows(); X2.reset(0, arr); if (r < 2 || starts < r - 1) return null; }   /* every row in the first 1 MB starts a line */
   const PS = Math.max(4 << 20, Math.min(16 << 20, Math.ceil(file.size / (W * 4)))), cuts = [0];
-  for (let b = PS; b < file.size; b += PS) { const w = new Uint8Array(await file.slice(b, Math.min(file.size, b + 65536)).arrayBuffer()); let k = -1; for (let i = w.indexOf(10); i >= 0 && i < w.length - 1; i = w.indexOf(10, i + 1)) if (w[i + 1] === 123) { k = b + i + 1; break; } if (k > cuts[cuts.length - 1]) cuts.push(k); }
+  for (let b = PS; b < file.size; b += PS) { const w = new Uint8Array(await file.slice(b, Math.min(file.size, b + 65536)).arrayBuffer()); let k = -1; for (let i = w.indexOf(10); i >= 0 && i < w.length - 1; i = w.indexOf(10, i + 1)) if (rowAt(w, i)) { k = b + i + 1; break; } if (k > cuts[cuts.length - 1]) cuts.push(k); }
   cuts.push(file.size); const P = cuts.length - 1;
   const kb = new Uint8Array(X.memory.buffer, X.key_ptr(), X.key_off(nc)), keys = []; for (let c = 0; c < nc; c++) keys.push(kb.slice(X.key_off(c), X.key_off(c + 1)));
   const mod = await modP, ws = [], got = new Map(), wait = new Map(); let dead = null, rows = 0;

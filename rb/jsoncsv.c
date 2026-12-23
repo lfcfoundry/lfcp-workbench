@@ -133,8 +133,8 @@ EXPORT("run") u32 run(u32 n, u32 fin, u32 out) {
 // learn keys from bytes that start mid-file: rows from the first line that starts with '{' (JSON lines and one-row-per-line arrays)
 EXPORT("learn_at") u32 learn_at(u32 n) {
   const u8 *p = inb, *e = inb + n; u32 L = learning; learning = 1; u32 er = err;
-  while (p < e) { while (p < e && *p != 10) p++; if (p >= e) break; p++; if (p < e && *p == '{') break; }
-  while (p < e && *p == '{') { rowno++; scrn = 0; if (scrcap < (u32)(e - p) * 2 + 64) { u32 nc = (u32)(e - p) * 2 + (1 << 20); u8 *b = alloc(nc); if (!b) break; scr = b; scrcap = nc; } const u8 *q = p; if (obj(&q, e, 0, 0)) break; p = q; while (p < e && *p != 10) { if (!ws(*p) && *p != ',') { p = e; break; } p++; } if (p < e) p++; }
+  while (p < e) { while (p < e && *p != 10) p++; if (p >= e) break; p++; while (p < e && (*p == 32 || *p == 9 || *p == 13)) p++; if (p < e && *p == '{') break; }   /* a line that starts a row, also indented (pretty-printed arrays) */
+  for (;;) { while (p < e && (ws(*p) || *p == ',')) p++; if (p >= e || *p != '{') break; rowno++; scrn = 0; if (scrcap < (u32)(e - p) * 2 + 64) { u32 nc = (u32)(e - p) * 2 + (1 << 20); u8 *b = alloc(nc); if (!b) break; scr = b; scrcap = nc; } const u8 *q = p; if (obj(&q, e, 0, 0)) break; p = q; }
   learning = L; u32 got = err & ~er; err = er; return got;
 }
 EXPORT("set_learning") void set_learning(u32 v) { learning = v; }
