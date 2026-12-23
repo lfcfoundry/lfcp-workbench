@@ -640,7 +640,10 @@
   $('go').addEventListener('click', () => { const f = $('file').files[0]; if (f) runImport(f, false, $('zipbox').hidden ? { live: true } : { live: true, zipEntry: $('zipentry').value }); });
   $('cancel').addEventListener('click', () => { if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   $('selftest').addEventListener('click', selfTest);
-  let cmpP = null; const cmpLoad = () => cmpP ||= ['../rb/table-compare.js', 'compare.js'].reduce((p, src) => p.then(() => new Promise((y, n) => { const s = document.createElement('script'); s.src = src; s.onload = y; s.onerror = n; document.head.appendChild(s); })), Promise.resolve());   // Compare two files: nothing of it loads until the panel is opened
+  // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
+  let cmpP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js');
+    if (one) window.__TCW = URL.createObjectURL(new Blob(['self.__TCM=' + JSON.stringify(JSON.parse(el('rbwasm').textContent)['table-compare']) + ';\n' + el('tcwsrc').textContent], { type: 'text/javascript' }));
+    await pageScript(one ? 'table-compare.js' : '../rb/table-compare.js'); await pageScript('compare.js'); })();
   $('cmpbox').addEventListener('toggle', cmpLoad, { once: true });
   $('copy').addEventListener('click', async () => {
     const text = report(); let ok = false;

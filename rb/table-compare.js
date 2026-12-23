@@ -2,7 +2,7 @@
 //   const c = TableCompare.open(oldFile, newFile, { key: ['id'] (optional), onStep }); const r = await c.done; const rows = await c.page('changed', 0, 50); c.close();
 (function (g) { 'use strict';
   const here = (g.document && document.currentScript && document.currentScript.src) || g.location.href; let crew = null;
-  const start = (H) => { if (crew) return crew; const url = new URL('table-compare-worker.js', here), lead = new Worker(url), hs = []; for (let i = 0; i < H; i++) { const w = new Worker(url); w.onmessage = (e) => lead.postMessage(e.data.x, e.data.tr); hs.push(w); } lead.postMessage({ t: 'get' }); return (crew = { lead, hs }); };
+  const start = (H) => { if (crew) return crew; const url = g.__TCW || new URL('table-compare-worker.js', here), lead = new Worker(url), hs = []; for (let i = 0; i < H; i++) { const w = new Worker(url); w.onmessage = (e) => lead.postMessage(e.data.x, e.data.tr); hs.push(w); } lead.postMessage({ t: 'get' }); return (crew = { lead, hs }); };
   const many = () => Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4)));
   /* ready(): starts the helpers and lets them practice on two tiny made-up tables, so that the first real compare is as quick as the next. Call it when the person opens the compare panel. */
   const tiny = (z) => { let s = 'id,name,price,day,note\n'; for (let i = 0; i < 1500; i++) s += (i % 97 === z ? i + 9000 : i) + ',item ' + (i % 40) + ',' + (i % 50 === z ? 7.25 : i / 4) + ',2024-01-' + (10 + i % 20) + (i % 3 ? ',\n' : ',"a, b"\n'); return new File([s], 'practice.csv'); };

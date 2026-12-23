@@ -65,8 +65,9 @@ const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js
 if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
 for (const [n, t] of Object.entries(RB)) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 // page scripts read on first use: kept as text, run when asked (each one's hash is in the page's security rule)
-const UI = ['pagekit.js'].filter((n) => have('app/' + n)).map((n) => [n, safe(rd('app/' + n))]);
-for (const [n, t] of UI) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
+const UI = ['app/pagekit.js', 'rb/table-compare.js', 'app/compare.js'].filter(have).map((n) => [n.replace(/^.*\//, ''), safe(rd(n))]);
+const TCW = have('rb/table-compare-worker.js') ? safe(rd('rb/table-compare-worker.js')) : '';   // Compare two files: its helper, started from a blob like the others
+for (const [n, t] of [...UI, ['table-compare-worker.js', TCW]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 // page side: blob addresses for every script, then the engine's worker sources with their lookup tables
 const boot = `{const T=(id)=>document.getElementById(id).textContent,B=(t)=>URL.createObjectURL(new Blob([t],{type:'text/javascript'}));const head=${JSON.stringify(PRE)}+'self.__W='+T('rbwasm')+';self.__M='+window.__Msrc+';\\n';const U={},BL={};for(const n of ${JSON.stringify(Object.keys(CHILD))}){BL[n]=new Blob([head+(n==='jsonw.js'||n==='packer.js'?${JSON.stringify(PORT)}:'')+T('rb-'+n)],{type:'text/javascript'});U[n]=URL.createObjectURL(BL[n]);}U['../app/worker.js']=window.__WORKER_URL;window.__RB=U;if(!/Firefox\\//.test(navigator.userAgent)&&(/Chrome\\//.test(navigator.userAgent)||location.protocol!=='file:'))window.__KIDS=BL;}\n`;
 const css = rd('app/app.css').trim();
@@ -79,6 +80,6 @@ let html = rd('app/index.html');
 html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${h(appFinal)} ${UI.map(([, t]) => h(t)).join(' ')} 'wasm-unsafe-eval'; style-src ${h(css)}; worker-src blob:; connect-src ${test ? 'http://127.0.0.1:*' : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'">`);
 html = html.replace('<link rel="stylesheet" href="app.css">', '<style>' + css + '</style>').replace('<script defer src="app.js"></script>', '').replace(/<script src="\.\.\/vendor\/field-report\/field-report\.js"><\/script>[^\n]*\n/, '');
 // a function replacement: the sources contain '$' sequences that a replacement string would expand
-html = html.replace('</body>', () => Object.entries(RB).map(([n, t]) => '<script type="text/plain" id="' + n + '">' + t + '</script>\n').join('') + '<script type="text/plain" id="rbwasm">' + JSON.stringify(WASM) + '</script>\n' + UI.map(([n, t]) => '<script type="text/plain" id="ui-' + n + '">' + t + '</script>\n').join('') + '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script type="text/plain" id="f3src">' + f3Src + '</script>\n<script>' + appFinal + '</script>\n</body>');
+html = html.replace('</body>', () => Object.entries(RB).map(([n, t]) => '<script type="text/plain" id="' + n + '">' + t + '</script>\n').join('') + '<script type="text/plain" id="rbwasm">' + JSON.stringify(WASM) + '</script>\n' + UI.map(([n, t]) => '<script type="text/plain" id="ui-' + n + '">' + t + '</script>\n').join('') + '<script type="text/plain" id="tcwsrc">' + TCW + '</script>\n<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script type="text/plain" id="f3src">' + f3Src + '</script>\n<script>' + appFinal + '</script>\n</body>');
 writeFileSync(out, html);
 console.log('wrote ' + out + ' (' + (html.length / 1024).toFixed(0) + ' KB)' + (test ? ' [test build]' : ''));
