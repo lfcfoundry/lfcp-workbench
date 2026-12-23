@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 23
 
+- The public Workbench page is now the current app: it opens Excel, Parquet, Arrow, SQLite, JSON and zipped files, not only CSV.
 - Files the Workbench cannot read (DuckDB databases, .zst, .tar and similar) are now refused with a plain message instead of opening as garbage rows.
 - Arrow and Feather files open again, and Excel files open in WebKitGTK.
 - Parquet files with a text column of more than 65,535 different values open again.
