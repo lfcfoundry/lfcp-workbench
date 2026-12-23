@@ -8,6 +8,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 - Files the Workbench cannot read (DuckDB databases, .zst, .tar and similar) are now refused with a plain message instead of opening as garbage rows.
 - Arrow and Feather files open again, and Excel files open in WebKitGTK.
+- Parquet files with a text column of more than 65,535 different values open again.
 
 ## December 17
 - Rebuild tester page (2026.12.17.0852): faster reopen of a saved table and the WebAssembly filter. The live app is unchanged.
