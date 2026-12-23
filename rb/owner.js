@@ -731,9 +731,32 @@ function coldMask(z, n, op, v, mask) {   // value = S === 0 ? u[r] : S === 1 ? b
 /* (Dec 23) a numText column (exact text that only looks like numbers) answers =, !=, a list and "contains" from its text, as the current engine does: read as numbers,
    "=9223372036854010002" matched nothing. Only >, >=, <, <= compare by value */
 function exactTest(raw, c, f) { const p = raw.plan && raw.plan[c]; return !!(p && p.numText) && f.op !== 'gt' && f.op !== 'gte' && f.op !== 'lt' && f.op !== 'lte'; }
+/* The same tests on the cells' bytes, no text made (1 million 19-digit ids in Chromium: = took 675-1,608 ms with a text per row). Cells are plain numbers, so upper and lower case never matter */
+function textMask(x, n, f, mask) {
+  const B = x.bytes, off = x.off, op = f.op;
+  if (op === 'empty') { for (let r = 0; r < n; r++) if (off[r + 1] !== off[r]) mask[r] = 0; return; }
+  if (op === 'notEmpty') { for (let r = 0; r < n; r++) if (off[r + 1] === off[r]) mask[r] = 0; return; }
+  if (op === 'in') { const by = new Map(); for (const t of f.set) { const v = encU8.encode(t), k = v.length * 256 + (v.length ? v[v.length - 1] : 0), l = by.get(k); if (l) l.push(v); else by.set(k, [v]); }
+    for (let r = 0; r < n; r++) { if (!mask[r]) continue; const a = off[r], L = off[r + 1] - a, l = by.get(L * 256 + (L ? B[a + L - 1] : 0)); let hit = 0; if (l) for (let i = 0; i < l.length && !hit; i++) hit = sameBytes(B, a, l[i], L); mask[r] = hit; } return; }
+  const v = encU8.encode(f.value), L = v.length;
+  if (op === 'eq' || op === 'ne') { const hit = op === 'eq' ? 1 : 0, e = L ? v[L - 1] : 0; for (let r = 0; r < n; r++) { const a = off[r]; mask[r] &= off[r + 1] - a === L && (!L || (B[a + L - 1] === e && sameBytes(B, a, v, L))) ? hit : 1 - hit; } return; }
+  const v0 = v[0]; for (let r = 0; r < n; r++) { if (!mask[r]) continue; let hit = 0; for (let i = off[r], z = off[r + 1] - L; i <= z; i++) if (B[i] === v0 && sameBytes(B, i, v, L)) { hit = 1; break; } mask[r] = hit; }   /* contains */
+}
+const encU8 = new TextEncoder();
+function sameBytes(B, a, v, L) { for (let i = L - 1; i >= 0; i--) if (B[a + i] !== v[i]) return 0; return 1; }
+/* a number column written with a fixed count of decimals (12.50) also answers =, != and a list by that text: "=12.50" finds the row, "=12.5" does not (it was the other way round). The numbers are still
+   compared as numbers: the asked text is either exactly how a number prints in this column, or no row can be equal to it */
+function fixedTest(raw, c, f) {
+  const p = raw.plan && raw.plan[c]; if (!p || p.kind !== 'number' || !p.fmt || (f.op !== 'eq' && f.op !== 'ne' && f.op !== 'in')) return f;
+  const canon = (t) => { const v = Number(t); return t !== '' && v === v && Math.abs(v) < 1e21 && v.toFixed(p.fmt) === t ? String(v) : null; };
+  if (f.op === 'in') { const l = [...f.set].map(canon).filter((t) => t !== null); return !l.length ? { op: 'none' } : { op: 'in', values: l, set: new Set(l) }; }
+  const t = canon(f.value); return t === null ? { op: f.op === 'eq' ? 'none' : 'all' } : { op: f.op, value: t };
+}
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
   const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
-  if (exactTest(raw, c, f)) { const M = self.__matches; for (let r = 0; r < n; r++) if (mask[r] && !M(f, RbParse.cellText(raw, raw.plan, c, r), 0)) mask[r] = 0; return; }
+  if (exactTest(raw, c, f)) { if (rk !== 'dict') { textMask(raw.cols[c], n, f, mask); return; } }   /* labels: the label test below reads the same text */
+  else { f = fixedTest(raw, c, f); if (f.op === 'none') { mask.fill(0, 0, n); return; } if (f.op === 'all') return;
+    if (f.op === 'contains' && raw.plan[c] && raw.plan[c].kind === 'number' && raw.plan[c].fmt) { const x = raw.cols[c], d = raw.plan[c].fmt; for (let r = 0; r < n; r++) if (mask[r] && !(x[r] === x[r] && x[r].toFixed(d).includes(f.value))) mask[r] = 0; return; } }
   if (CMASK) { const z = coldRef(sh.id, c); if (z) { const k = rk === 'whole' ? 'num' : sh.kind[c]; let op = null, val = 0;   /* compact shard: compare its stored numbers in place, no unpacked 8-byte-a-row column per shard (WebKitGTK 100x memory climbed through filter) */
     if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1); }
     else if (k === 'num' && (f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); }
@@ -761,7 +784,7 @@ const filtWasm = () => { if (!FX) { try { FX = SHM1 ? shmWrap(new WebAssembly.In
 const WOP = { gt: 0, gte: 1, lt: 2, lte: 3, eq: 4, ne: 5 };
 function wCmp(sh, c, f) {   // [kind, column, op, value] when rb/filt.c gives the same answer as maskFor for this test, else null (the same choices, in the same order)
   const raw = shards.get(sh.id), rk = raw.kind[c];
-  if (exactTest(raw, c, f) || (CMASK && coldRef(sh.id, c))) return null;
+  if (exactTest(raw, c, f) || (CMASK && coldRef(sh.id, c))) return null; f = fixedTest(raw, c, f); if (f.op === 'none' || f.op === 'all') return null;
   if (rk === 'whole') { const x = raw.cols[c]; let op, val; if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; } else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); } else op = null;
     if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val]; }
   if (rk === 'dict') return null;

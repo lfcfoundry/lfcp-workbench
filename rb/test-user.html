@@ -280,15 +280,17 @@ for (const [name, ok, why] of await longFilters()) out.push({ name, ok, why });
 /* Dec 23: filters on a column kept as exact text that looks like numbers: long whole numbers, all different, and 12.50 next to 12.5. =, != and a list answer from the text, >, <, >=, <= by value
    (what the public page answers). The wanted row numbers are made here from the same text. */
 async function longFilters() {
-  const N = 20000, rows = []; for (let i = 0; i < N; i++) rows.push([String(i), '92233720368540' + String(10000 + i), i % 2 ? '12.50' : '12.5']);
-  const E = engine(rebuild), out = []; const i1 = await E.call({ type: 'import', file: new File([['seq,big,amt', ...rows.map((r) => r.join(','))].join('\n') + '\n'], 'longf.csv', { type: 'text/csv' }), delimiter: ',' });
+  const N = 20000, rows = []; for (let i = 0; i < N; i++) rows.push([String(i), '92233720368540' + String(10000 + i), i % 2 ? '12.50' : '12.5', (i % 400 / 4).toFixed(2)]);
+  const E = engine(rebuild), out = []; const i1 = await E.call({ type: 'import', file: new File([['seq,big,amt,fix', ...rows.map((r) => r.join(','))].join('\n') + '\n'], 'longf.csv', { type: 'text/csv' }), delimiter: ',' });
   if (i1.type !== 'done') { E.end(); return [['filter file is imported', false, i1.message || i1.type]]; }
   await E.call({ type: 'open', name: i1.dataset.name });
   const seqs = (t) => t.replace(/\r\n/g, '\n').trim().split('\n').slice(1).map((l) => l.split(',')[0]).join(' ');
   const one = rows[2][1], two = rows[7][1], mid = Number(rows[10000][1]);
   for (const [name, col, expr, keep] of [['=', 'big', '=' + one, (r) => r[1] === one], ['!=', 'big', '!=' + one, (r) => r[1] !== one], ['= a|b', 'big', '=' + one + '|' + two, (r) => r[1] === one || r[1] === two],
     ['contains', 'big', '10002', (r) => r[1].includes('10002')], ['>', 'big', '>' + rows[10000][1], (r) => Number(r[1]) > mid], ['<', 'big', '<' + rows[10000][1], (r) => Number(r[1]) < mid],
-    ['>=', 'big', '>=' + rows[10000][1], (r) => Number(r[1]) >= mid], ['<=', 'big', '<=' + rows[10000][1], (r) => Number(r[1]) <= mid], ['= 12.5', 'amt', '=12.5', (r) => r[2] === '12.5'], ['!= 12.5', 'amt', '!=12.5', (r) => r[2] !== '12.5'], ['> 12', 'amt', '>12', () => true]]) {
+    ['>=', 'big', '>=' + rows[10000][1], (r) => Number(r[1]) >= mid], ['<=', 'big', '<=' + rows[10000][1], (r) => Number(r[1]) <= mid], ['= 12.5', 'amt', '=12.5', (r) => r[2] === '12.5'], ['!= 12.5', 'amt', '!=12.5', (r) => r[2] !== '12.5'], ['> 12', 'amt', '>12', () => true],
+    ['= 12.50, 2 decimals', 'fix', '=12.50', (r) => r[3] === '12.50'], ['= 12.5, 2 decimals', 'fix', '=12.5', (r) => r[3] === '12.5'], ['!= 12.50, 2 decimals', 'fix', '!=12.50', (r) => r[3] !== '12.50'], ['!= 12.5, 2 decimals', 'fix', '!=12.5', () => true],
+    ['= a|b, 2 decimals', 'fix', '=12.50|7.25|7.5', (r) => r[3] === '12.50' || r[3] === '7.25'], ['contains .50, 2 decimals', 'fix', '.50', (r) => r[3].includes('.50')], ['> 12.5, 2 decimals', 'fix', '>12.5', (r) => +r[3] > 12.5]]) {
     await E.call({ type: 'query', filters: { [col]: expr }, sort: null }); const got = seqs(await text(await E.call({ type: 'export', delim: ',', bom: false }))), want = rows.filter(keep).map((r) => r[0]).join(' ');
     out.push(['filter ' + name + ' on exact-text numbers keeps the right rows', got === want, got === want ? '' : (got ? got.split(' ').length : 0) + ' rows, wanted ' + (want ? want.split(' ').length : 0)]);
   }
