@@ -105,3 +105,9 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - `rb/save.js` `rushJob`, `yieldNow`: a tapped Save makes the ahead-made one stop yielding, and its yields use a message instead of a timer. `#norush` = old way.
 - Filter, sort, Save 0.35 s apart right after opening, Save middle ms, before vs after (6 runs a side; WebKitGTK taxi 16): WebKitGTK e-commerce 350 vs 223, taxi 352 vs 252; Chromium taxi 153 vs 120; Firefox e-commerce 84 vs 45, taxi 133 vs 114, collisions 133 vs 73.
 - Phone run of Dec 22, 7:21 PM on 84c3691: shop filter 5.5 ms middle, 20 worst (`#rsbig`: 5 of 10 runs over 30 ms), so the smaller sort practice is proven. Add Column on taxi after a 0.35 s pause took 185-239 ms in 4 of 8 rebuild runs; helpers were done in 19 ms, cause not proven.
+
+## Lead 10, fourth part (Dec 22): sort and Save failing with "Cannot allocate Wasm memory" (Chromium)
+- Chromium lets one tab hold about 124 WebAssembly memories. The helpers' sort practice made a new one in every round and dropped it (up to 8 per helper), so quick steps right after a file is picked ran out: e-commerce, 4 helpers, steps 0.35 s apart, 11 of 16 runs failed on a9369a8's code; f7fbbc7 failed 2 of 6 sorts.
+- `rb/owner.js` `rsPrac`/`rsEnd`: one memory for all rounds, dropped at the end. `#rsleak` = old way. 0 of 28 runs failed (e-commerce, taxi, collisions).
+- `rb/owner.js` `rsInst`: with no room left, a tapped sort uses the JavaScript radix sort. `#rsnomem` = test it (sort 82 vs 38 ms, same saved bytes). Set to 16 threads on the 4-core machine: 4 of 4 sorts failed with the first part alone, 0 of 8 with both.
+- Still tight at 16 threads: counted 9-10 memories per helper (`MEMPER` in rb/worker.js says 9), 126 or so in all. Raising it costs a helper or two; measure on a real 16-thread machine first.
