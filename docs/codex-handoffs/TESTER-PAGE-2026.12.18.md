@@ -61,3 +61,4 @@ Findings: rebuild wins whole job in every cell on every device now; misses are f
 - 2026.12.22.2259: page only (rebuild 96eaa4a unchanged). Floating progress bar with four boxes, pause table, outside rivals back on phones (42 runs), shorter copied results.
 - 2026.12.22.2349: rebuild 0a5b003 (zip reader now included). Pause runs add the old-way arm #idle2=1,prefilt=0,svh=0 (shop 2 runs, taxi 4). Phone 42 runs, computer 69.
 - Rebuild tester 2026.12.23.1040: rebuild 660185e; each file is picked 3 seconds after the page opens; taxi short-pause runs; shorter lists (27 phone runs).
+- Rebuild tester 2026.12.23.1422: rebuild 0046fdc (phone memory fix, early Save fix); paused taxi runs first; switch arms #nopqwarm and #noinfl.
