@@ -21,18 +21,19 @@ jobs:
           sysctl -n hw.ncpu; sysctl -n hw.memsize
       - name: Enable safaridriver
         run: sudo safaridriver --enable
-      - name: Run checks
+      - name: Run checks (live page, then rebuild)
         continue-on-error: true
         run: |
           mkdir -p out
           python3 -m venv /tmp/v && /tmp/v/bin/pip install -q selenium 2>&1 | tail -2
-          /tmp/v/bin/python tools/safari-check/run.py > out/log.txt 2>&1 || true
-          cat out/log.txt
-      - name: Show log as notice
+          URL=https://lfcfoundry.github.io/lfcp-workbench/ /tmp/v/bin/python tools/safari-check/run.py > out/log-live.txt 2>&1 || true
+          URL=https://lfcfoundry.github.io/lfcp-workbench/rebuild-tester/wb-2026.12.22.2259/app/index.html /tmp/v/bin/python tools/safari-check/run.py > out/log-rebuild.txt 2>&1 || true
+      - name: Show logs as notices
         if: always()
         run: |
-          mkdir -p out; touch out/log.txt
-          python3 tools/safari-check/notice.py out/log.txt 9
+          mkdir -p out; touch out/log-live.txt out/log-rebuild.txt
+          python3 tools/safari-check/notice.py out/log-live.txt 4
+          python3 tools/safari-check/notice.py out/log-rebuild.txt 4
       - name: iPhone simulator
         if: always()
         run: |

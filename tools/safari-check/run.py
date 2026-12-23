@@ -1,6 +1,6 @@
 import json, time, sys, os
 from selenium import webdriver
-URL = "https://lfcfoundry.github.io/lfcp-workbench/"
+URL = os.environ.get("URL","https://lfcfoundry.github.io/lfcp-workbench/")
 d = webdriver.Safari()
 d.set_script_timeout(60)
 log = lambda *a: print(*a, flush=True)
@@ -45,6 +45,11 @@ try:
         log("storage after save", d.execute_async_script("var cb=arguments[arguments.length-1];navigator.storage.estimate().then(e=>cb(JSON.stringify(e)))"))
         d.get(URL); time.sleep(4)
         log("saved list after reload", d.execute_script("var e=document.getElementById('saved');return e?e.innerText.slice(0,300):'no #saved'"))
+        try:
+            btn=[b for b in d.find_elements("css selector","#saved button") if b.text.startswith("Open")][0]
+            btn.click(); time.sleep(5)
+            log("after Open:", d.execute_script("return document.body.innerText.replace(/\\s+/g,' ').slice(0,700)"))
+        except Exception as e: log("no Open click", repr(e)[:120])
         d.save_screenshot("out/reopen.png")
     except Exception as e:
         log("UI flow error", repr(e)[:300])
