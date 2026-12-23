@@ -1,6 +1,7 @@
 // rbparse.c: the rebuild's CSV reader (one pass, file bytes -> typed columns of one shard).
 // Build: clang --target=wasm32 -O3 -nostdlib -msimd128 -mbulk-memory -Wl,--no-entry -Wl,--export-memory
 //        -Wl,--initial-memory=1048576 -Wl,--max-memory=4294967296 -Wl,-z,stack-size=65536 -Wl,--export=__heap_base -Wl,--strip-all rbparse.c -o rbparse.wasm
+// rbparse-shm.wasm (one memory shared by a helper's parts): the same with -Wl,--import-memory -Wl,--initial-memory=2162688 -Wl,--global-base=197632; its __heap_base is SHMTOP in owner.js.
 // One call parses one byte range (whole lines). Every column follows the plan; a cell that breaks the plan stops the call and names the
 // column and the kind it needs (widen), so the caller re-plans and parses the range again. The finished shard is laid out in ONE region
 // (the "image") that the caller copies out with a single slice: no per-column copies.
@@ -35,6 +36,9 @@ EXPORT("widen_col") u32 widen_col(void){ return g_widen_col; }
 EXPORT("widen_kind") u32 widen_kind(void){ return g_widen_kind; }
 EXPORT("rows") u32 rows_(void){ return g_rows; }
 EXPORT("padded") u32 padded(void){ return g_pad; }
+// 1 = the bytes ended inside a quoted cell: this piece ends (or began) in the wrong place
+static u32 g_open;
+EXPORT("open_quote") u32 open_quote(void){ return g_open; }
 EXPORT("truncated") u32 truncated(void){ return g_trunc; }
 
 // ---- per-call areas (bump allocated after the input) ----
@@ -189,7 +193,7 @@ static inline int put(u32 c, u32 r, const u8* s, u32 l, int esc){
 EXPORT("parse") u32 parse(u32 len){
   const u8* s = (const u8*)g_in; u32 n = ncols;
   ((u8*)s)[len] = 10; ((u8*)s)[len + 1] = 34; ((u8*)s)[len + 2] = 10;   // sentinels: the field and quote searches always stop
-  u32 cap = count_nl(s, len) + 2; g_rows = 0; g_pad = g_trunc = 0; g_hi = g_bad8 = 0; g_widen_col = 0xffffffffu; g_widen_kind = 0;
+  u32 cap = count_nl(s, len) + 2; g_rows = 0; g_pad = g_trunc = 0; g_open = 0; g_hi = g_bad8 = 0; g_widen_col = 0xffffffffu; g_widen_kind = 0;
   top = al16(g_in + len + 64);
   // sizes: arena 3x input (decoding can grow a byte to 3), per column arrays
   u32 need = 0;
@@ -213,7 +217,7 @@ EXPORT("parse") u32 parse(u32 len){
       u32 fs, fe, nx; int esc = 0;
       if (s[p] == 34) {   // quoted cell
         u32 q = p + 1; fs = q;
-        for (;;) { q = find1(s, q, 34); if (q >= len) { fe = len; nx = len; goto cell; } if (s[q + 1] == 34) { esc = 1; q += 2; continue; } break; }
+        for (;;) { q = find1(s, q, 34); if (q >= len) { g_open = 1; fe = len; nx = len; goto cell; } if (s[q + 1] == 34) { esc = 1; q += 2; continue; } break; }
         fe = q; nx = q + 1;
         if (s[nx] != D && s[nx] != 10 && !(s[nx] == 13 && s[nx + 1] == 10)) {   // text after the closing quote joins the cell as plain text: keep the raw cell as text (no quote handling)
           u32 e2 = find2(s, nx, D, 10); if (e2 > len) e2 = len; fs = p; fe = e2; if (fe > fs && s[fe - 1] == 13 && s[fe] == 10) fe--; nx = fe; esc = 0;

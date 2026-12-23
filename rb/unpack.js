@@ -49,15 +49,22 @@ self.RbUnpack = (() => {
     const u = to < b.length ? b.subarray(0, to) : b;
     for (;;) {
       if (st === 3) { if (i >= to) return 3; if (u[i] === 34) { i++; st = 1; } else st = 0; continue; }
-      if (st === 1) { const j = u.indexOf(34, i); if (j < 0) return 1; i = j + 1; st = 3; continue; }
+      if (st === 1) { const j = nq(u, i, to); if (j < 0) return 1; i = j + 1; st = 3; continue; }
       if (i >= to) return st;
       if (st === 2 && u[i] === 34) i++;
-      else { let k = i + 1; for (;;) { const j = k < to ? u.indexOf(34, k) : -1; if (j < 0) { const c = u[to - 1]; return c === D || c === 10 ? 2 : 0; } const c = u[j - 1]; if (c === D || c === 10) { i = j + 1; break; } k = j + 1; } }
+      else { let k = i + 1; for (;;) { const j = nq(u, k, to); if (j < 0) { const c = u[to - 1]; return c === D || c === 10 ? 2 : 0; } const c = u[j - 1]; if (c === D || c === 10) { i = j + 1; break; } k = j + 1; } }
       if (look && look.subarray(0, look[64]).indexOf(i) >= 0) return -1;
       if (log && log[64] < 64) log[log[64]++] = i;
       st = 1;
     }
   }
+  // the next quote at or after k (before `to`), -1 = none: a short look first, because indexOf costs more than a few bytes when quotes are close together
+  function nq(u, k, to) { for (const m = Math.min(k + 24, to); k < m; k++) if (u[k] === 34) return k; return k < to ? u.indexOf(34, k) : -1; }
+  // which quote state at byte i (0 or 1) gives rows of nc cells after it, looking 64 KB ahead; -1 = neither (uneven rows)
+  function cutFits(b, i, q, lim, nc, D) { i = qLine(b, i, q, D, lim)[0]; if (i < 0) return false; let rows = 0, d = 0, st = 2;
+    for (; i < lim; i++) { const c = b[i]; if (st === 3) { if (c === 34) { st = 1; continue; } st = 0; } if (st === 1) { if (c === 34) st = 3; continue; } if (c === 34 && st === 2) { st = 1; continue; } st = 0; if (c === D) { d++; st = 2; } else if (c === 10) { st = 2; if (d !== nc - 1) return false; d = 0; if (++rows === 4) return true; } }
+    return rows > 0 && st !== 1; }
+  const cutState = (b, i, nc, D) => { if (nc < 2) return -1; const lim = Math.min(b.length, i + 65536); return cutFits(b, i, 0, lim, nc, D) ? 0 : cutFits(b, i, 1, lim, nc, D) ? 1 : -1; };
   // [the byte after the first line break outside quotes at or after i, 0], or [-1, state at the end] when there is none before `to`
   function qLine(b, i, st, D, to = b.length) {
     for (; i < to; i++) { const c = b[i]; if (st === 3) { if (c === 34) { st = 1; continue; } st = 0; } if (st === 1) { if (c === 34) st = 3; continue; } if (c === 34 && st === 2) { st = 1; continue; } if (c === 10) return [i + 1, 0]; st = c === D ? 2 : 0; }
@@ -69,6 +76,10 @@ self.RbUnpack = (() => {
     push(u) { if (!u.length) return; this.ch.push(u); this.at.push(this.n); this.n += u.length; }
     bytes(a, b) { const out = new Uint8Array(Math.max(0, b - a)); let i = this._find(a); for (let k = i; k < this.ch.length && this.at[k] < b; k++) { const c = this.ch[k], o = this.at[k], s = Math.max(a, o), e = Math.min(b, o + c.length); if (e > s) out.set(c.subarray(s - o, e - o), s - a); } return out; }
     lineEnd(pos) { if (pos >= this.n) return -1; for (let k = this._find(pos); k < this.ch.length; k++) { const c = this.ch[k], o = this.at[k], j = c.indexOf(10, Math.max(0, pos - o)); if (j >= 0) return o + j + 1; } return -1; }
+    // a likely row end at or after `to`, from the 64 KB that follow; the reader says afterwards whether every piece ended outside quotes (worker.js doImport reads again with rowEnd if not); -1 = not here yet
+    likelyEnd(from, to, nc, D) {
+      if (from > to) return from; if (to >= this.n || (!this.done && this.n < to + 65536)) return -1;
+      const w = this.bytes(to, Math.min(this.n, to + 65536)), q = cutState(w, 0, nc, D), r = q < 0 ? -1 : qLine(w, 0, q, D)[0]; return r >= 0 ? to + r : this.lineEnd(to); }
     // the end of the row that holds byte `to` (rows start at `from`, outside quotes): kept across calls while more bytes arrive; -1 = not here yet
     rowEnd(from, to, D) {
       let w = this.w; if (!w || w.from !== from || w.to !== to) w = this.w = { from, to, pos: from, st: 2 }; if (from > to) { this.w = null; return from; }
@@ -91,5 +102,5 @@ self.RbUnpack = (() => {
   const X2N = [0x40000000]; for (let k = 1; k < 32; k++) X2N[k] = mulp(X2N[k - 1], X2N[k - 1]);
   const x2nmodp = (n, k) => { let p = 0x80000000; while (n) { if (n % 2) p = mulp(X2N[k & 31], p); n = Math.floor(n / 2); k++; } return p; };
   const combine = (a, b, lenB) => (mulp(x2nmodp(lenB, 3), a) ^ b) >>> 0;
-  return { packed, open, Acc, qEnd, qLine, crc32, combine, ZIP_BAD };
+  return { packed, open, Acc, qEnd, qLine, cutState, crc32, combine, ZIP_BAD };
 })();
