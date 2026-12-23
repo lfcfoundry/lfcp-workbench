@@ -6,6 +6,10 @@ LFCP Workbench is a browser-based data multitool for ingestion, pipelining, and 
 
 Browser coverage: Chromium and Firefox are the priority and are checked before every merge; WebKitGTK is checked too, but it has no OPFS, so there the page keeps data in memory for the tab. The 3-browser check, the 5% total-time rule and the alternating old/new comparison method are described in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
+## Recent changes (2026-12-23)
+
+- LFCP format 3: the live app opens format 3 files and Save downloads format 3, through a helper worker (`app/f3.js`) running LFC-pack 2.0. Its own browser copies stay format 1 (LFC-pack 1.4.1). Format 2 is retired and refused. Decimal columns are written as real decimals, so other readers (Python, Go) see 1.25, not 125. The Save is made ahead after 2 s of quiet; a Save tapped right after a step takes about twice as long (accepted by the owner).
+
 ## Recent changes (2026-12-03 to 2026-12-04)
 
 - LFC-pack 1.4.1 (format-1 build) replaces 0.14.10 in the import and helper workers. The import copy, Parquet imports and Save pack without the number trial (same bytes as before, old speed); after a Save to browser storage and 3 s of quiet, an idle repack with the trial on makes the file smaller (e-commerce Save file 6.9% smaller, every cell identical) and stops at once on any page message. The older library stays for the tester links `lib=old` and `lib=cmp`.
