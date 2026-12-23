@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.1744 */
+/* build 2026.12.23.1816 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -325,6 +325,8 @@ const dupSlab = (c) => { const b = c.slab.slice(0), extra = [], o = { n: c.n, by
 // Chunk merging: every hand-back to the character parser ends the fast chunk and starts a small slow chunk, so a piece with thousands of hand-backs travels as thousands of tiny chunks (each a few buffers to
 // transfer, copy, hold and pack). Consecutive small chunks of the same shape are joined here, before the piece is posted; same rows in the same order, same values.
 const MERGE_SMALL = 2048, MERGE_MAX = 16384;
+// A date-time before 1970 cannot be packed as a time (lfc-pack refuses it, and the Save failed): such a column is packed as its text.
+function tsOld(a) { for (let i = 0; i < a.length; i++) if (a[i] < 0) return true; return false; }
 // Epoch seconds (UTC) of one chunk's fixed-width 'YYYY-MM-DD HH:MM:SS[.000000]' text column: { v, W } (W = the width of its first non-empty cell, -1 when none), or null when a cell does not fit.
 // The same rules and values as the import worker's tsColumnGen, which takes these when every chunk of the column has one with the same W; the parse helpers make them, side by side, so the
 // import worker no longer spends a turn per date column on it (taxi, cloud: 65-104 ms per column, waited for by add-column and Save).
@@ -529,7 +531,7 @@ async function packColsJob(m) {
         let tb = 0; for (const c of ch) tb += c.cols[k].bytes.length;
         const bytes = new Uint8Array(tb), start = new Int32Array(rows), end = new Int32Array(rows); let bo = 0, ro = 0;
         for (const c of ch) { const x = c.cols[k]; bytes.set(x.bytes, bo); for (let r = 0; r < c.n; r++) { start[ro + r] = x.start[r] + bo; end[ro + r] = x.end[r] + bo; } bo += x.bytes.length; ro += c.n; }
-        const nv = m.num && m.num[k] ? numFromText(bytes, start, end, rows) : null, tv = nv || m.noTs ? null : tsFromText(bytes, start, end, rows);
+        const nv = m.num && m.num[k] ? numFromText(bytes, start, end, rows) : null, tv0 = nv || m.noTs ? null : tsFromText(bytes, start, end, rows), tv = tv0 && !tsOld(tv0.values) ? tv0 : null;
         cols[m.headers[k]] = nv ? nv : tv ? { kind: 'ts', unit: tv.unit, values: tv.values, fmt: tv.fmt } : { bytes, start, end };
       } else {   // a number column with empty cells goes to LFC-pack as an array with nulls: its Float64Array form with NaN is 4-5 times slower to pack
         const a = new Float64Array(rows); let ro = 0, nan = false; for (const c of ch) { a.set(c.cols[k], ro); ro += c.n; }
@@ -3661,6 +3663,7 @@ async function exportLfcp(m) {
     const t0 = performance.now(), PH = { wait: Math.round(tE0 - (m.__a || tE0)), dates: m.__d ? Math.round(m.__d2 - m.__d) : 0, init: Math.round(tE1 - tE0), sort: Math.round(t0 - tE1), sortBy };   // Save's split before its own clock starts: queued, waiting for a date column, the deferred full sort
     const cols0 = view.columns, LV = view.live || view.liveL || null, liveB = !m.noLiveBytes && !!(LV && LV.gather) && (cols0.length > 128 || !m.noBytesSave) && cols0.every((c) => view.cols.has(c.name) || LV.isText(c.name));   // a wide table still held as imported chunks: its text cells go to LFC-pack as bytes, so no column is turned into strings first
     const tsSkip = (c) => !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(c.name) && !!(view.tsCache && view.tsCache.get(c.name));   // epoch seconds already made from the kept bytes: no date text is needed
+    for (const c of cols0) if (c.type === 'date' && !view.cols.has(c.name) && view.tsCache && view.tsCache.get(c.name) && tsOld(view.tsCache.get(c.name))) tsFill(view, c.name);   // before 1970: saved as text
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
     const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
@@ -3719,7 +3722,7 @@ async function exportLfcp(m) {
                 const Y = (v.charCodeAt(0) - 48) * 1000 + (v.charCodeAt(1) - 48) * 100 + (v.charCodeAt(2) - 48) * 10 + v.charCodeAt(3) - 48, M = (v.charCodeAt(5) - 48) * 10 + v.charCodeAt(6) - 48, D = (v.charCodeAt(8) - 48) * 10 + v.charCodeAt(9) - 48, h = (v.charCodeAt(11) - 48) * 10 + v.charCodeAt(12) - 48, mi = (v.charCodeAt(14) - 48) * 10 + v.charCodeAt(15) - 48, se = (v.charCodeAt(17) - 48) * 10 + v.charCodeAt(18) - 48;
                 const yy = M <= 2 ? Y - 1 : Y, era = Math.floor(yy / 400), yoe = yy - era * 400, doy = Math.floor((153 * (M + (M > 2 ? -3 : 9)) + 2) / 5) + D - 1, doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy; col[r] = ((era * 146097 + doe - 719468) * 24 + h) * 3600 + mi * 60 + se; }
               tc.set(c.name, col); }
-            if (col) { const t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = col[fx[i]]; } else t.set(col.subarray(start, end)); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: col.fmt }; continue; }
+            if (col && !tsOld(col)) { const t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = col[fx[i]]; } else t.set(col.subarray(start, end)); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: col.fmt }; continue; }
           }
           if (ArrayBuffer.isView(src)) {   // a number column goes to LFC-pack as a typed array, NaN for an empty cell (lfc-pack 0.14.6: 0.86 to 0.91x the time of a plain array with nulls in Chromium, Firefox and WebKitGTK, same bytes)
             const t = gatherF(src, fx, start, end);
@@ -4174,7 +4177,7 @@ function pqTs(a, unit, force) {
   if (!frac) { values = new Float64Array(n); for (let i = 0; i < n; i++) values[i] = a[i] / per; u = 's'; }
   else if (unit === 'ms' || unit === 'us') { values = a; u = unit; fmt += unit === 'ms' ? '.fff' : '.ffffff'; }
   else { for (let i = 0; i < n; i++) { const v = a[i]; if (v === v && v % 1000 !== 0) return null; } values = new Float64Array(n); for (let i = 0; i < n; i++) values[i] = a[i] / 1000; u = 'us'; fmt += '.ffffff'; }
-  return { kind: 'ts', unit: u, values, fmt };
+  return tsOld(values) ? null : { kind: 'ts', unit: u, values, fmt };
 }
 const pqIsExact = (ex, i, col) => !!ex && (ex === 'all' ? col.type === PQ.TY.I64 : ex.includes(i));   // exact INT64 as digit text: named columns, or every INT64 column after three restarts
 function pqNumText(a) {   // doubles have no fixed-decimal form: they are stored as the text a CSV would hold (the column still reads as a number)
