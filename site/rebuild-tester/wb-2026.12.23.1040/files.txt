@@ -6,6 +6,10 @@ app/index.html
 app/worker.js
 rb/filt.c
 rb/host.js
+rb/json.js
+rb/jsoncsv.c
+rb/jsoncsv.wasm
+rb/jsonw.js
 rb/kcount.c
 rb/kcount.wasm
 rb/kmerge.c
@@ -18,6 +22,7 @@ rb/parse.js
 rb/pinf.c
 rb/pinf.wasm
 rb/place.c
+rb/pq-warm.py
 rb/pq.js
 rb/pqw.c
 rb/pqw.js
@@ -30,6 +35,8 @@ rb/rsort.wasm
 rb/save.js
 rb/savew.c
 rb/snappy.c
+rb/sqlite.js
+rb/sqlitew.js
 rb/test-summary-reuse.html
 rb/test-user-files.js
 rb/test-user.html

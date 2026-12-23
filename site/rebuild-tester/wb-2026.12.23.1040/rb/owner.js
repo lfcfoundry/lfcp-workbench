@@ -9,7 +9,7 @@ if (BZ) { self.__bzIn = (to) => BZM.filter((x) => x[0] >= BZL - 1 && x[0] <= to)
 importScripts('../vendor/lfcp/' + (/t18/.test(location.hash) ? '1.8.0d' : (/savetier/.test(location.hash) ? '1.7.2t' : /lib172/.test(location.hash) ? '1.7.2' : /lib181/.test(location.hash) ? '1.8.1' : '1.8.3') + (/zprof/.test(location.hash) ? 'p' : '')) + '/lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js'); const BOOTMS = performance.now();   /* how long this helper took to load its scripts (timing lines only) */
 /* One memory for three of the helper's WebAssembly parts (CSV reader, two-column count, filter, export number writer): Chromium allows about 124 memories per tab, shared by every helper.
    Each part keeps its fixed data and stack in its own spot below SHMTOP; above it is scratch that each part uses only inside one call (#noshm1 = one memory each). Chromium-family only (#forceshm elsewhere): Firefox and WebKitGTK have no such limit, and WebKitGTK taxi reopen measured slower with it (Dec 17). */
-const SHM1 = !/noshm1/.test(location.hash) && (/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') || /forceshm/.test(location.hash)) && typeof WebAssembly === 'object' ? (self.__SHM1 = new WebAssembly.Memory({ initial: 33, maximum: 65536 })) : null, SHMTOP = 759120;
+const SHM1 = !/noshm1/.test(location.hash) && (/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') || /forceshm/.test(location.hash)) && typeof WebAssembly === 'object' ? (self.__SHM1 = new WebAssembly.Memory({ initial: 33, maximum: 65536 })) : null, SHMTOP = 759136;
 const shmWrap = (x) => Object.assign({}, x, { base: () => SHMTOP });
 const fWant = new Map(), NOPRIO = /noprio/.test(self.location.hash);   // piece id -> waiting requests from a user step (Save)
 const shards = new Map(); let plan = null, headers = null, delim = 44, packQ = [], packing = null, busy = 0, cur = -1;
@@ -26,7 +26,7 @@ function parseShard(id, bytes, curPlan, range) {
   if (r.shard.badUtf8 && enc === 'utf-8') { enc = 'windows-1252'; r = P.parseRange(bytes, curPlan, String.fromCharCode(delim), enc); }   // not UTF-8 after all: this owner reads Windows-1252 from here on; the coordinator tells the others (replan)
   const s = r.shard, n = s.n;
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
-  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh, bad: (s.padded || 0) + (s.truncated || 0) };   /* bad: rows filled or cut to the header's width */
+  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh, bad: (s.padded || 0) + (s.truncated || 0), open: s.open };   /* bad: rows filled or cut to the header's width */
   shards.set(id, sh); return sh;
 }
 // Parquet row group -> shard (same kinds as a parsed CSV range). Unsupported column kinds throw 'pqfallback' and the coordinator hands the file to the current engine.
@@ -51,18 +51,21 @@ function pqShard(id, g, r, pcols) {
       } else { for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (x < mn) mn = x; if (x > mx) mx = x; } pl.push({ kind: 'number', fmt: 0 }); cols.push(v); }
       meta.push({ nulls, min: mn, max: mx });
     } else if (v.codes) {   // dictionary chunk: labels packed end to end (off), codes as they come
-      const lb = v.lb, L = lb.n, off = new Int32Array(L + 1); let len = 0; for (let k = 0; k < L; k++) { len += lb.end[k] - lb.start[k]; off[k + 1] = len; }
-      const bytes = new Uint8Array(len); for (let k = 0; k < L; k++) bytes.set(lb.bytes.subarray(lb.start[k], lb.end[k]), off[k]);
+      const lb = v.lb, L = lb.n, off = new Int32Array(L + 1); let len = 0, seq = lb.start[0] === 0; for (let k = 0; k < L; k++) { const a = lb.start[k], e = lb.end[k]; if (a !== len) seq = false; len += e - a; off[k + 1] = len; }
+      let bytes; if (seq) bytes = lb.bytes.slice(0, len); else { bytes = new Uint8Array(len); const B = lb.bytes; for (let k = 0; k < L; k++) { const a = lb.start[k], e = lb.end[k]; let o = off[k]; if (e - a < 32) for (let j = a; j < e; j++) bytes[o++] = B[j]; else bytes.set(B.subarray(a, e), o); } }   /* (Dec 23) labels already end to end (every Parquet dictionary page): one copy, not one per label */
       pl.push({ kind: 'dict', fmt: 0 }); cols.push({ codes: new Uint32Array(v.codes.buffer, v.codes.byteOffset, n), dict: { bytes, off } }); meta.push({ nulls: -1, distinct: L });
     } else if (v.bytes) {   // plain text: cells end to end (one copy), off[r]..off[r+1]
-      const off = new Int32Array(n + 1); let len = 0, nulls = 0; for (let i = 0; i < n; i++) { const L = v.end[i] - v.start[i]; if (!L) nulls++; len += L; off[i + 1] = len; }
-      const bytes = new Uint8Array(len); for (let i = 0; i < n; i++) bytes.set(v.bytes.subarray(v.start[i], v.end[i]), off[i]);
+      const off = new Int32Array(n + 1), S = v.start, E = v.end; let len = 0, nulls = 0, seq = n === 0 || S[0] === 0; for (let i = 0; i < n; i++) { const a = S[i], L = E[i] - a; if (a !== len) seq = false; if (!L) nulls++; len += L; off[i + 1] = len; }
+      let bytes; if (seq) bytes = v.bytes.length === len && v.bytes.byteOffset === 0 && v.bytes.buffer.byteLength === len ? v.bytes : v.bytes.slice(0, len); else { bytes = new Uint8Array(len); const B = v.bytes; for (let i = 0; i < n; i++) { const a = S[i], e = E[i]; let q = off[i]; if (e - a < 32) for (let j = a; j < e; j++) bytes[q++] = B[j]; else bytes.set(B.subarray(a, e), q); } }   /* (Dec 23) cells already end to end (the page reader's own copy): kept as they are; else short cells byte by byte (a subarray per cell cost more than the copy) */
       const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); cols.push(x); meta.push({ nulls });
     } else throw PQFB();
   }
   const sh = { id, r0: 0, n, cols, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
   shards.set(id, sh); return sh;
 }
+/* (Dec 23) practice the Parquet page reader and pqShard on a made-up file when the page loads (compiled code is per thread), 4 rounds, each its own task; stops when a real job comes (WSTOP). #nopqwarm = old way */
+async function pqWarmRead() { if (/nopqwarm/.test(location.hash)) return; const gap = () => new Promise((r) => setTimeout(r, 0)); try { await gap(); if (WSTOP()) return; await RbPq.initAsync(); await gap(); if (WSTOP()) return;
+  const { b, ft } = RbPq.warmFile(), g = ft.groups[0]; for (let k = 0; k < 4; k++) { await gap(); if (WSTOP()) return; pqShard(-7, g, { a: 0, u: b }, ft.cols); shards.delete(-7); } } catch (e) { shards.delete(-7); } }
 // A saved LFCP file opened by the rebuild: one flat block becomes one shard, its columns (LfcPack R.columns, text as bytes) turned straight into the shard kinds.
 // cols: the catalog's columns ({ name, type, decimals | fmt }). decimals: the current engine kept the column as whole numbers scaled by 10^decimals; fmt: the rebuild's own count of decimals to show.
 const enc8 = new TextEncoder();
@@ -178,7 +181,7 @@ let LASTMSG = 0; const topQuiet = async () => { while (idle && performance.now()
 const TOPC = new Map(), TOPON = !/notopc/.test(location.hash) && (/wktopc/.test(location.hash) || !(/AppleWebKit\//.test((self.navigator && self.navigator.userAgent) || '') && !/Chrome\/|Chromium\//.test((self.navigator && self.navigator.userAgent) || '')));   /* (Dec 17) WebKitGTK: off (it slowed the filter after a reopen 2x, e-com 132-144 vs 64-82 ms); #wktopc = on */ let topRun = null;   /* (Dec 17) the first rows of each number column, both directions, worked out while the tab is quiet, so a sort's first page is a lookup (whole table, no filter only). #notopc = old way */
 const topSig = () => { let n = 0, x = 0; for (const sh of shards.values()) { n += sh.n; x = (x * 31 + sh.id + 7) | 0; } return shards.size + ':' + n + ':' + x; };
 const noFilter = () => { for (const sh of shards.values()) if (rowsOf(sh)) return false; return true; };
-function topIdle() { if (!TOPON || topRun || !plan || !headers) return; if (WKG && !/wktopro/.test(location.hash) && [...shards.values()].some((x) => x.ro)) return;   /* (Dec 17) WebKitGTK: no quiet-time top rows on a reopened file (they slowed the next filter 2x: e-com 132 vs 64 ms); #wktopro = old way */ topRun = (async () => { for (let c = 0; c < plan.length; c++) { const k = plan[c] && plan[c].kind; if (k !== 'number' && k !== 'whole') continue; for (const dir of ['desc', 'asc']) { if (!idle) return; const key = headers[c] + '|' + dir + '|' + topSig(); if (TOPC.has(key)) continue; let n = 0, ready = true; for (const sh of shards.values()) { n += sh.n; if (sh.lz && sh.cols[c] === undefined) ready = false; } if (!ready || n < 1000 || !noFilter() || [...shards.values()].some((x) => x.cold)) continue;   /* packed (cold) shards would unpack every column again: skipped */ const per = new Map(); let ok2 = true; for (const id of [...shards.keys()]) { await topQuiet(); if (!idle || !noFilter()) { ok2 = false; break; } const skip = new Set(shards.keys()); skip.delete(id); bzAt('top rows'); const p1 = sortTopNum(headers[c], dir, 1024, skip); if (!p1) { ok2 = false; break; } per.set(id, p1); await new Promise((r) => setTimeout(r, 0)); }   /* one shard at a time (about 32,768 rows), so a step waits at most one small piece */
+function topIdle() { if (!TOPON || topRun || !plan || !headers) return; if (WKG && !/wktopro/.test(location.hash) && [...shards.values()].some((x) => x.ro)) return;   /* (Dec 17) WebKitGTK: no quiet-time top rows on a reopened file (they slowed the next filter 2x: e-com 132 vs 64 ms); #wktopro = old way */ topRun = (async () => { for (let c = 0; c < plan.length; c++) { const k = plan[c] && plan[c].kind; if (k !== 'number' && k !== 'whole') continue; for (const dir of ['desc', 'asc']) { if (!idle) return; bzAt('top rows ' + c); const key = headers[c] + '|' + dir + '|' + topSig(); if (TOPC.has(key)) continue; let n = 0, ready = true; for (const sh of shards.values()) { n += sh.n; if (sh.lz && sh.cols[c] === undefined) ready = false; } if (!ready || n < 1000 || !noFilter() || [...shards.values()].some((x) => x.cold)) continue;   /* packed (cold) shards would unpack every column again: skipped */ const per = new Map(); let ok2 = true; for (const id of [...shards.keys()]) { await topQuiet(); if (!idle || !noFilter()) { ok2 = false; break; } const skip = new Set(shards.keys()); skip.delete(id); bzAt('top rows'); const p1 = sortTopNum(headers[c], dir, 1024, skip); if (!p1) { ok2 = false; break; } per.set(id, p1); await new Promise((r) => setTimeout(r, 0)); }   /* one shard at a time (about 32,768 rows), so a step waits at most one small piece */
         if (ok2 && idle && noFilter()) TOPC.set(key, topMerge(per, dir, 1024)); } } })().catch(() => {}).finally(() => { topRun = null; }); }
 function topMerge(per, dir, T) {   /* the first T of several shards' first-T lists: same order as sortTopNum (empties last, ties by shard then row) */
   const sg = dir === 'desc' ? -1 : 1, K = [], S = [], R = []; let n = 0; for (const p of per.values()) { n = p.n; for (let i = 0; i < p.K.length; i++) { K.push(p.K[i]); S.push(p.S[i]); R.push(p.R[i]); } }
@@ -218,7 +221,7 @@ function lzEager() { if (lzEg) return; lzEg = (async () => { const ids = [...sha
   while (busy || opQ.length) await new Promise((r) => setTimeout(r, 1)); await ensure([id], [c]); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzEg = null; }); }
 let lzBg = null;   /* at a quiet moment the rest of a lazily opened file is read, one shard at a time, stopping as soon as a step is asked for */
 let BGQ = false, LASTQ = 0;   /* (Dec 12) set by 'lzbg': the reopened file's blocks are read soon after the last step instead of at the quiet moment 0.3 s later; any step clears it (a sort clicked 0.3 s after a reopen read the first page's rows from ~20 blocks: Chromium e-com 60-75 ms) */
-function lzBackground() { if (lzBg || /nolzbg/.test(location.hash) || !anyLazy()) return; lzBg = (async () => { if (BGQ && !/lzbgwhole/.test(location.hash)) { await rawPre(() => !idle && !BGQ); const rk = (c) => { const k = plan[c] && plan[c].kind; return k === 'number' || k === 'whole' ? 0 : k === 'date' || k === 'ts' ? 2 : 1; }, cs = allCols().sort((a, b) => rk(a) - rk(b)); for (const c of cs) for (const sh of [...shards.values()]) { if (!idle && !BGQ) return; if (!sh.lz || sh.cols[c] !== undefined) continue; await ensure([sh.id], [c]); await new Promise((r) => setTimeout(r, 0)); } }   /* (Dec 12) the early read goes one column at a time, number columns first and dates last, so a step waits at most one column of one block */
+function lzBackground() { if (lzBg || /nolzbg/.test(location.hash) || !anyLazy()) return; lzBg = (async () => { if (BGQ && !/lzbgwhole/.test(location.hash)) { await rawPre(() => !idle && !BGQ); const rk = (c) => { const k = plan[c] && plan[c].kind; return k === 'number' || k === 'whole' ? 0 : k === 'date' || k === 'ts' ? 2 : 1; }, cs = allCols().sort((a, b) => rk(a) - rk(b)); for (const c of cs) for (const sh of [...shards.values()]) { if (!idle && !BGQ) return; if (!sh.lz || sh.cols[c] !== undefined) continue; bzAt('early read col ' + c); await ensure([sh.id], [c]); bzAt('early read done'); await new Promise((r) => setTimeout(r, 0)); } }   /* (Dec 12) the early read goes one column at a time, number columns first and dates last, so a step waits at most one column of one block */
     for (const sh of [...shards.values()]) { if (!idle && !BGQ) return; if (!sh.lz) continue; await ensure([sh.id], allCols()); if (MEMB < Infinity) await maybeCold(); await new Promise((r) => setTimeout(r, 0)); } })().catch(() => {}).finally(() => { lzBg = null; }); }
 async function lzRows(S, Rw, keys) {   /* a page of a lazily read shard: only its rows are read from the file (a sorted page touches up to 60 blocks; reading them whole cost more than the sort) */
   const by = new Map(); for (let i = 0; i < S.length; i++) { const sh = shards.get(S[i]); if (!sh || !sh.lz) continue; let l = by.get(S[i]); if (!l) by.set(S[i], (l = new Set())); l.add(Rw[i]); }
@@ -429,7 +432,10 @@ function wholeMask(x, n, f, mask) {   // same results as the Float64 view (empty
 }
 const qshards = { get: (id) => qview(shards.get(id)), keys: () => shards.keys(), values: function* () { for (const sh of shards.values()) yield qview(sh); } };
 let tsLen = [], tsUnit = [];   // kept for derived columns only; parsed dates are epoch ms
-function quoteParity(b, s, to) { let q = 0, i = 0; for (; i < s; i++) q ^= b[i] === 34 ? 1 : 0; const h = q; for (; i < to; i++) q ^= b[i] === 34 ? 1 : 0; return (h << 1) | q; }
+/* Two bits for each quote state (RbUnpack.qEnd) the range's first byte can have: the state after its last byte */
+const QLOG = new Int32Array(65);
+function cutInfo(b) { const to = b.length; let he = 0; if (!to) return 0xE4; if (b[0] === 34) { for (let q = 0; q < 4; q++) he |= RbUnpack.qEnd(b, 0, to, q, delim) << (2 * q); return he; }
+  QLOG[64] = 0; const e0 = RbUnpack.qEnd(b, 0, to, 0, delim, QLOG); let e1 = RbUnpack.qEnd(b, 0, to, 1, delim, null, QLOG); if (e1 < 0) e1 = e0; return e0 * 0x51 | e1 << 2; }   /* states 0, 2 and 3 are the same once a first byte that is no quote has passed */
 let RDB = null, RDK = 0; const RD_WK = /AppleWebKit/.test((self.navigator || {}).userAgent || '') && !/Chrome|Chromium/.test((self.navigator || {}).userAgent || '');   /* WebKitGTK reads into two reused buffers at every size: a fresh 4 MB buffer per read could set off WebKit memory cleanup that spun one helper for ~250 ms per read (about 1 import in 5-10 usable 3.5 s late; 0 with reuse). It also frees read buffers late: with a big table (30x taxi: usable 21.8 s instead of 46.8 s, read-in memory about 2 GB lower); Chromium reads faster with arrayBuffer() */
    /* two reused read buffers (one being parsed, one being read ahead): no new 4 MB buffer per range, which some browsers free late */
 async function readInto(file, b0, end) {
@@ -440,23 +446,18 @@ async function readInto(file, b0, end) {
 const READ_BAD = 'The browser stopped reading this file before its end. Please pick the file again.';
 async function readPlain(file, b0, end) { let u = null; try { u = new Uint8Array(await file.slice(b0, end).arrayBuffer()); } catch (e) { throw new Error(READ_BAD); } if (u.length !== end - b0) throw new Error(READ_BAD); return u; }
 /* (Dec 21) is a cut inside a quoted cell? Files with line breaks inside quotes (NYC collisions: one in every row) were read whole, found cut wrong, and read whole again. Now the next few rows after the cut are tried
-   both ways: the way that gives the header's number of columns is taken. Both helpers at a cut look at the same 64 KB, so they agree; the coordinator still checks every cut by counting quotes, and reads again if one is wrong.
+   both ways: the way that gives the header's number of columns is taken. Both helpers at a cut look at the same 64 KB, so they agree; the reader says when a piece ended inside a quoted cell, and the coordinator then reads again.
    #nocutq = the old way */
 const CUTQ = !/nocutq/.test(location.hash);
-function cutFits(b, i, q, lim, nc) { for (; i < lim; i++) { const c = b[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) break; } i++; let rows = 0, d = 0; q = 0;
-  for (; i < lim; i++) { const c = b[i]; if (c === 34) q ^= 1; else if (q) continue; else if (c === delim) d++; else if (c === 10) { if (d !== nc - 1) return false; d = 0; if (++rows === 4) return true; } }
-  return rows > 0 && !q; }
-function cutState(b, i) { const nc = headers.length; if (!CUTQ || nc < 2) return -1; const lim = Math.min(b.length, i + 65536); return cutFits(b, i, 0, lim, nc) ? 0 : cutFits(b, i, 1, lim, nc) ? 1 : -1; }   /* -1: neither way fits (uneven rows, stray quotes): the first line break, as before */
+const cutState = (b, i) => CUTQ ? RbUnpack.cutState(b, i, headers.length, delim) : -1;   /* -1: neither way fits (uneven rows): the first line break, as before */
 async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state at b0 and b1 when known: cuts go to the first line end outside quotes */   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
-  const pad = 65536; const end = Math.min(file.size, b1 + pad);
-  const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : await readPlain(file, b0, end);
-  const lineEnd = (i, q) => { for (; i < buf.length; i++) { const c = buf[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) return i + 1; } return buf.length; };
-  if (q0 != null) { const s = first ? 0 : lineEnd(0, q0), e = b1 >= file.size ? buf.length : lineEnd(Math.min(buf.length, b1 - b0), q1); return { buf, s, e, qh: 0, qb: 0 }; }
-  const cutAt = (i) => { const q = cutState(buf, i); if (q >= 0) return lineEnd(i, q); while (i < buf.length && buf[i] !== 10) i++; return i + 1; };
-  const s = first ? 0 : cutAt(0); let e = b1 - b0; e = e >= buf.length ? buf.length : Math.min(buf.length, cutAt(e));
-  if (b1 >= file.size) e = buf.length;
-  const qp = quoteParity(buf, s, Math.min(buf.length, b1 - b0));   /* quote parity: lets the coordinator see a cut that fell inside a quoted cell */
-  return { buf, s, e, qh: qp >> 1, qb: qp & 1 };
+  for (let pad = 65536; ; pad *= 8) { const end = Math.min(file.size, b1 + pad), all = end >= file.size;
+    const buf = pad === 65536 && RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : await readPlain(file, b0, end), to = Math.min(buf.length, b1 - b0), n = buf.length;   /* the two reused buffers only for the usual read: the other one may still be in use */
+    const cutAt = (i, q) => { if (q == null) { q = cutState(buf, i); if (q < 0) return buf.indexOf(10, i) + 1 || -1; } return RbUnpack.qLine(buf, i, q, delim)[0]; };
+    let s = first ? 0 : cutAt(0, q0), e = b1 >= file.size ? n : cutAt(to, q1);
+    if ((s < 0 || e < 0) && !all) continue;   /* (Dec 23) a row longer than what was read past the piece: read further (before, its end was cut off) */
+    if (s < 0) s = n; if (e < 0) e = n; if (e < s) e = s;
+    return { buf, s, e }; }
 }
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 function colsFor(sh) { const o = Object.create(null); for (let c = 0; c < headers.length; c++) { const k = sh.kind[c], x = sh.cols[c]; o[headers[c]] = k === 'ts' ? { kind: 'ts', unit: tsUnit[c], values: x, fmt: FMT[tsLen[c]] } : x; } return o; }
@@ -484,7 +485,7 @@ async function packAwayGently(sh, r0, r1) {
   if (!GENTLY) return packAway(colsSlice(sh, r0, r1)); gT = performance.now();
   if (!sh.pc) { bzAt('ready a shard'); const cols = sh.cols.slice(), P = sh.plan, pl = P.slice(), g0 = tsGen, g = RbParse.packColsGen(sh, P, headers.slice(0, P.length), TSNEG, 2048); let x; while (!(x = g.next()).done) { await gBreak(3); if (sh.pc || sh.cold || sh.plan !== P || g0 !== tsGen || P.some((p, c) => p !== pl[c]) || cols.some((v, c) => v !== sh.cols[c])) break; }
     if (x.done && !sh.pc) sh.pc = x.value; }   /* the shard changed meanwhile: made in one go below, as before */
-  await gBreak(3); if (!PKP) return null; return packAway(colsSlice(sh, r0, r1)); }
+  await gBreak(3); if (!PKP) return null; bzAt('slice cols'); const cs = colsSlice(sh, r0, r1); return packAway(cs); }
 function packAway(o) { bzAt('copy a piece for the packer');
   const tr = [], names = Object.keys(o), byBuf = new Map(), own = (v) => { const c = v.slice(); tr.push(c.buffer); return c; };
   for (const k of names) { const v = o[k]; if (ArrayBuffer.isView(v) || !v.bytes) continue; const n = v.start.length; let lo = Infinity, hi = 0; for (let r = 0; r < n; r++) { if (v.end[r] <= v.start[r]) continue; if (v.start[r] < lo) lo = v.start[r]; if (v.end[r] > hi) hi = v.end[r]; } let g = byBuf.get(v.bytes); if (!g) byBuf.set(v.bytes, g = { lo: Infinity, hi: 0 }); if (lo < g.lo) g.lo = lo; if (hi > g.hi) g.hi = hi; }   /* text columns point into one shared run of bytes: only the part this piece uses is copied, once */
@@ -493,7 +494,7 @@ function packAway(o) { bzAt('copy a piece for the packer');
     if (v.bytes) { const g = byBuf.get(v.bytes), n = v.start.length, start = new Int32Array(n), end = new Int32Array(n); for (let r = 0; r < n; r++) if (v.end[r] > v.start[r]) { start[r] = v.start[r] - g.lo; end[r] = v.end[r] - g.lo; } tr.push(start.buffer, end.buffer); return { bytes: g.b, start, end }; }
     if (v.kind === 'dict') return Object.assign({}, v, { ids: own(v.ids), labels: ArrayBuffer.isView(v.labels.bytes) ? { bytes: own(v.labels.bytes), start: own(v.labels.start), end: own(v.labels.end) } : v.labels });
     return v.kind === 'ts' ? Object.assign({}, v, { values: own(v.values) }) : v; });
-  const id = ++pkSeq; return new Promise((res) => { pkJobs.set(id, res); try { PKP.postMessage({ id, names, vals, opts: POPTS }, tr); } catch (e) { pkJobs.delete(id); res(null); } }); }
+  bzAt('piece copied'); const id = ++pkSeq; return new Promise((res) => { pkJobs.set(id, res); try { PKP.postMessage({ id, names, vals, opts: POPTS }, tr); } catch (e) { pkJobs.delete(id); res(null); } }); }
 /* a filtered or sorted view is being saved: the packing side starts no new block or piece until it is done */
 let PKH = null, pkRel = null; function pkHeld(on) { if (on) { if (!PKH) PKH = new Promise((r) => { pkRel = r; }); } else if (PKH) { pkRel(); PKH = pkRel = null; } }
 function pkServe(port) { let q = Promise.resolve(); port.onmessage = (e) => { const d = e.data; q = q.then(async () => { let b = null; try { await LfcPack.init(); while (PKH) await PKH; const o = Object.create(null); d.names.forEach((k, i) => { o[k] = d.vals[i]; }); b = await LfcPack.packBlock(o, Object.assign({}, d.opts, { _hold: () => PKH })); } catch (err) {} port.postMessage({ id: d.id, b }, b ? [b].flat().map((x) => x.buffer) : []); }); }; }   /* the packing side; a failed pack is done again by the asker, which reports its error */
@@ -545,7 +546,7 @@ async function saveWarmFake(mod) { if (headers) return; const R = 4096, W = ['RE
       if (/swlog/.test(location.hash)) console.log('sortwarm ok ' + H.join('|') + ' kinds ' + sh.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); sh.q = null; SORTUQ = null; LAB.clear(); } }
   }
 }
-self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { const n = +((/ownwarm=(\d+)/.exec(location.hash) || [])[1] || 4096); const md = ev.data.mod; LfcPack.init().then(() => LfcPack.warmShared(n)).then(() => md && !/noownsave/.test(location.hash) ? saveWarmFake(md) : null).catch(() => {}); return; }
+self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { const n = +((/ownwarm=(\d+)/.exec(location.hash) || [])[1] || 4096); const md = ev.data.mod; LfcPack.init().then(() => LfcPack.warmShared(n)).then(() => md && !/noownsave/.test(location.hash) ? saveWarmFake(md) : null).catch(() => {}).then(() => pqWarmRead()); return; }
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && spareW) { spareW = false; idle = false; }   // the spare's warm-up stops at its next gap
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
@@ -600,7 +601,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
-    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
+    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, open: sh.open, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
     if (!ST.noPrepack) packQ.push(m.id);
   } else if (m.t === 'zpiece') {   // a piece of a zip entry: find a block start (pieces after the first), unpack to the first block boundary at/after 'stop' (rb/pinf.c; method of pugz and rapidgzip)
     const t0 = performance.now(), X = (await WebAssembly.instantiate(m.pmod)).exports, fb = Math.floor(m.from / 8), lb = Math.min(m.csz, Math.ceil(Math.min(m.stop, m.csz * 8) / 8) + (4 << 20));
@@ -640,11 +641,13 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
       if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]), next.catch(() => {});   /* its error is met at the await above */
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1, m.ranges[k][3], m.ranges[k][4]]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
-      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, qh: rd.qh, qb: rd.qb, b0 });
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, open: sh.open, at: [b0 + rd.s, b0 + rd.e], b0 });
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
     } } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }   /* a read that failed used to leave the import waiting for ever */
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp, at0: performance.timeOrigin + t0, at1: performance.timeOrigin + performance.now(), born: performance.timeOrigin, boot: BOOTMS }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });   // packing starts after the coordinator's final plan (replan)
+  } else if (m.t === 'qscan') {   // the quote states of these ranges, for a file whose pieces began in the wrong place
+    const out = []; try { for (const [b0, b1, id] of m.ranges) { const b = await readPlain(FILE, b0, b1); out.push([id, cutInfo(b)]); } } catch (err) { self.postMessage({ t: 'zqs', i: m.i, err: String(err && err.message || err) }); return; } self.postMessage({ t: 'zqs', i: m.i, out });
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     LAB.clear();
     plan = m.plan; enc = m.enc || enc;
@@ -680,6 +683,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'pkHold') { pkHeld(m.on);
   } else if (m.t === 'pkServe') { pkServe(m.port);
   } else if (m.t === 'ping') { self.postMessage({ t: 'pong' });
+  } else if (m.t === 'drain') { HALT = true; spareW = false; warmed = true; idle = true; forced++; pump();   /* (Dec 23) a newer import came: pack the rest of the store at once, nothing else */
   } else if (m.t === 'idle') { if (!m.on && !/nohalt/.test(location.hash)) { HALT = true; spareW = false; } idle = m.on; if (idle) { bzAt('quiet'); pump(); warmLabels(); rsWarm(); lzBackground(); topIdle(); bzAt('quiet jobs begun'); if (LCMAX > 256) labelCounts(true);  }
   } else if (m.t === 'svStop') { RbSave.stopJob(m.sid);
   } else if (m.t === 'svRush') { RbSave.rushJob(m.sid);
