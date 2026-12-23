@@ -27,9 +27,13 @@ try:
     csv = os.path.abspath("out/t.csv")
     open(csv,"w").write("id,name,score\n"+"\n".join(f"{i},n{i%50},{(i*37)%1000}" for i in range(20000))+"\n")
     try:
-        d.find_element("id","file").send_keys(csv); time.sleep(8)
-        d.save_screenshot("out/imported.png")
-        log("body after import", d.execute_script("return document.body.innerText.slice(0,600)"))
+        d.execute_script("""
+          var rows=['id,name,score']; for(var i=0;i<20000;i++) rows.push(i+',n'+(i%50)+','+((i*37)%1000));
+          var f=new File([rows.join('\\n')+'\\n'],'t.csv',{type:'text/csv'});
+          var dt=new DataTransfer(); dt.items.add(f);
+          var inp=document.getElementById('file'); inp.files=dt.files;
+          inp.dispatchEvent(new Event('change',{bubbles:true}));""")
+        time.sleep(3)
         d.find_element("id","go").click(); time.sleep(10)
         log("after Import click:", d.execute_script("return document.body.innerText.slice(0,500)"))
         d.save_screenshot("out/imported.png")
