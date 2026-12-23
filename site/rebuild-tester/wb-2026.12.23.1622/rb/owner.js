@@ -1,5 +1,6 @@
 // LFCP Workbench rebuild: shard owner. Parses its byte ranges into shards it keeps, packs them at idle, answers queries on its own rows.
 'use strict';
+if ((/Android/.test((self.navigator || {}).userAgent || '') || /[#,&]wmax/.test(location.hash)) && !/nowmax/.test(location.hash)) importScripts(new URL('memcap.js', self.location.href).href);   // Android: small memory maximums, see memcap.js
 /* #busylog (test switch, for device runs): a 4 ms beat in this helper notes every gap of 12 ms or more as [start on the shared clock, ms, the jobs begun inside it, each with how many ms into the gap],
    and sends the list with the next timing line. A gap with no job begun inside it means the helper had no processor time or the browser held it. */
 const BZ = /busylog/.test(self.location.hash) ? [] : null; let BZL = 0; const BZM = []; const bzAt = (nm) => { if (BZ) { BZM.push([performance.now(), nm]); if (BZM.length > 60) BZM.shift(); } };

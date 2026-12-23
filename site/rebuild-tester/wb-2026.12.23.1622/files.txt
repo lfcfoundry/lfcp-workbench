@@ -14,6 +14,7 @@ rb/kcount.c
 rb/kcount.wasm
 rb/kmerge.c
 rb/kmerge.wasm
+rb/memcap.js
 rb/numtxt.c
 rb/owner.js
 rb/packer.js

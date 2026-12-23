@@ -1,5 +1,6 @@
 // rb/jsonw.js: a helper that turns one piece of a JSON lines file (or a one-row-per-line JSON array) into CSV rows (rb/json.js). Copyright (c) 2026 LFC Foundry. MIT License.
 'use strict';
+if ((/Android/.test((self.navigator || {}).userAgent || '') || /[#,&]wmax/.test(location.hash)) && !/nowmax/.test(location.hash)) importScripts(new URL('memcap.js', self.location.href).href);   // Android: small memory maximums, see memcap.js
 let X = null, arr = 0;
 const put = (b) => { const p = X.in_ptr(b.length); new Uint8Array(X.memory.buffer, p, b.length).set(b); };
 self.onmessage = async (e) => {
