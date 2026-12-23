@@ -239,6 +239,25 @@ for (const [k, [name, want, exact]] of Object.entries(SMALL)) {
   const why = !right ? 'rebuild gives the wrong answer: ' + JSON.stringify(r).slice(0, 200) + (same ? ' (so does the current engine)' : '') : !same ? 'right, but differs from the current engine' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : '';
   out.push({ name, ok: right && (same || !!exact), why: right && !same && exact ? 'right; the current engine differs' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : why });
 }
+/* Dec 23: an imported table is kept by itself while the page is quiet (no step, no Save). With browser storage it must open, cell for cell, in a page started afterwards; without it (some WebKitGTK builds) it is kept
+   in the tab and must open after another import. And a second file opened then must not take much longer than the first. Uses the raw worker: a call of any kind would count as a step. */
+async function kept() {
+  const big = (tag, n) => { const L = ['id,label,amount,day\n']; for (let i = 0; i < n; i++) L.push(`${i},${tag} ${i % 900},${(i * 37 % 9000) / 100},2026-${String(1 + i % 12).padStart(2, '0')}-${String(1 + i % 28).padStart(2, '0')}\n`); return new File(L, tag + '.csv', { type: 'text/csv' }); };
+  const start = () => { const w = new Worker(rebuild); if (self.RbHost) RbHost.attach(w, rebuild); const wait = new Map(), S = { stored: null }; let seq = 0;
+    w.onmessage = (e) => { const m = e.data || {}; if (m.type === 'stored') S.stored = m; const g = wait.get(m.id); if (g && !SKIP.has(m.type) && (!g.imp || m.type === 'done' || m.type === 'error')) { wait.delete(m.id); g.r(m); } };
+    S.call = (m) => new Promise((r) => { const id = 'k' + (++seq); wait.set(id, { imp: m.type === 'import', r }); setTimeout(() => { if (wait.delete(id)) r({ type: 'error', message: 'no answer' }); }, 60000); w.postMessage(Object.assign({}, m, { id })); }); S.end = () => w.terminate(); return S; };
+  const f1 = big('kept-one', 150000), f2 = big('kept-two', 150000), want = (await f1.text()).trim(), norm = (t) => t.replace(/\r\n/g, '\n').trim(), A = start(); await new Promise((r) => setTimeout(r, 1500));
+  let t = performance.now(); const i1 = await A.call({ type: 'import', file: f1, delimiter: ',', live: true }), t1 = performance.now() - t;
+  t = performance.now(); while (!A.stored && performance.now() - t < 25000) await new Promise((r) => setTimeout(r, 100)); const took = Math.round(performance.now() - t), st = A.stored;
+  if (!st) { A.end(); return [[false, 'not kept after 25 quiet seconds'], [false, 'not tried: the first table was never kept']]; }
+  let t2 = 0, i2 = null, B = A; const second = async () => { t = performance.now(); i2 = await A.call({ type: 'import', file: f2, delimiter: ',', live: true }); t2 = performance.now() - t; };
+  await second(); if (st.where !== 'tab') { A.end(); B = start(); const l = await B.call({ type: 'list' }); if (!(l.datasets || []).some((d) => d.name === st.name)) { B.end(); return [[false, 'not in the list of a page started afterwards'], [i2.type === 'done' && t2 <= 2 * t1 + 500, '']]; } }
+  const o = await B.call({ type: 'open', name: st.name }); await B.call({ type: 'query', filters: {}, sort: null }); const got = norm(await text(await B.call({ type: 'export', delim: ',', bom: false }))); if (st.where !== 'tab') await B.call({ type: 'delete', name: st.name }); B.end();
+  const ok = i1.type === 'done' && o.type === 'opened' && got === norm(want), fast = i2.type === 'done' && t2 <= 2 * t1 + 500;
+  return [[ok, ok ? '' : o.type + ' ' + (o.message || '') + firstDiff(want, got)], [fast, fast ? '' : `second file ${Math.round(t2)} ms, first ${Math.round(t1)} ms`], took, st.where];
+}
+const K = await kept(); console.log('kept after ' + K[2] + ' ms, ' + K[3]);
+out.push({ name: 'an imported table is kept without a Save, and opens with every cell afterwards', ok: K[0][0], why: K[0][1] }, { name: 'a second file opens about as quickly as the first', ok: K[1][0], why: K[1][1] });
 function firstDiff(a, b) { let i = 0; while (i < a.length && a[i] === b[i]) i++; return ' at character ' + i + ': current ' + JSON.stringify(a.slice(Math.max(0, i - 20), i + 40)) + ' rebuild ' + JSON.stringify(b.slice(Math.max(0, i - 20), i + 40)); }
 const pass = out.every((x) => x.ok), ms = Math.round(performance.now() - t0);
 document.getElementById('st').textContent = (pass ? 'PASS' : 'FAIL') + ': ' + out.filter((x) => x.ok).length + ' of ' + out.length + ' checks (' + ms + ' ms, file ' + file.name + ', columns used: ' + R.picked + ').';
