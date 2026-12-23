@@ -2,7 +2,7 @@
  * lfc-pack.js: JSON archive format LFC-pack (.json.lfc): blocks of rows, each field stored as columns, zstd inside, a footer with zone maps.
  * Part of JS-modules, https://github.com/lfcfoundry/JS-modules
  * Copyright (c) 2026 LFC Foundry. MIT License (see LICENSE at the repository root).
- * Version 1.8.9 (API 1)
+ * Version 2.0.0 (API 1)
  *
  * Needs WebAssembly (zstd, the tokenizer and the string deduplicator are compiled from C; page policy 'wasm-unsafe-eval' and nothing else). No other dependency, one file.
  * Contains zstd 1.5.7 (BSD-3-Clause, Meta Platforms), compiled to wasm32; see NOTICE-zstd.txt next to this file.
@@ -6251,7 +6251,7 @@
       .then(function (ok) { return ok === true; }, function () { return false; });
     return warmP;
   }
-  var api = { _waStats: function () { var z = S.zdec; return { restarts: WA.restarts, moved: WA.moved, want: WA.want, outCap: z && z.outCap ? z.outCap() : 0, inCap: z && z.inCap ? z.inCap() : 0, mem: z ? z.memBuf().byteLength : 0, arena: ARENA.buf ? ARENA.buf.byteLength : 0 }; }, _wa: function (on, est) { WA_ON = !!on; if (est != null) WA.est = est; arenaDrop(); return { restarts: WA.restarts, moved: WA.moved, want: WA.want, outCap: S.zdec && S.zdec.outCap ? S.zdec.outCap() : 0, inCap: S.zdec && S.zdec.inCap ? S.zdec.inCap() : 0, mem: S.zdec ? S.zdec.memBuf().byteLength : 0 }; }, _arena: function (on, ms) { ARENA_ON = !!on; if (ms != null) ARENA_MS = ms; arenaDrop(); return ARENA_ON; }, _arenaBytes: function () { return ARENA.buf ? ARENA.buf.byteLength : 0; }, trim: trim, clearCache: clearCache, cacheLimit: cacheLimit, cacheBytes: cacheBytes, _trimPacker: trimPacker, _helperTrimMs: function (ms) { HELPER_TRIM_MS = ms; }, _autoTrimMs: function (ms) { AUTO_TRIM_MS = ms; if (S.idle) { clearTimeout(S.idle); S.idle = null; } }, hash: hash, aggregate: auto(aggregate, false), unpackColumns: auto(unpackColumns, false), summary: auto(summary, false), pyramids: auto(pyramids, false), graph: auto(graph, false), geo: auto(geo, false), view: auto(view, false), views: auto(views, false), addGraph: auto(function (file, g, table) { return addGraph(bytesOf(file), graphBuild(g, table)); }, true), _addSection: function (b, id, p) { need(true); return addSection(b, id, p); }, _sumCol: function (k, col, n, q) { return sumColumn(k, col, n, undefined, q !== null && typeof q === "object" ? sumReq(n, q.q !== false, q.pyramids) : q !== false); }, packRows: auto(packRows, true), packTables: auto(function (x, o) { return o && o.base ? packDelta(x, o) : packTables(x, o); }, true), unpackTables: auto(unpackTables, false), pool: function (o) { return init({ readOnly: true }).then(function () { return makePool(o); }); }, _job: function (m) { return runJob(m); }, init: init, modules: modules, pack: auto(pack, true), packRowsParallel: packRowsParallel, packColumnsParallel: packColumnsParallel, unpackColumnsParallel: unpackColumnsParallel, unpackRowsParallel: unpackRowsParallel, packParallel: packParallel, packParallelStream: packParallelStream, warmPack: warmPack, warm: warm, warmShared: function (n) { return init().then(function () { return warmShared(n); }); }, packStream: packStream, packBlock: packBlock, unpack: auto(unpack, false), info: auto(info, false), metadata: auto(metadata, false), unpackRows: auto(unpackRows, false), open: open, stats: auto(stats, false), unpackText: auto(unpackText, false), version: '1.8.9', apiVersion: 1 };
+  var api = { _waStats: function () { var z = S.zdec; return { restarts: WA.restarts, moved: WA.moved, want: WA.want, outCap: z && z.outCap ? z.outCap() : 0, inCap: z && z.inCap ? z.inCap() : 0, mem: z ? z.memBuf().byteLength : 0, arena: ARENA.buf ? ARENA.buf.byteLength : 0 }; }, _wa: function (on, est) { WA_ON = !!on; if (est != null) WA.est = est; arenaDrop(); return { restarts: WA.restarts, moved: WA.moved, want: WA.want, outCap: S.zdec && S.zdec.outCap ? S.zdec.outCap() : 0, inCap: S.zdec && S.zdec.inCap ? S.zdec.inCap() : 0, mem: S.zdec ? S.zdec.memBuf().byteLength : 0 }; }, _arena: function (on, ms) { ARENA_ON = !!on; if (ms != null) ARENA_MS = ms; arenaDrop(); return ARENA_ON; }, _arenaBytes: function () { return ARENA.buf ? ARENA.buf.byteLength : 0; }, trim: trim, clearCache: clearCache, cacheLimit: cacheLimit, cacheBytes: cacheBytes, _trimPacker: trimPacker, _helperTrimMs: function (ms) { HELPER_TRIM_MS = ms; }, _autoTrimMs: function (ms) { AUTO_TRIM_MS = ms; if (S.idle) { clearTimeout(S.idle); S.idle = null; } }, hash: hash, aggregate: auto(aggregate, false), unpackColumns: auto(unpackColumns, false), summary: auto(summary, false), pyramids: auto(pyramids, false), graph: auto(graph, false), geo: auto(geo, false), view: auto(view, false), views: auto(views, false), addGraph: auto(function (file, g, table) { return addGraph(bytesOf(file), graphBuild(g, table)); }, true), _addSection: function (b, id, p) { need(true); return addSection(b, id, p); }, _sumCol: function (k, col, n, q) { return sumColumn(k, col, n, undefined, q !== null && typeof q === "object" ? sumReq(n, q.q !== false, q.pyramids) : q !== false); }, packRows: auto(packRows, true), packTables: auto(function (x, o) { return o && o.base ? packDelta(x, o) : packTables(x, o); }, true), unpackTables: auto(unpackTables, false), pool: function (o) { return init({ readOnly: true }).then(function () { return makePool(o); }); }, _job: function (m) { return runJob(m); }, init: init, modules: modules, pack: auto(pack, true), packRowsParallel: packRowsParallel, packColumnsParallel: packColumnsParallel, unpackColumnsParallel: unpackColumnsParallel, unpackRowsParallel: unpackRowsParallel, packParallel: packParallel, packParallelStream: packParallelStream, warmPack: warmPack, warm: warm, warmShared: function (n) { return init().then(function () { return warmShared(n); }); }, packStream: packStream, packBlock: packBlock, unpack: auto(unpack, false), info: auto(info, false), metadata: auto(metadata, false), unpackRows: auto(unpackRows, false), open: open, stats: auto(stats, false), unpackText: auto(unpackText, false), version: '2.0.0', apiVersion: 1 };
 // Copyright (c) 2026 LFC Foundry. MIT License. Source part of lfc-pack.js (joined by build.py).
 
   // ================================================================ delta saves v2 (prototype, off by default): packTables(x, { base }) / unpackTables(file, { base })
@@ -9564,13 +9564,15 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   var KNOWN_FEAT = { 1: 1, 4: 1, 7: 1, 8: 1, 10: 1, 11: 1, 12: 1, 13: 1, 14: 1, 15: 1, 16: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1, 25: 1 };
   var FEAT_ROWS = 21;   // (2.0) rows inserted or deleted by an edit save: the row order and the added rows (every column lists it)
   var MAJOR3 = 3;
-  function isMajor(m) { return m === MAJOR || m === MAJOR3; }
-  // oldestReader (Save option, owner's name 12.11): the oldest lfc-pack the file must open in. '2.0' or later (the
-  // default): format 3 within the 2.0 core features. Any 1.x: a format 2 file, which lfc-pack 1.x reads.
+  function isMajor(m) { return m === MAJOR3; }
+  // oldestReader (Save option, owner's name 12.11): the oldest lfc-pack the file must open in. Only '2.0' or later:
+  // format 2 is retired (owner, 12.22: "Remove it completely"); lfc-pack 1.8.9 is the last version that writes or reads it.
+  var RETIRED = 'format 2 is retired: lfc-pack 2.0 saves and opens format 3 only. lfc-pack 1.8.9 is the last version that opens a format 2 file; open it there and save it again to make a format 3 file';
   function fileMajor(opts) {
     var o = opts && opts.oldestReader; if (o === undefined || o === null) return MAJOR3;
-    var m = /^(\d+)(?:\.(\d+))?/.exec(String(o)); if (!m) throw new TypeError("LFCP: oldestReader must look like '2.0' or '1.8'");
-    return +m[1] >= 2 ? MAJOR3 : MAJOR;
+    var m = /^(\d+)(?:\.(\d+))?/.exec(String(o)); if (!m) throw new TypeError("LFCP: oldestReader must look like '2.0'");
+    if (+m[1] < 2) throw new Error('LFCP: ' + RETIRED);
+    return MAJOR3;
   }
   function featName(id) { return FEATURES[id] || ('feature ' + id); }
   // sorted word lists restart their shared-start chain every FRONT_BLOCK words, so a reader can rebuild only the words
@@ -9791,7 +9793,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   }
   // the part: u32 index length, JSON index { column: { page: [offset, length] } }, then the words of every page
   function jumpJob(names, enc, link, tmpl, n, opts) {
-    if (root.__NOJUMP || fileMajor(opts) !== MAJOR3 || n < HEAD_MIN || opts._inHead || !jw()) return null;
+    if (root.__NOJUMP || n < HEAD_MIN || opts._inHead || !jw()) return null;
     var ix = {}, parts = [], off = 0, any = false, i, j;
     for (i = 0; i < names.length; i++) {
       var e = enc[i]; if (link[i] || tmpl[i] || !e || !(e.enc === E_MC || e.enc === E_DATE && e.params[1] === E_MC && !root.__NODJUMPW) || !e.ps) continue;   // (2.0 part 6) date-time pages too (their memory-compression pages are mostly running differences); __NODJUMPW off
@@ -10033,7 +10035,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   // memory-compression is still tried on a column whose plain form is over MANY_BPV bytes a row (half a plain double). links: true
   // or a remembered plan keeps the link search. globalThis.__NOMANY = off.
   var NUM_CHEAP = 1024, LINK_MIN = 2048, MANYC = false, MANY_COLS = 64, MANY_BPV = 4;
-  function manyCols(cols, opts) { return fileMajor(opts) === MAJOR3 && levelOf(opts) === 3 && !opts._inHead && !root.__NOMANY && Object.keys(cols).length >= MANY_COLS; }
+  function manyCols(cols, opts) { return levelOf(opts) === 3 && !opts._inHead && !root.__NOMANY && Object.keys(cols).length >= MANY_COLS; }
   // (2.0, feature 23) numbers any row of which is read on its own, for quickOpen files. A piece per page: scale (values are whole
   // numbers / 10^scale), block shift, count of odd values (u16), block count (u32); then for each block of 2^shift rows its smallest whole number
   // (f64), for each its place in the codes (u32, bytes), for each its bits per row (u8; 128 added when the block has empty rows, whose
@@ -11455,7 +11457,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   function headRoom(len) { return Math.max(256, Math.ceil(len / 16)); }
   function startHead(body, area, flags, major) {   // major: 3 for a format 3 file (streams stay format 2 until their new layout)
     var o = new Uint8Array(HEAD_FIXED + area), dv = new DataView(o.buffer);
-    dv.setUint32(0, HEAD_MAGIC, true); dv.setUint16(4, major || MAJOR, true); dv.setUint16(6, flags, true); dv.setUint32(8, body.length, true);
+    dv.setUint32(0, HEAD_MAGIC, true); dv.setUint16(4, major || MAJOR3, true); dv.setUint16(6, flags, true); dv.setUint32(8, body.length, true);
     dv.setUint32(12, Z.crc32(body) >>> 0, true); dv.setUint32(16, area, true); o.set(body, HEAD_FIXED); return o;
   }
   // the parts directory (other tables, documents, files): name, kind, offset, length, unpacked length
@@ -11511,9 +11513,9 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (b.length < HEAD_FIXED) throw new Error('LFCP: need at least 24 bytes for the head');
     var dv = new DataView(b.buffer, b.byteOffset, b.length);
-    if (dv.getUint32(0, true) !== HEAD_MAGIC) throw new Error('LFCP: no format 2 or 3 head at the start');
+    if (dv.getUint32(0, true) !== HEAD_MAGIC) throw new Error('LFCP: no format 3 head at the start');
     var major = dv.getUint16(4, true), flags = dv.getUint16(6, true), hl = dv.getUint32(8, true), crc = dv.getUint32(12, true), area = dv.getUint32(16, true);
-    if (!isMajor(major)) throw new Error('LFCP: unsupported format major ' + major);
+    if (!isMajor(major)) throw new Error(major === MAJOR ? 'LFCP: this is a format 2 file; ' + RETIRED : 'LFCP: unsupported format major ' + major);
     if (b.length < HEAD_FIXED + hl) throw new Error('LFCP: head needs ' + (HEAD_FIXED + hl) + ' bytes, have ' + b.length);
     var body = b.subarray(HEAD_FIXED, HEAD_FIXED + hl); if ((Z.crc32(body) >>> 0) !== crc) throw new Error('LFCP: head check failed (damaged file)');
     var o = readHeadBody(body); o.mode = flags & 1 ? 'stream' : 'static'; o.headBytes = HEAD_FIXED + area; o.major = major;
@@ -11754,7 +11756,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
         // 1.6.0: mostly distinct date-times are quick helper jobs (read as numbers) but slow to join here (50-100 ms for 1.5
         // million taxi times): they go after the number columns, so the helpers start on those first
         for (q = 0; q < m && (x[q] === null || x[q] === undefined); q++);
-        if (q < m && typeof x[q] === 'string' && dateForm2(x[q].length, x[q].charCodeAt(10), x[q].charCodeAt(x[q].length - 1), fileMajor(opts) === MAJOR3) >= 0) { cost[c] = 1.5; return 0.5; }
+        if (q < m && typeof x[q] === 'string' && dateForm2(x[q].length, x[q].charCodeAt(10), x[q].charCodeAt(x[q].length - 1), true) >= 0) { cost[c] = 1.5; return 0.5; }
         cost[c] = root.__FLATCOST ? 5 : 0.6 + ch / Math.max(1, m) / 14; return 3;   // (2.0) by the letters in it: a flat 5 put a second text column behind the longest one while other helpers sat idle
       }
       cost[c] = 0.3 + 3 * seen.size / Math.max(1, m); return P.nc >= 64 ? 2 : 0;   // (2.0) with many columns, before the numbers: other columns are checked against these (linkAhead)
@@ -11762,7 +11764,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     function byRank() { order.sort(function (a, b) { return rank[b] - rank[a] || cost[b] - cost[a] || b - a; }); }
     // (2.0) short number columns in batches (numBatch): about 4 batches a helper, 65,536 numbers or more each
     var nums = 0, per = 0, bat = null; for (i = 0; i < P.nc; i++) if (P.isNum[i]) nums++;
-    if (!low && fileMajor(opts) === MAJOR3 && P.n >= 64 && P.n <= PAGE && nums >= 16 && !root.__NOBATCH) per = Math.max(2, Math.ceil(65536 / P.n), Math.ceil(nums / ((pl.size || 3) * 4)));
+    if (!low && P.n >= 64 && P.n <= PAGE && nums >= 16 && !root.__NOBATCH) per = Math.max(2, Math.ceil(65536 / P.n), Math.ceil(nums / ((pl.size || 3) * 4)));
     function sendBatch() {
       var cs = bat, job = { nb: cs.length, n: P.n, f3: 1, all: new Float64Array(cs.length * P.n) }; if (many) job.mc = 1; bat = null;
       cs.forEach(function (c, q) { var x = cols[P.names[c]]; job.all.set(x instanceof Float64Array ? x : toF64(x, P.n), q * P.n); });
@@ -11774,7 +11776,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     }
     // (2.0) quickOpen: this thread packs the number columns itself (numHere), in turns of about 5 ms: that takes less time than copying
     // them to the helpers did (Covid by country, 29 MB of numbers: about 15 ms against 25). A column that does not fit goes to a helper
-    var mine = [], own = !low && lv === 0 && fileMajor(opts) === MAJOR3 && !opts.summary && P.n > 0 && !root.__NOHERE && !root.__NOFIX && !!fxw();
+    var mine = [], own = !low && lv === 0 && !opts.summary && P.n > 0 && !root.__NOHERE && !root.__NOFIX && !!fxw();
     function packMine() {
       var t = now(), c, e, part = { stop: function () { return now() - t > 5; } };
       function go() {
@@ -11801,7 +11803,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       if (job.bc && job.all.byteLength !== job.all.buffer.byteLength) job.all = job.all.slice();   // a view into a bigger buffer would copy all of it to the helper
       if (lv !== 3) job.level = lv;
       if (opts.summary) job.quick = 1;
-      if (fileMajor(opts) === MAJOR3) job.f3 = 1; if (many) job.mc = 1;
+      job.f3 = 1; if (many) job.mc = 1;
       // (2.0) long values stay on this thread: handing a long joined string to a helper cost about 50 ms on Wikipedia in Chromium
       if (lg) { here.push(function () { var r; DEFER = lv !== 3; try { r = jobEncode(job); } finally { DEFER = false; } enc[ci] = r.e; groups[ci] = r.g; }); return; }
       // (2.0) a quickOpen Save hands a long text column over in slices, a few ms a turn (joined in one go it held the page 14 to 26 ms)
@@ -12038,7 +12040,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   // tables of HEAD_MIN rows or more get it, and so do shorter ones with many columns: there every column's one page holds the whole column
   function headFits(n, nc) { return n >= HEAD_MIN || n >= 1024 && n * nc >= HEAD_CELLS && !root.__NOHEADW; }
   function headJob(cols, names, n, opts) {
-    if (fileMajor(opts) !== MAJOR3 || !headFits(n, names.length) || opts._inHead || root.__NOHEAD) return null;
+    if (!headFits(n, names.length) || opts._inHead || root.__NOHEAD) return null;
     var hd = {}, ho = {}, i, k;
     for (i = 0; i < names.length; i++) { var hs = headSlice(cols[names[i]], n); if (!hs) return null; hd[names[i]] = hs; }
     for (k in opts) if (typeof opts[k] !== 'function' && k !== 'parts' && k !== 'pairs' && k !== 'timing' && k !== 'workers' && k !== '_headBytes' && k !== '_low') ho[k] = opts[k];
@@ -12061,7 +12063,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   }
   // (2.0) the sorted-first-page part: { ix (JSON bytes: union rows r, per column [up positions, down positions]), hd (the union rows as columns) } or null
   function sortJob(cols, names, n, opts) {
-    if (fileMajor(opts) !== MAJOR3 || n < HEAD_MIN || opts._inHead || root.__SORT === false) return null;   // on for every table (owner card 12.17); globalThis.__SORT = false turns it off for timing
+    if (n < HEAD_MIN || opts._inHead || root.__SORT === false) return null;   // on for every table (owner card 12.17); globalThis.__SORT = false turns it off for timing
     var tops = {}, seen = new Uint8Array(n), rows = [], i, k, a, t, q;
     for (i = 0; i < names.length; i++) { a = cols[names[i]]; var up = sortTop(a, n, 0), dn = up && sortTop(a, n, 1); if (!dn) return null; tops[names[i]] = [up, dn];
       for (k = 0; k < 2; k++) { t = tops[names[i]][k]; for (q = 0; q < t.length; q++) if (!seen[t[q]]) { seen[t[q]] = 1; rows.push(t[q]); } } }
@@ -12164,7 +12166,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       // (2.0) an ordinary Save needs only each column's best source; the idle repack prices every one (its rules differ)
       var quick = xb === EXC && !opts.fullPricing, X = quick ? { n: n, ns: ns, enc: enc, groups: groups, sg: sg, sk: sk, bk: P.bk || new Array(nc), cap: slim1, t: t, order: roots.slice().sort(bySize(sk)) } : null;
       for (var b = 0; b < nc; b++) {
-        if (enc[b].size < (quick && fileMajor(opts) === MAJOR3 ? LINK_MIN : 2048)) continue;
+        if (enc[b].size < (quick ? LINK_MIN : 2048)) continue;
         if (quick) { var bs = bestSource(b, X); if (bs) plans.push([enc[b].size - bs[0], b, [[0, 0, bs[1], bs[0]]]]); continue; }
         var cands = [], ci, slimB = Math.floor(ns * xbOf(b) * 2) + 1;
         for (var ri = 0; ri < roots.length; ri++) {
@@ -12240,7 +12242,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       // (2.0, format 3) one-source links on a word list (or on such links) are numbered by the root word list's own codes instead of
       // first-seen groups: a reader looks a row's group up from its code at that row, with no numbering scan from the top (grants
       // file +0.16%). Kept only when the link is no more than 10% bigger that way.
-      if (fileMajor(opts) === MAJOR3 && !root.__NONATW) {
+      if (!root.__NONATW) {
         var natR = new Int32Array(nc).fill(-2); if (!P.rcm) P.rcm = [];
         var rootCodes = function (rt) { return codesOf(P, enc, groups, rt); };
         var keyRoot = function (x) { return link[x] ? (link[x].nat && link[x].src2 === undefined ? natR[x] : -1) : (enc[x].enc === E_DICT && enc[x].g2c && groups[x] ? x : -1); };
@@ -12266,7 +12268,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       }
     }
     if (T) T.links = now() - T.t0;
-    var tplan = !useTemplates(opts) ? [] : P.tplan || templatePlan(cols, names, isNum, n), tmpl = tplan.length ? findTemplates(cols, names, n, enc, link, isSrc, tplan, P.ttries || [], T, fileMajor(opts) === MAJOR3) : [], hasTm = 0;
+    var tplan = !useTemplates(opts) ? [] : P.tplan || templatePlan(cols, names, isNum, n), tmpl = tplan.length ? findTemplates(cols, names, n, enc, link, isSrc, tplan, P.ttries || [], T, true) : [], hasTm = 0;
     for (i = 0; i < nc; i++) if (tmpl[i]) { hasTm = 1; enc[i].headEnc = E_TMPL; }
     if (T) T.templates = now() - T.t0;
     if (opts.plan && typeof opts.plan === 'object') {
@@ -12276,7 +12278,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     // 3) lay out: pieces, 8-byte aligned, then index, head, trailer
     var out = [], off = 0, idx = new Buf(4096), fmaj = fileMajor(opts), ix = idx;
     var est = 0; for (i = 0; i < nc; i++) { est += link[i] ? link[i].sz : tmpl[i] ? tmpl[i].sz : enc[i].size; if (enc[i].meta && !enc[i].meta.distinct && groups[i] && !enc[i].ticks) enc[i].meta.distinct = groups[i].groups; }
-    var hb = writeHead(names, enc, link, n, opts.facts === false || fmaj === MAJOR3 ? 0 : Math.floor(est * 0.01), opts.app);   // format 3: word counts live in the facts part (all of them, within the same 1%)
+    var hb = writeHead(names, enc, link, n, 0, opts.app);   // format 3: word counts live in the facts part (all of them, within the same 1%)
     var partsIn = opts.parts || [], dirEst = 1;
     // (2.0) format 3 at the idle squeeze, HEAD_MIN rows or more: the first HEADN rows are also saved as a small format 3 table (one part),
     // so a first page reads a few KB instead of unsqueezing a 65,536-row page of every column. Switch: globalThis.__NOHEAD.
@@ -12302,13 +12304,13 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       if (e.enc === E_DATE) { hasDt = 1; if (feat) dateFeats(e, feat); }
       if (feat && e.enc) feat[e.enc] = 1;
       ix.vu(e.kind); ix.vu(e.enc); ix.vu(e.params ? e.params.length : 0); if (e.params) for (var q = 0; q < e.params.length; q++) ix.vu(e.params[q]);
-      ix.vu(e.ps.length); for (var q2 = 0; q2 < e.ps.length; q2++) { var o = put(e.ps[q2]); if (feat && e.ps[q2].raw && LEVEL === 0 && isSq(e.ps[q2].b)) feat[FEAT_SQ] = 1; ix.vu(o); ix.vu(e.ps[q2].b.length); ix.vu(e.ps[q2].raw); if (fmaj === MAJOR3) ix.vu(pieceCheck(e.ps[q2])); }
+      ix.vu(e.ps.length); for (var q2 = 0; q2 < e.ps.length; q2++) { var o = put(e.ps[q2]); if (feat && e.ps[q2].raw && LEVEL === 0 && isSq(e.ps[q2].b)) feat[FEAT_SQ] = 1; ix.vu(o); ix.vu(e.ps[q2].b.length); ix.vu(e.ps[q2].raw); ix.vu(pieceCheck(e.ps[q2])); }
     }
     idx.vu(n); idx.vu(nc);
-    if (fmaj === MAJOR3) { idx.vu(2); idx.vu(0); }   // format 3: the oldest reader the file was written for (2.0)
+    idx.vu(2); idx.vu(0);   // format 3: the oldest reader the file was written for (2.0)
     for (i = 0; i < nc; i++) {
       var nb = te.encode(names[i]); idx.vu(nb.length); idx.bytes(nb);
-      if (fmaj === MAJOR3) { feat = {}; ix = new Buf(256); }
+      feat = {}; ix = new Buf(256);
       var L = link[i], TM = tmpl[i];
       if (TM) {
         // a row template: 3, source count and sources, pattern count, own-text rows, then patterns, codes, own text
@@ -12324,7 +12326,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       } else { ix.vu(0); writeEnc(enc[i]); }
       if (feat) { if (opts._feature && Object.prototype.hasOwnProperty.call(opts._feature, names[i]) && opts._feature[names[i]]) feat[opts._feature[names[i]]] = 1; putEntry(idx, feat, ix.out()); ix = idx; feat = null; }
     }
-    if (fmaj === MAJOR3) { var fp = zpiece(factsBytes(names, enc, n, opts)); idx.vu(put(fp)); idx.vu(fp.b.length); idx.vu(fp.raw); idx.vu(pieceCheck(fp)); idx.vu(0); }   // the facts part, then no stale columns
+    { var fp = zpiece(factsBytes(names, enc, n, opts)); idx.vu(put(fp)); idx.vu(fp.b.length); idx.vu(fp.raw); idx.vu(pieceCheck(fp)); idx.vu(0); }   // the facts part, then no stale columns
     // parts: more named tables (each a whole format 2 file inside this one, with its own head), documents (canonical
     // JSON in one zstd piece) and raw files (stored as they are). Their directory is in the start head.
     var dir = [], tflag = 0;
@@ -12336,7 +12338,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     var pad = (8 - (off & 7)) & 7; if (pad) { out.push(new Uint8Array(pad)); off += pad; }
     out.push(ib); off += ib.length;
     dv.setUint32(0, ib.length, true); dv.setUint32(4, useZ ? raw.length : 0, true); dv.setUint32(8, Z.crc32(ib) >>> 0, true); dv.setUint32(12, tflag, true);
-    dv.setUint16(16, fmaj, true); dv.setUint16(18, fmaj === MAJOR3 ? 0 : hasDt ? 2 : hasTm ? 1 : 0, true); dv.setUint32(20, MAGIC, true);   // format 3 has no minor (feature lists instead). Format 2: minor 1: row templates; minor 2 (1.6.0): date-time columns
+    dv.setUint16(16, fmaj, true); dv.setUint16(18, 0, true); dv.setUint32(20, MAGIC, true);   // format 3 has no minor (feature lists instead). Format 2: minor 1: row templates; minor 2 (1.6.0): date-time columns
     out.push(head); off += 24;
     if (inPieces) { if (T) { T.total = now() - T.t0; opts.timing.push(T); } return { pieces: out, size: off }; }
     var file = new Uint8Array(off), p2 = 0; for (i = 0; i < out.length; i++) { file.set(out[i], p2); p2 += out[i].length; }
@@ -12481,8 +12483,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     var dv = new DataView(file.buffer, file.byteOffset, n);
     if (dv.getUint32(n - 4, true) !== MAGIC) throw new Error('LFCP: not an LFCP file');
     var major = dv.getUint16(n - 8, true);
-    if (!isMajor(major)) throw new Error(major > MAJOR3 ? 'LFCP: this file is format ' + major + '; update lfc-pack to read it' : 'LFCP: not a format 2 or 3 file');
-    if (major === MAJOR && dv.getUint16(n - 6, true) > MINOR) throw new Error('LFCP: this file uses format 2.' + dv.getUint16(n - 6, true) + ' features; update lfc-pack to read it');
+    if (!isMajor(major)) throw new Error(major > MAJOR3 ? 'LFCP: this file is format ' + major + '; update lfc-pack to read it' : major === MAJOR ? 'LFCP: this is a format 2 file; ' + RETIRED : 'LFCP: not a format 3 file');
     var ilen = dv.getUint32(n - 24, true), iraw = dv.getUint32(n - 20, true), crc = dv.getUint32(n - 16, true);
     var ib = file.subarray(n - 24 - ilen, n - 24);
     if ((Z.crc32(ib) >>> 0) !== crc) throw new Error('LFCP: index check failed (damaged file)');
@@ -12490,13 +12491,13 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     function readEnc() {
       var e = { kind: r.vu(), enc: r.vu(), params: [], refs: [] }, np = r.vu(), q;
       for (q = 0; q < np; q++) e.params.push(r.vu());
-      var nps = r.vu(); for (q = 0; q < nps; q++) e.refs.push(major === MAJOR3 ? [r.vu(), r.vu(), r.vu(), r.vck() | 0] : [r.vu(), r.vu(), r.vu()]);
+      var nps = r.vu(); for (q = 0; q < nps; q++) e.refs.push([r.vu(), r.vu(), r.vu(), r.vck() | 0]);
       return e;
     }
-    var rows = r.vu(), nc = r.vu(), cols = [], byName = Object.create(null), i, tflags = dv.getUint32(n - 12, true), oldest = major === MAJOR3 ? [r.vu(), r.vu()] : [1, 0], skipped = [];
+    var rows = r.vu(), nc = r.vu(), cols = [], byName = Object.create(null), i, tflags = dv.getUint32(n - 12, true), oldest = [r.vu(), r.vu()], skipped = [];
     for (i = 0; i < nc; i++) {
       var name = r.str(), feats = null, endAt = 0;
-      if (major === MAJOR3) {
+      {
         feats = []; var nf = r.vu(), q4; for (q4 = 0; q4 < nf; q4++) feats.push(r.vu());
         var elen = r.vu(); endAt = r.p + elen;
         var miss = feats.filter(function (f) { return !KNOWN_FEAT[f]; });
@@ -12518,7 +12519,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       cols.push(c); byName[name] = i;
     }
     var factsRef = null, stale = null;
-    if (major === MAJOR3) { factsRef = [r.vu(), r.vu(), r.vu(), r.vck() | 0]; var ns = r.vu(); if (ns) { stale = {}; for (var q6 = 0; q6 < ns; q6++) stale[r.vu()] = 1; } if (!factsRef[1]) factsRef = null; }
+    { factsRef = [r.vu(), r.vu(), r.vu(), r.vck() | 0]; var ns = r.vu(); if (ns) { stale = {}; for (var q6 = 0; q6 < ns; q6++) stale[r.vu()] = 1; } if (!factsRef[1]) factsRef = null; }
     // end section (tail flag 2, written by edit saves): dead bytes, then the newest head body
     // tail flag 2 (edit saves): bytes left dead by re-packed columns
     var dead = (tflags & 2) ? r.vu() : 0;
@@ -12540,7 +12541,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
         for (var q5 = 0; q5 < srcs.length; q5++) if (cols[srcs[q5]].missing) { cc.missing = cols[srcs[q5]].missing; cc.via = cols[srcs[q5]].name; skipped.push(cc.name); more = true; break; } }
     }
     // (2.0) a quickOpen file: every piece stored as it is (nothing written says so)
-    if (QO && major === MAJOR3 && file.length > 65536 && !qoOf(file) && !rmap && cols.every(function (c) { if (c.link || c.np || c.missing) return false; if (c.features && c.features.indexOf(FEAT_SQ) >= 0) return true; for (var i = 0, R = c.e.refs; i < R.length; i++) if (R[i][2]) return false; return true; })) {
+    if (QO && file.length > 65536 && !qoOf(file) && !rmap && cols.every(function (c) { if (c.link || c.np || c.missing) return false; if (c.features && c.features.indexOf(FEAT_SQ) >= 0) return true; for (var i = 0, R = c.e.refs; i < R.length; i++) if (R[i][2]) return false; return true; })) {
       var qm = QO.get(file.buffer); if (!qm) QO.set(file.buffer, qm = {}); qm[file.byteOffset] = { q: [], seen: {}, bad: {}, waits: [], on: false, hurt: false };
     }
     return { file: file, major: major, oldestReader: oldest[0] + '.' + oldest[1], rows: rows, cols: cols, byName: byName, isSrc: isSrc, dead: dead, parts: parts, headArea: headArea, indexStart: n - 24 - ilen, flags: tflags, skipped: skipped, factsRef: factsRef, stale: stale, rmap: rmap };
@@ -13691,7 +13692,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
 // pass 20% of the file, needsRepack() says so, and save({ compact: true }) repacks the whole file at full size.
 function v2Edit(C) {
   'use strict';
-  var I = C._i, KIND_NUM = 0, MAJOR = 2, MAGIC = 0x3143464c, LIMIT = 0.2;
+  var I = C._i, KIND_NUM = 0, MAGIC = 0x3143464c, LIMIT = 0.2;
 
   // a patched column's head entry: the old facts, kept only where the patches cannot have made them wrong
   // (sorted order, distinct count and top words are dropped; min, max, nulls, longest, types are updated)
@@ -14014,25 +14015,6 @@ function v2Stream(C) {
     }
     return { pre: pre, sl: sl, sb: sb.subarray(0, p), longest: longest, ascii: ascii };
   }
-  // sort ranks of W, made of sorted runs starting at runs[0], runs[1], ... (last entry = W.length): merge two runs at a time
-  function mergeRanks(W, runs) {
-    var k = W.length, a = new Uint32Array(k), b = new Uint32Array(k), i, r, t;
-    for (i = 0; i < k; i++) a[i] = i;
-    var bounds = runs.slice();
-    while (bounds.length > 2) {
-      var nb = [0];
-      for (r = 0; r + 1 < bounds.length; r += 2) {
-        var lo = bounds[r], mid = bounds[r + 1], hi = r + 2 < bounds.length ? bounds[r + 2] : mid, p = lo, q = mid, o = lo;
-        while (p < mid && q < hi) b[o++] = W[a[q]] < W[a[p]] ? a[q++] : a[p++];
-        while (p < mid) b[o++] = a[p++]; while (q < hi) b[o++] = a[q++];
-        nb.push(hi);
-      }
-      if (nb[nb.length - 1] !== k) nb.push(k);
-      t = a; a = b; b = t; bounds = nb;
-    }
-    var rank = new Uint32Array(k); for (i = 0; i < k; i++) rank[a[i]] = i;
-    return rank;
-  }
   function finalCodes(ci, fr, codes, n) { for (var j = 0; j < n; j++) { var c = ci[j]; codes[j] = c < 0 ? fr[-1 - c] : c; } }
   function numFacts(f, n) {
     var nulls = 0, mn = Infinity, mx = -Infinity, wh = 1, j, y;
@@ -14083,52 +14065,6 @@ function v2Stream(C) {
       area = (hb.length + I.headRoom(hb.length) + 24 * nc + 7) & ~7;
       return I.startHead(hb, area, 1, maj);
     }
-    function group(n, slices) {
-      var g = new Buf(1 << 16), fx = new Buf(16 + nc * 20), i, j;
-      g.vu(n);
-      var bodies = [];
-      for (i = 0; i < nc; i++) {
-        var v = slices[i], cb = new Buf(1024), R = F[i], nulls = 0;
-        if (isText[i]) {
-          var D = dict[i], before = D.words.length, fresh = [], ci = new Int32Array(n), codes = new Uint32Array(n);
-          nulls = findWords(v, n, D.map, fresh, ci);
-          // new words sorted inside the page and front-coded; ids continue from the words seen before
-          var ord = fresh.slice().sort(), k = ord.length;
-          // the Map holds -1 - (index in fresh) for this page's new words: turn it into the final id, and keep the index -> id
-          if (k) D.runs.push(before);
-          var fr2 = new Uint32Array(k), mp = D.map;
-          for (j = 0; j < k; j++) { var wj = ord[j]; fr2[-1 - mp.get(wj)] = before + j + 1; mp.set(wj, before + j + 1); D.words.push(wj); }
-          finalCodes(ci, fr2, codes, n);
-          // all new words encoded at once (one encode call per page instead of one per word), then front-coded on the bytes
-          var fc = frontPage(ord, k), pre = fc.pre, sl = fc.sl, sb = fc.sb, longNew = fc.longest; if (!fc.ascii) R.ascii = false;
-          cb.vu(before); cb.vu(k); putPiece(cb, I.varints(pre, k)); putPiece(cb, I.varints(sl, k)); putPiece(cb, sb);
-          var K = D.words.length + 1, wdt = I.codeWidth(K); cb.vu(wdt); putPiece(cb, I.codeBytes(codes, 0, n, wdt));
-          if (longNew > R.longest) R.longest = longNew;
-          fx.vu(nulls); fx.vu(k); fx.vu(longNew);
-        } else {
-          var f = v instanceof Float64Array ? v : Float64Array.from(v, function (y) { return isNull(y) ? NaN : +y; });
-          var st = numFacts(f, n), mn = st[1], mx = st[2], wh = st[3] === 1; nulls = st[0];
-          if (mn < R.min) R.min = mn; if (mx > R.max) R.max = mx; if (!wh) R.whole = false;
-          putPiece(cb, I.M().pack(f, { mode: 'balanced' }));
-          var mb = new Uint8Array(16), mdv = new DataView(mb.buffer); mdv.setFloat64(0, mn <= mx ? mn : NaN, true); mdv.setFloat64(8, mn <= mx ? mx : NaN, true);
-          fx.vu(nulls); fx.bytes(mb);
-        }
-        R.nulls += nulls; bodies.push(cb.out());
-      }
-      // the page's facts header comes before its data: a reader can skip or pick pages without decoding them
-      var fb = fx.out(); g.vu(fb.length); g.bytes(fb);
-      for (i = 0; i < nc; i++) { g.vu(bodies[i].length); g.bytes(bodies[i]); }
-      var body = g.out(), hd = new Uint8Array(12), dv = new DataView(hd.buffer);
-      dv.setUint32(0, GROUP_MAGIC, true); dv.setUint32(4, body.length, true); dv.setUint32(8, pageCheck(body), true);
-      var out = new Uint8Array(12 + body.length); out.set(hd); out.set(body, 12);
-      groups.push([off, n]); off += out.length; rows += n; return out;
-    }
-    // (2.0) format 3 page group. The first page group carries the plan, made from 4,096 sample rows of it (no trial
-    // Save): each column is numbers (one layout priced once on 16,384 rows, then kept), repeating text (one word list that
-    // grows over the whole stream; each page sends only its new words), mostly-distinct or date-time text (the page as a
-    // small saved table: UUIDs, dates and long text get their saved layouts), or a link to a repeating-text column found
-    // on the sample (the value of each new source word, plus the rows that break the rule). Each column's data starts with
-    // its feature id, so a reader that lacks one names the column instead of guessing.
     function group3(n, slices) {
       var g = new Buf(1 << 16), fx = new Buf(16 + nc * 20), i, j, PC = [];
       g.vu(n);
@@ -14247,7 +14183,7 @@ function v2Stream(C) {
           for (var a = 0; a < s.length; a++) { for (var b = 0; b < s[a].length; b++) joined[o++] = isF ? (isNull(s[a][b]) ? NaN : +s[a][b]) : s[a][b]; }
           slices.push(joined);
         }
-        out.push(maj === 3 ? group3(take, slices) : group(take, slices)); have -= take;
+        out.push(group3(take, slices)); have -= take;
       }
       return out;
     }
@@ -14260,15 +14196,10 @@ function v2Stream(C) {
       finish: function () {
         var out = []; if (!started) { started = true; var sb = startBytes(); off = sb.length; out.push(sb); }
         out = out.concat(drain(true));
-        // end index: rows, page groups (offset, rows), and a rank map per text column (code -> sort rank)
+        // end index: rows, page groups (offset, rows), and an empty rank map per column (format 3)
         var x = new Buf(1024), i, j; x.vu(rows); x.vu(groups.length);
         for (i = 0; i < groups.length; i++) { x.vu(groups[i][0]); x.vu(groups[i][1]); }
-        for (i = 0; i < nc; i++) {
-          if (!isText[i] || maj === 3) { x.vu(0); continue; }   // (2.0) format 3 streams carry no rank maps: sort ranks are made at the idle repack
-          // each page's new words are already sorted: merge those runs (a full sort took 90 ms on 87k words in WebKitGTK)
-          var W = dict[i].words, k = W.length, rank = mergeRanks(W, dict[i].runs.concat([k]));
-          x.vu(k); putPiece(x, new Uint8Array(rank.buffer));
-        }
+        for (i = 0; i < nc; i++) x.vu(0);   // (2.0) format 3 streams carry no rank maps: sort ranks are made at the idle repack
         var ib = x.out(), tail = new Uint8Array(24), dv = new DataView(tail.buffer);
         dv.setUint32(0, ib.length, true); dv.setUint32(4, 0, true); dv.setUint32(8, Z().crc32(ib) >>> 0, true); dv.setUint32(12, 1, true);
         dv.setUint16(16, maj, true); dv.setUint16(18, 1, true); dv.setUint32(20, I.MAGIC, true);
@@ -14302,35 +14233,10 @@ function v2Stream(C) {
         if (dv.getUint32(0, true) !== GROUP_MAGIC) return;   // end index reached (or damaged)
         var len = dv.getUint32(4, true); if (buf.length - pos < 12 + len) return;
         var body = buf.subarray(pos + 12, pos + 12 + len); if (pageCheck(body) !== dv.getUint32(8, true)) throw new Error('LFCP: page group check failed');
-        pos += 12 + len; var start = rowsSeen, facts = []; onGroup(head.major === 3 ? decodeGroup3(body, facts) : decodeGroup(body, facts), start, facts);
+        pos += 12 + len; var start = rowsSeen, facts = []; onGroup(decodeGroup3(body, facts), start, facts);
       }
     }
     // facts (filled in): per column { nulls, min, max } for numbers or { nulls, newWords, longestNew } for text
-    function decodeGroup(body, facts) {
-      var r = new Rd(body), n = r.vu(), out = {}, i, j, o = rowsSeen;
-      rowsSeen += n;
-      var fl = r.vu(), fr = new Rd(body.subarray(r.p, r.p + fl)); r.p += fl;
-      for (i = 0; i < head.cols.length; i++) {
-        if (head.cols[i].encoding === 8) facts.push({ nulls: fr.vu(), newWords: fr.vu(), longestNew: fr.vu() });
-        else { var nu = fr.vu(), mdv = new DataView(fr.b.buffer, fr.b.byteOffset + fr.p, 16); fr.p += 16; facts.push({ nulls: nu, min: mdv.getFloat64(0, true), max: mdv.getFloat64(8, true) }); }
-      }
-      for (i = 0; i < head.cols.length; i++) {
-        var cl = r.vu(), end = r.p + cl, c = head.cols[i], cr = new Rd(body.subarray(r.p, end));
-        if (c.encoding === 8) {
-          var D = dict[i], before = cr.vu(), k = cr.vu();
-          if (before !== D.length - 1) throw new Error('LFCP: joined mid-stream (column ' + c.name + ' had ' + before + ' words before this page; this reader saw ' + (D.length - 1) + ')');
-          var pb = getPiece(cr), lb = getPiece(cr), bb = getPiece(cr), fresh = I.unFront(pb, lb, bb, k, new Array(k));
-          for (j = 0; j < k; j++) D.push(fresh[j]);
-          var w = cr.vu(), cp = getPiece(cr), codes = I.codeView(cp, w, n), col = into ? into[c.name] : new Array(n), at = into ? o : 0;
-          (w === 1 ? fill1 : w === 2 ? fill2 : fill4)(col, at, D, codes, n);
-          if (!into) { col.codes = codes; out[c.name] = col; }
-        } else if (into) I.M().unpack(getPiece(cr), { into: into[c.name].subarray(o, o + n) });   // straight into the column
-        else out[c.name] = I.M().unpack(getPiece(cr));
-        r.p = end;
-      }
-      return out;
-    }
-    // (2.0) a format 3 page group (see group3 in the writer)
     function decodeGroup3(body, facts) {
       var r = new Rd(body), n = r.vu(), out = {}, i, j, o = rowsSeen, nc = head.cols.length;
       var pl = r.vu(); if (pl) { P = JSON.parse(td.decode(body.subarray(r.p, r.p + pl))); r.p += pl; LM = head.cols.map(function () { return []; }); P.isSrc = []; P.cls.forEach(function (k, q) { if (k === 'L') P.isSrc[P.src[q]] = 1; }); }
@@ -14728,13 +14634,11 @@ function v2Stream(C) {
   }
   // options only the format 1 table writer has; a save that uses one keeps writing format 1 until 1.1 moves it over
   var V1_ONLY = ['pyramids', 'base'];   // 2.0: sortBy, keepOrder, scramble and summary are format 3 options
-  var V3_TOO = ['views', 'graph', 'geo'];   // 2.0: format 3 keeps these (as a part of the file); a format 2 Save (oldestReader '1.x') still writes format 1 for them
   function oldReaders(opts) { return !!opts && opts.oldestReader != null && /^\s*[01](\.|\s*$)/.test(String(opts.oldestReader)); }
   function wantsV1(opts) {
     if (!opts) return false;
     if (opts.format === 1) return true;
     for (var i = 0; i < V1_ONLY.length; i++) if (opts[V1_ONLY[i]] != null && opts[V1_ONLY[i]] !== false) return true;
-    if (oldReaders(opts)) for (i = 0; i < V3_TOO.length; i++) if (opts[V3_TOO[i]] != null && opts[V3_TOO[i]] !== false) return true;
     return false;
   }
   // 2.0: two-way views in a format 3 file: the same JSON as format 1's section 22, kept as the document part '$views'
@@ -14862,7 +14766,6 @@ function v2Stream(C) {
   }
   function v3Opts(cols, opts) {   // tables.pack options: views become the '$views' part (format 3 only)
     if (!opts || ((opts.views == null || opts.views === false) && !opts.graph && !opts.geo)) return opts;
-    if (oldReaders(opts)) throw new Error("LfcPack: views, graph and geo need format 3; leave out oldestReader '1.x' or use packColumnsParallel");
     var o = {}, k; for (k in opts) if (k !== 'views' && k !== 'graph' && k !== 'geo') o[k] = opts[k]; o.parts = v3Parts(cols, opts); return o;
   }
   function v3Geo2(cols, o, opts) {   // tables.pack: geo sorts the rows and adds its part

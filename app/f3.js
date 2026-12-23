@@ -1,6 +1,6 @@
 /* Workbench format 3 helper (LFCP format 3, lfc-pack 2.0). Started only when a format 3 file is opened or a Save is written, so the app's start-up and browsing engine (format 1) are unchanged. */
 'use strict';
-importScripts('../vendor/lfcp/2.0-d0d1201/lfc-pack.js'); //@@IMPORT_LFC3@@
+importScripts('../vendor/lfcp/2.0.0/lfc-pack.js'); //@@IMPORT_LFC3@@
 let ready = null; const init = () => ready || (ready = LfcPack.init());
 const enc = new TextEncoder();
 const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens. Open it in Workbench 2026.12.05.0930 or lfc-pack 1.8, save it again, and open the new file here.';

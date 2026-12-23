@@ -34,7 +34,7 @@ const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nretu
 const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + worker;
 for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--|import\(\s*['"]\.|\bimportScripts\(['"]/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
-const f3Src = safe(rd('vendor/lfcp/2.0-d0d1201/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
+const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
 if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
 const css = rd('app/app.css').trim();
 const app = 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\nwindow.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src").textContent], { type: "text/javascript" }));\n' + appSrc
