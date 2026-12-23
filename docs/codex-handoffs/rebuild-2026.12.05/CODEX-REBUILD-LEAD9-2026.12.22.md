@@ -111,3 +111,9 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - `rb/owner.js` `rsPrac`/`rsEnd`: one memory for all rounds, dropped at the end. `#rsleak` = old way. 0 of 28 runs failed (e-commerce, taxi, collisions).
 - `rb/owner.js` `rsInst`: with no room left, a tapped sort uses the JavaScript radix sort. `#rsnomem` = test it (sort 82 vs 38 ms, same saved bytes). Set to 16 threads on the 4-core machine: 4 of 4 sorts failed with the first part alone, 0 of 8 with both.
 - Still tight at 16 threads: counted 9-10 memories per helper (`MEMPER` in rb/worker.js says 9), 126 or so in all. Raising it costs a helper or two; measure on a real 16-thread machine first.
+
+## Lead 10, fifth part (Dec 22): the main worker's practice waits for real quiet
+- `rb/worker.js` `weGap`, `CEQ`: once a file is picked, the made-up reads that practice a reopen go on only after 1 s with nothing asked (Chromium, Firefox; WebKitGTK keeps 2.5 s). They held the main worker 54-141 ms in one piece and a first summary tapped 0.35 s after opening waited. After a Save they go on at once. `#ceq=1` = old way.
+- `warmEarly`: the first two rounds go column by column until a Save. `#bigprac` = old way.
+- Chromium, 4 helpers, steps 0.35 s apart, whole job before vs after (8 a side): e-commerce 574 vs 453 ms, collisions 549 vs 474, taxi 798 vs 744. Firefox 6 cases level except e-commerce with pauses 735 vs 477 (6 a side). Without pauses level.
+- Cost: reopen 1.5 s after a Save with no pauses, Chromium taxi 19 vs 26 ms, e-commerce 17 vs 20, collisions 27 vs 22 (10 a side).
