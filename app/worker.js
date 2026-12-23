@@ -1208,10 +1208,12 @@ function makeSqlite(readBlock) {
     if (close < 0) return null; const body = sql.slice(open + 1, close), segs = []; let cur = '', d2 = 0, q2 = null;
     for (const c of body) { if (q2) { cur += c; if (c === q2) q2 = null; continue; } if (c === '"' || c === "'" || c === '`') { q2 = c; cur += c; continue; } if (c === '[') { q2 = ']'; cur += c; continue; } if (c === '(') d2++; if (c === ')') d2--; if (c === ',' && d2 === 0) { segs.push(cur); cur = ''; } else cur += c; }
     segs.push(cur); const names = []; let alias = -1; const tail = sql.slice(close + 1);
-    for (const sraw of segs) { const s = sraw.trim(); if (/^(constraint|primary\s+key|unique|check|foreign\s+key)\b/i.test(s)) continue;
+    const types = []; let tpk = null; for (const sraw of segs) { const s = sraw.trim(); if (/^(constraint|primary\s+key|unique|check|foreign\s+key)\b/i.test(s)) { const pk = /^(?:constraint\s+(?:"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|'[^']*'|\S+)\s+)?primary\s+key\s*\(([^)]*)\)/i.exec(s); if (pk) tpk = pk[1]; continue; }
       const m = /^(?:"((?:[^"]|"")*)"|`([^`]*)`|\[([^\]]*)\]|'([^']*)'|([^\s(]+))\s*([\s\S]*)$/.exec(s); if (!m) continue; const nm = (m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2] ?? m[3] ?? m[4] ?? m[5]); const rest = m[6] || '';
-      if (/^integer\s+primary\s+key\b(?!\s+desc)/i.test(rest) || /^integer\s+(?:constraint\s+\S+\s+)?primary\s+key\b/i.test(rest)) alias = names.length; names.push(nm); }
-    return { names, alias, withoutRowid: /without\s+rowid/i.test(tail) };
+      types.push(rest); if (/^integer\s+primary\s+key\b(?!\s+desc)/i.test(rest) || /^integer\s+(?:constraint\s+\S+\s+)?primary\s+key\b/i.test(rest)) alias = names.length; names.push(nm); }
+    const withoutRowid = /without\s+rowid/i.test(tail);
+    if (alias < 0 && !withoutRowid && tpk) { const ks = tpk.split(',').map((x) => x.trim()); if (ks.length === 1 && !/\sdesc$/i.test(ks[0])) { const k = ks[0].replace(/\s+asc$/i, '').replace(/^"(.*)"$|^`(.*)`$|^\[(.*)\]$|^'(.*)'$/, (_, a, b, c, d) => (a !== undefined ? a.replace(/""/g, '"') : b ?? c ?? d)).toLowerCase(), i = names.findIndex((n) => n.toLowerCase() === k); if (i >= 0 && /^integer\b(?!\s*\()/i.test(types[i].trim())) alias = i; } }   // Dec 23: PRIMARY KEY (x) written as a table constraint on a column declared INTEGER is the rowid too (SQLite's rule); before, such keys (Chinook's TrackId, AlbumId, ...) came out empty
+    return { names, alias, withoutRowid };
   }
   async function tables() {   // sqlite_master rows -> [{name, root, sql}] for real tables
     const out = [], st = { blobs: 0 };
