@@ -1,11 +1,13 @@
 'use strict';
 (function () {
   const $ = (id) => document.getElementById(id);
-  const worker = new Worker(/[?&]engine=rebuild/.test(location.search) ? '../rb/worker.js' + location.hash : (window.__WORKER_URL || './worker.js'));   // engine=rebuild: the rebuilt engine (rb/), still being built
-  if (/[?&]engine=rebuild/.test(location.search)) {   // the rebuild asks the page to start its helpers (Firefox can freeze a worker that starts its own; same as rb/host.js)
-    const hs = new Map(); worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return; if (m.type === 'rbSpawn') { const h = new Worker(m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); } else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } }); worker.postMessage({ type: 'rbHost', v: 2 });
+  const REB = !!window.__RB || /[?&]engine=rebuild/.test(location.search);   // the rebuilt engine (rb/): the public one-file page always uses it
+  const worker = new Worker(window.__RB ? window.__RB['worker.js'] : REB ? '../rb/worker.js' + location.hash : (window.__WORKER_URL || './worker.js'));
+  if (window.__KIDS) worker.postMessage({ __kids: window.__KIDS });
+  if (REB) {   // the rebuild asks the page to start its helpers (Firefox can freeze a worker that starts its own, and a double-clicked file's workers cannot; same as rb/host.js)
+    const hs = new Map(); worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return; if (m.type === 'rbSpawn') { const h = new Worker(window.__RB ? window.__RB[m.url.split(/[?#]/)[0]] : m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); } else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } }); worker.postMessage({ type: 'rbHost', v: 2 });
   }
-  if (window.__WORKER_URL) {   // a page opened from a file has an opaque origin, where a worker cannot start its own helpers: the worker asks, the page starts them and hands over ports (see mkWorker in worker.js)
+  if (window.__WORKER_URL && !REB) {   // a page opened from a file has an opaque origin, where a worker cannot start its own helpers: the worker asks, the page starts them and hands over ports (see mkWorker in worker.js)
     const hs = new Map(); let hid = 0;
     const spawn = (k) => { const ids = [], ports = []; for (let i = 0; i < k; i++) { const h = new Worker(window.__WORKER_URL), ch = new MessageChannel(), id = ++hid; h.postMessage({ type: 'attachPort', port: ch.port1 }, [ch.port1]); hs.set(id, h); ids.push(id); ports.push(ch.port2); } worker.postMessage({ type: 'ports', ids, ports }, ports); };
     worker.addEventListener('message', (e) => { const m = e.data || {}; if (m.type === 'helperKill') { const h = hs.get(m.id); if (h) { h.terminate(); hs.delete(m.id); } } else if (m.type === 'helperPool') spawn(m.n); });
@@ -24,7 +26,7 @@
   let viewGen = 0, pre = null, preT = 0, preBusy = null, dataGen = 0, openName = null, qState = '', saveBusy = 0;   // preBusy: the Save made ahead now running ({ g, p })
   const qKey = (m) => { const f = {}; for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
   const viewSig = () => dataGen + '|' + openName + '|' + qState;
-  function schedulePre() { clearTimeout(preT); if (/[?&](noprepack=1|engine=rebuild)/.test(location.search)) return;   /* the rebuild does not answer a dry Save (it would keep a file every time); it has its own Save made ahead */ preT = setTimeout(prePack, 2000); }
+  function schedulePre() { clearTimeout(preT); if (REB || /[?&]noprepack=1/.test(location.search)) return;   /* the rebuild does not answer a dry Save (it would keep a file every time); it has its own Save made ahead */ preT = setTimeout(prePack, 2000); }
   async function prePack() {
     if (preBusy || saveBusy || (pre && pre.g === viewSig()) || !G.cols.length || active) return; const g = viewSig(); let done, doneW; preBusy = { g, p: new Promise((r) => (done = r)), w: new Promise((r) => (doneW = r)) };
     try { const r = await call({ type: 'exportLfcp', dry: true }); doneW(); window.__preLast = { type: r.type, g, viewGen, ep: r.ep, epNow: r.epNow, ms: r.ms, msg: r.message }; if (r.type !== 'exportedLfcp' || g !== viewSig() || !r.dryId) return; /* dryId: the worker kept it (no step changed the rows while it was built) */ const b3 = await toFormat3(r); if (g === viewSig()) pre = { g, b3, rows: r.rows, dryId: r.dryId }; }

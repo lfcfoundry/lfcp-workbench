@@ -3,24 +3,70 @@
 // Usage: node tools/build-single.mjs OUT.html [--test]
 // The page's CSP names the exact hashes of its inline script and style, so no 'unsafe-inline' is needed.
 // --test lets the page POST its plain-text result to a loopback server (used by tests/browser-run.py --file).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = process.argv[2]; const test = process.argv.includes('--test');
 if (!out) { console.error('usage: node tools/build-single.mjs OUT.html [--test]'); process.exit(2); }
 const rd = (p) => readFileSync(join(root, p), 'utf8');
-const strip = (src) => src.replace(/^import .*$/gm, '').replace(/^export (class|function|const|async function) /gm, '$1 ');
-const mods = '(function(){\n' + ['src/ingest/delimited.mjs', 'src/ingest/infer.mjs', 'src/ingest/colbuild.mjs', 'src/ingest/records.mjs', 'src/query/query.mjs', 'src/query/positions.mjs', 'src/query/topn.mjs', 'src/query/columnar.mjs', 'src/query/groupby.mjs', 'src/query/derive.mjs', 'src/export/csv.mjs', 'app/bigdata.mjs'].map((f) => strip(rd(f))).join('\n') +
-  '\nreturn { DelimitedParser, IngestError, placeColumns, cleanHeaders, detectDelimiter, TypeTracker, typedCell, typedDecimal, sampleDecimals, cellFormat, readRecords, parseFilter, matches, runQuery, sortKeyFor, runColumnQuery, primeTopN, groupBy, groupByCodes, groupBy2, derive, isNumberDerive, topSortIndices, positionsQuery, csvField, csvLines, csvHeader, HEADER, cells, line };\n})()';
+// The ES modules under src/ are found by following the imports in app.js and worker.js, so a new module cannot be left out.
+// Each one is wrapped in its own scope and hands its exports to one shared object, __M.
+const IMPORT_CALL = /\bimport\(\s*'((?:\.\.\/src|\.\/)[^']*\.mjs)'\s*\)/g, IMPORT_LINE = /^import\s*\{([^}]*)\}\s*from\s*'([^']+)';.*$/gm;
+const parts = [], seen = new Set(), names = new Set();
+function addModule(file) {
+  if (seen.has(file)) return; seen.add(file);
+  let src = rd(file);
+  src = src.replace(IMPORT_LINE, (_, list, from) => { addModule(posix.join(posix.dirname(file), from)); return 'const {' + list.replace(/\bas\b/g, ':') + '} = __M;'; });
+  const own = [];
+  src = src.replace(/^export (class|function|const|let|async function) (\w+)/gm, (_, kind, name) => { if (names.has(name) && !['formatScaled'].includes(name)) throw new Error(name + ' is exported by two modules'); names.add(name); own.push(name); return kind + ' ' + name; });
+  if (/^\s*(import|export)\b/m.test(src)) throw new Error(file + ' has an import or export form this builder does not handle');
+  parts.push('(function(){\n' + src + '\nObject.assign(__M, { ' + own.join(', ') + ' });\n})();');
+}
+const inline = (code, dir) => code.replace(IMPORT_CALL, (_, from) => { addModule(posix.join(dir, from)); return 'Promise.resolve(self.__M)'; });
+// '<!--' inside a string would upset the HTML parser; '<\!--' is the same string to JavaScript
+const safe = (code) => code.replace(/<!--/g, '<\\!--');
+const worker = safe(inline(rd('app/worker.js').replace(/^importScripts\(.*$/m, ''), 'app'));
+
+// ---- the rebuilt engine (rb/). Its files stay separate scripts inside the page: at start the page makes a blob address for each.
+// Scripts a worker loads (importScripts) are looked up by name in self.__F, WebAssembly files come from base64 in self.__W, and every
+// helper is started by the page (the rebuild's rbHost route), so no worker needs an address next to itself (a double-clicked file has none).
+const have = (p) => existsSync(join(root, p));
+const LEAF = { 'lfc-pack-format1.js': 'vendor/lfcp/1.8.3/lfc-pack-format1.js', 'save.js': 'rb/save.js', 'parse.js': 'rb/parse.js', 'unpack.js': 'rb/unpack.js', 'pq.js': 'rb/pq.js', 'json.js': 'rb/json.js', 'sqlite.js': 'rb/sqlite.js', 'pqw.js': 'rb/pqw.js', 'zip-open.js': 'vendor/zip-open/1.24.0/zip-open.js' };
+if (have('rb/memcap.js')) LEAF['memcap.js'] = 'rb/memcap.js';   // small memory maximums on Android
+const CHILD = { 'owner.js': 'rb/owner.js', 'packer.js': 'rb/packer.js', 'jsonw.js': 'rb/jsonw.js', 'sqlitew.js': 'rb/sqlitew.js', 'worker.js': 'rb/worker.js' };
+function rbSrc(file) {
+  let c = inline(rd(file), 'rb');
+  c = c.replace(/importScripts\('\.\.\/vendor\/lfcp\/' \+ .*?\+ '\/lfc-pack-format1\.js'/g, "importScripts('lfc-pack-format1.js'");   // the test switches that pick another library are not in the public page
+  c = c.replace(/fetch\(new URL\('(\w+)\.wasm', self\.location\.href\)\)/g, "__wasm('$1')");
+  c = c.replace(/new Worker\(new URL\('jsonw\.js', self\.location\.href\)\)/g, "mkW('jsonw.js')").replace(/new Worker\('packer\.js' \+ location\.hash\)/g, "mkW('packer.js' + location.hash)").replace(/new Worker\('\.\.\/app\/worker\.js'\)/g, "mkW('../app/worker.js', true)");
+  c = c.replace(/importScripts\(new URL\('(?:\.\.\/vendor\/zip-open\/[\d.]+\/)?([\w-]+\.js)', self\.location\.href\)\.href\)/g, "importScripts('$1')");
+  c = c.replace(/fetch\(new URL\((\/noshm1\/.*?), self\.location\.href\)\)/g, "__wasm(($1).replace('.wasm', ''))");
+  if (/fetch\(new URL\(|new URL\('[^)]*self\.location|new Worker\(new URL/.test(c)) throw new Error(file + ' still builds an address from its own location');
+  return safe(c);
+}
+// A double-clicked file's workers may not load another script, so each worker's source carries every script it can load, in this order (memcap first: it must run before any memory is made)
+const NEEDS = { 'owner.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'pqw.js', 'zip-open.js'], 'packer.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js'], 'jsonw.js': ['memcap.js'], 'sqlitew.js': ['memcap.js', 'lfc-pack-format1.js', 'sqlite.js'], 'worker.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'json.js', 'sqlite.js', 'pqw.js', 'zip-open.js'] };
+const ANDROID = `((/Android/.test((self.navigator||{}).userAgent||'')||/[#,&]wmax/.test(self.location.hash))&&!/nowmax/.test(self.location.hash))`;
+const RB = {}; for (const [n, f] of Object.entries(CHILD)) { RB['rb-' + n] = NEEDS[n].filter((k) => LEAF[k]).map((k) => (k === 'memcap.js' ? 'if' + ANDROID + '{\n' + rbSrc(LEAF[k]) + '\n}' : rbSrc(LEAF[k]))).join('\n;\n') + '\n;\n' + rbSrc(f); }
+const WASM = {}; for (const f of readdirSync(join(root, 'rb'))) if (f.endsWith('.wasm')) WASM[f.slice(0, -5)] = readFileSync(join(root, 'rb', f)).toString('base64');
+const PRE = `self.__ONE=1;self.__wasm=(n)=>Promise.resolve(new Response(Uint8Array.from(atob(self.__W[n]),(c)=>c.charCodeAt(0)),{headers:{'Content-Type':'application/wasm'}}));self.importScripts=()=>{};self.addEventListener('message',(e)=>{const k=e.data&&e.data.__kids;if(!k)return;e.stopImmediatePropagation();self.__kids={};for(const n in k)if(n!=='worker.js')self.__kids[n]=URL.createObjectURL(k[n]);});`;   // every script is already in the source
+// helpers without their own port switch get one (owner.js and sqlitew.js have it)
+const PORT = `{let port=null;const pm=self.postMessage.bind(self);self.postMessage=(m,t)=>port?port.postMessage(m,t):pm(m,t);self.addEventListener('message',(e)=>{if(!port&&e.data&&e.data.t==='__rbport'){e.stopImmediatePropagation();port=e.ports[0];port.onmessage=(x)=>self.onmessage&&self.onmessage(x);}});}`;
+const appSrc = safe(inline(rd('app/app.js'), 'app'));
+const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nreturn __M;\n})()');
 const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
-const worker = rd('app/worker.js').replace(/^importScripts\(.*$/m, '');
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + worker;
-for (const [n, t] of [['worker source', workerSrc], ['mods', mods]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
+for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
+const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
+if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
+for (const [n, t] of Object.entries(RB)) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
+// page side: blob addresses for every script, then the engine's worker sources with their lookup tables
+const boot = `{const T=(id)=>document.getElementById(id).textContent,B=(t)=>URL.createObjectURL(new Blob([t],{type:'text/javascript'}));const head=${JSON.stringify(PRE)}+'self.__W='+T('rbwasm')+';self.__M='+window.__Msrc+';\\n';const U={},BL={};for(const n of ${JSON.stringify(Object.keys(CHILD))}){BL[n]=new Blob([head+(n==='jsonw.js'||n==='packer.js'?${JSON.stringify(PORT)}:'')+T('rb-'+n)],{type:'text/javascript'});U[n]=URL.createObjectURL(BL[n]);}U['../app/worker.js']=window.__WORKER_URL;window.__RB=U;if(!/Firefox\\//.test(navigator.userAgent)&&/Chrome\\//.test(navigator.userAgent))window.__KIDS=BL;}\n`;
 const css = rd('app/app.css').trim();
-const app = rd('vendor/field-report/field-report.js') + '\n' + 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\n' + rd('app/app.js')
+const app = safe(rd('vendor/field-report/field-report.js')).replace(/<\/script/gi, '<\\/script') + '\n' + 'window.__Msrc = ' + JSON.stringify(mods) + ';\nwindow.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\nwindow.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src").textContent], { type: "text/javascript" }));\n' + boot + appSrc
 // --autobig=N: the page runs the N MB big-file test by itself when it opens (a phone cannot add ?bigtest=N to a downloaded file)
 const autoBig = (process.argv.find((a) => a.startsWith('--autobig=')) || '').slice(10);
 const appFinal = autoBig ? app.replace('const bt = /[?&]bigtest=(\\d+)/.exec(location.search);', 'const bt = /[?&]bigtest=(\\d+)/.exec(location.search) || [0, ' + Number(autoBig) + '];') : app;
@@ -28,6 +74,7 @@ const h = (t) => "'sha256-" + createHash('sha256').update(t).digest('base64') + 
 let html = rd('app/index.html');
 html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${h(appFinal)} 'wasm-unsafe-eval'; style-src ${h(css)}; worker-src blob:; connect-src ${test ? 'http://127.0.0.1:*' : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'">`);
 html = html.replace('<link rel="stylesheet" href="app.css">', '<style>' + css + '</style>').replace('<script defer src="app.js"></script>', '').replace(/<script src="\.\.\/vendor\/field-report\/field-report\.js"><\/script>[^\n]*\n/, '');
-html = html.replace('</body>', '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script>' + appFinal + '</script>\n</body>');
+// a function replacement: the sources contain '$' sequences that a replacement string would expand
+html = html.replace('</body>', () => Object.entries(RB).map(([n, t]) => '<script type="text/plain" id="' + n + '">' + t + '</script>\n').join('') + '<script type="text/plain" id="rbwasm">' + JSON.stringify(WASM) + '</script>\n' + '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script type="text/plain" id="f3src">' + f3Src + '</script>\n<script>' + appFinal + '</script>\n</body>');
 writeFileSync(out, html);
 console.log('wrote ' + out + ' (' + (html.length / 1024).toFixed(0) + ' KB)' + (test ? ' [test build]' : ''));
