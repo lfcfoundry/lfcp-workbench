@@ -32,17 +32,54 @@ function parseShard(id, bytes, curPlan, range) {
 }
 // Parquet row group -> shard (same kinds as a parsed CSV range). Unsupported column kinds throw 'pqfallback' and the coordinator hands the file to the current engine.
 const PQFB = () => Object.assign(new Error('pqfallback'), { pqFallback: true });
-function pqShard(id, g, r, pcols) {
-  const n = g.rows, cols = [], pl = [], meta = [], X = RbPq.PQ;
-  for (let c = 0; c < pcols.length; c++) {
-    const col = pcols[c], ch = g.chunks[c];
-    if (col.nested || col.kind === 'other' || col.kind === 'decimal' || col.tz) throw PQFB();
-    let v; try { v = X.decodeChunk(col, ch, r.u.subarray(ch.start - r.a, ch.start - r.a + ch.comp), RbPq.infl); } catch (e) { if (e && e.code === 'INT64_RANGE') throw PQFB(); throw e; }
+/* (Dec 23, #nopqfast = off) pages decoded by parquet-open's WebAssembly (vendor/parquet-open-0.1.0) straight into the shard's shapes. Returns null for anything it
+   should not handle (booleans, unsigned, 64-bit beyond 2^53, any error): rb/pq.js reads that column, with its own messages. */
+let PQO = null, pqoFile = null;
+const pqFast = () => !/nopqfast/.test(location.hash) && typeof WebAssembly === 'object';
+function pqOpen(file) { if (!pqFast() || !file) return Promise.resolve(null); if (pqoFile !== file) { pqoFile = file; try { if (!self.ParquetOpen) importScripts(new URL('../vendor/parquet-open-0.1.0/parquet-open.js', self.location.href).href); } catch (e) {} PQO = !self.ParquetOpen ? Promise.resolve(null) : self.ParquetOpen._hasWasm().then((ok) => (ok ? self.ParquetOpen.open(file) : Promise.reject())).then((f) => ({ leaves: f._leaves, groups: f._groups }), () => null); } return PQO; }
+const pqSame = (segs, k) => { let n = 0; for (const s of segs) n += s[k].length; const out = new segs[0][k].constructor(n); let o = 0; for (const s of segs) { out.set(s[k], o); o += s[k].length; } return out; };
+async function pqSegs(F, gi, c, col, n, src) {
+  const L = F && F.leaves[c], ch = F && F.groups[gi].chunks[c];
+  if (!L || !L.flat || !ch.n || L.phys === 0 || L.phys === 3 || L.phys === 7 || /^UINT/.test(L.declared) || L.scale !== undefined || col.unit === 'ns' || (col.kind === 'text') !== (L.phys === 6)) return null;
+  const piece = { c, g: gi, a: ch.a, z: ch.end, end: ch.end, codec: ch.codec, n: ch.n, first: true, whole: true, dict: ch.dict, weight: ch.size };
+  try {
+    const segs = (await self.ParquetOpen._readBundle(src, { a: ch.a, z: ch.end, exact: false, pieces: [piece] }, L.phys === 6 ? Object.assign([], F.leaves, { [c]: Object.assign({}, L, { out: 'bytes' }) }) : F.leaves))[0].segs;
+    let rows = 0; for (const s of segs) { rows += s.kind === 'bytes' ? s.ends.length : s.v.length; if (s.far || s.r0 !== undefined || s.r1 !== undefined) return null; }
+    return rows === n && segs.length ? segs : null;
+  } catch (e) { return null; }
+}
+/* text segments -> the two shapes pqCol gives: dictionary (codes + labels end to end) or plain (cells end to end) */
+function pqText(segs, n) {
+  if (segs.every((s) => s.kind === 'codes' && s.dict === segs[0].dict)) {
+    const d = segs[0].dict, dn = d.n, nulls = segs.some((s) => s.nulls && s.nulls.includes(1)), L = dn + (nulls ? 1 : 0);
+    const codes = segs.length === 1 ? segs[0].v : pqSame(segs, 'v'), off = new Int32Array(L + 1); off.set(d.ends.subarray(0, dn), 1); if (nulls) off[L] = off[dn];
+    const len = dn ? off[dn] : 0, bytes = d.bytes.byteOffset === 0 && d.bytes.buffer.byteLength === len ? d.bytes : d.bytes.slice(0, len);
+    return { c: { codes: new Uint32Array(codes.buffer, codes.byteOffset, n), dict: { bytes, off } }, pl: { kind: 'dict', fmt: 0 }, meta: { nulls: -1, distinct: L } };
+  }
+  const off = new Int32Array(n + 1); let len = 0, r = 0, nulls = 0;
+  for (const s of segs) if (s.kind === 'bytes') { const e = s.ends; for (let i = 0, a = 0; i < e.length; i++) { const l = e[i] - a; a = e[i]; if (!l) nulls++; len += l; off[++r] = len; } }
+    else { const de = s.dict.ends; for (let i = 0; i < s.v.length; i++) { const k = s.v[i]; if (k >= s.dict.n) nulls++; else { const l = de[k] - (k ? de[k - 1] : 0); if (!l) nulls++; len += l; } off[++r] = len; } }
+  let bytes; const one = segs.length === 1 && segs[0].kind === 'bytes';
+  if (one) { const B = segs[0].bytes; bytes = B.byteOffset === 0 && B.buffer.byteLength === len ? B : B.slice(0, len); }
+  else { bytes = new Uint8Array(len); let q = 0; for (const s of segs) if (s.kind === 'bytes') { const l = s.ends.length ? s.ends[s.ends.length - 1] : 0; bytes.set(s.bytes.subarray(0, l), q); q += l; }
+    else { const de = s.dict.ends, B = s.dict.bytes; for (let i = 0; i < s.v.length; i++) { const k = s.v[i]; if (k >= s.dict.n) continue; let a = k ? de[k - 1] : 0; const e = de[k]; if (e - a < 32) while (a < e) bytes[q++] = B[a++]; else { bytes.set(B.subarray(a, e), q); q += e - a; } } } }
+  const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); return { c: x, pl: { kind: 'text', fmt: 0 }, meta: { nulls } };
+}
+/* one column chunk -> { c: shard column, pl: plan, meta } */
+function pqCol(col, ch, n, bytes, segs) {
+  const X = RbPq.PQ, cols = [], pl = [], meta = [];
+        if (col.nested || col.kind === 'other' || col.kind === 'decimal' || col.tz) throw PQFB();
+    if (segs && col.kind === 'text') return pqText(segs, n);
+  let v; const ms1 = !!segs;   /* parquet-open gives dates and times in milliseconds already */
+  if (segs) v = segs.length === 1 ? segs[0].v : pqSame(segs, 'v');
+  else try { v = X.decodeChunk(col, ch, bytes, RbPq.infl); } catch (e) { if (e && e.code === 'INT64_RANGE') throw PQFB(); throw e; }
     if (v.length !== undefined && v.length !== n && !(v.codes || v.bytes)) throw PQFB();
     if (v instanceof Float64Array) {
       let nulls = 0, mn = Infinity, mx = -Infinity;
       if (col.kind === 'timestamp' || col.kind === 'date') {   // epoch ms, shown as YYYY-MM-DD[ HH:MM:SS[.fff]] (UTC, as the current engine writes them)
         const per = col.kind === 'date' ? 1 / 864e5 : col.unit === 'us' ? 1e3 : col.unit === 'ns' ? 1e6 : 1; let frac = false;
+        if (ms1) for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (x % 1 !== 0) throw PQFB(); if (x % 1000 !== 0) frac = true; if (x < mn) mn = x; if (x > mx) mx = x; }
+        else
         for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (per > 1 && x % per !== 0) throw PQFB(); const ms = col.kind === 'date' ? x * 864e5 : per === 1 ? x : x / per; v[i] = ms; if (ms % 1000 !== 0) frac = true; if (ms < mn) mn = ms; if (ms > mx) mx = ms; }
         pl.push({ kind: 'date', fmt: col.kind === 'date' ? 1 : 2 | 32 | (frac ? 3 << 8 : 0) }); cols.push(v);
       } else if (col.kind === 'int') {   // whole numbers in 32 bits keep the CSV reader's whole kind (half the memory); wider ones stay Float64
@@ -60,13 +97,19 @@ function pqShard(id, g, r, pcols) {
       let bytes; if (seq) bytes = v.bytes.length === len && v.bytes.byteOffset === 0 && v.bytes.buffer.byteLength === len ? v.bytes : v.bytes.slice(0, len); else { bytes = new Uint8Array(len); const B = v.bytes; for (let i = 0; i < n; i++) { const a = S[i], e = E[i]; let q = off[i]; if (e - a < 32) for (let j = a; j < e; j++) bytes[q++] = B[j]; else bytes.set(B.subarray(a, e), q); } }   /* (Dec 23) cells already end to end (the page reader's own copy): kept as they are; else short cells byte by byte (a subarray per cell cost more than the copy) */
       const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); cols.push(x); meta.push({ nulls });
     } else throw PQFB();
-  }
+  return { c: cols[0], pl: pl[0], meta: meta[0] };
+}
+const pqBytes = (r, ch) => r.u.subarray(ch.start - r.a, ch.start - r.a + ch.comp);
+const pqSrc = (size, at, u8) => self.ParquetOpen._source({ size, read: (a, b) => u8.subarray(a - at, b - at) });
+async function pqShard(id, g, r, pcols, F) {
+  const n = g.rows, cols = [], pl = [], meta = [];
+  for (let c = 0; c < pcols.length; c++) { const x = pqCol(pcols[c], g.chunks[c], n, pqBytes(r, g.chunks[c]), F ? await pqSegs(F, id, c, pcols[c], n, pqSrc(r.a + r.u.length, r.a, r.u)) : null); cols.push(x.c); pl.push(x.pl); meta.push(x.meta); }
   const sh = { id, r0: 0, n, cols, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
   shards.set(id, sh); return sh;
 }
 /* (Dec 23) practice the Parquet page reader and pqShard on a made-up file when the page loads (compiled code is per thread), 4 rounds, each its own task; stops when a real job comes (WSTOP). Off unless #pqwarm */
 async function pqWarmRead() { if (/nopqwarm/.test(location.hash)) return;   /* (Dec 23 PM) on again, now without memories: the practice file has no squeezed pages and zstd is only compiled. Before, its zstd and snappy memories in every helper made the owner's phone (8 GB) fail taxi with 0.35 s pauses */ const gap = () => new Promise((r) => setTimeout(r, 0)); try { await gap(); if (WSTOP()) return; await RbPq.initAsync(); await gap(); if (WSTOP()) return;
-  const { b, ft } = RbPq.warmFile(), g = ft.groups[0]; for (let k = 0; k < 4; k++) { await gap(); if (WSTOP()) return; pqShard(-7, g, { a: 0, u: b }, ft.cols); shards.delete(-7); } } catch (e) { shards.delete(-7); } }
+  const { b, ft } = RbPq.warmFile(), g = ft.groups[0]; const F = await pqOpen(new Blob([b])); if (WSTOP()) return; for (let k = 0; k < 4; k++) { await gap(); if (WSTOP()) return; await pqShard(-7, g, { a: 0, u: b }, ft.cols, F); shards.delete(-7); } } catch (e) { shards.delete(-7); } }
 // A saved LFCP file opened by the rebuild: one flat block becomes one shard, its columns (LfcPack R.columns, text as bytes) turned straight into the shard kinds.
 // cols: the catalog's columns ({ name, type, decimals | fmt }). decimals: the current engine kept the column as whole numbers scaled by 10^decimals; fmt: the rebuild's own count of decimals to show.
 const enc8 = new TextEncoder();
@@ -605,10 +648,10 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     const span = (g) => { let a = Infinity, b = 0; for (const ch of g.chunks) { a = Math.min(a, ch.start); b = Math.max(b, ch.start + ch.comp); } return [a, b]; };
     const rd = (g) => { const [a, b] = span(g); return m.file.slice(a, b).arrayBuffer().then((x) => ({ a, u: new Uint8Array(x) })); };
     try {
-      let next = m.groups.length ? rd(m.groups[0].g) : null;
+      const F = await pqOpen(m.file); let next = m.groups.length ? rd(m.groups[0].g) : null;
       for (let k = 0; k < m.groups.length; k++) {
         const { id, g } = m.groups[k]; const a0 = performance.now(); const r = await next; tr += performance.now() - a0; if (k + 1 < m.groups.length) next = rd(m.groups[k + 1].g);
-        const p0 = performance.now(); const sh = pqShard(id, g, r, m.cols); tp += performance.now() - p0;
+        const p0 = performance.now(); const sh = await pqShard(id, g, r, m.cols, F); tp += performance.now() - p0;
         self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
       }
     } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }
