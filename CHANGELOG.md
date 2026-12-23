@@ -5,6 +5,8 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
 ## December 23
+- Live app (2026.12.23.1744): a Save or CSV export tapped right after typing a filter now saves the filtered rows (before, it saved the rows shown before the filter).
+- Live app (2026.12.23.1744): in Firefox, Save no longer stays on "Writing the LFCP format 3 file" forever (seen when Firefox reports itself as a phone).
 - Live app (2026.12.23.1259): Save soon after opening a big table is fast again (taxi table, Save 3 s after opening: Chromium 0.11-0.41 s instead of 2.1-3.4 s, Firefox 0.10 s instead of 1.4-1.5 s, WebKitGTK 1.2 s instead of 3.2-4.1 s), and a Save tapped soon after a sort or filter no longer hangs.
 - Live app: JSON lines files keep values inside nested objects (like "http":{"status":200}) and keys that first appear late in the file; before, those cells came out empty or were lost.
 - Live app: SQLite tables whose key is written on its own line (like the Chinook sample) now load their ID columns instead of empty ones.

@@ -38,7 +38,7 @@ self.onmessage = async (e) => {
   const m = e.data || {};
   try {
     await init();
-    if (m.type === 'warm') { warmed = warmed || Promise.resolve(LfcPack.tables.warm && LfcPack.tables.warm()).catch(() => {}); await warmed; self.postMessage({ id: m.id, ok: true }); return; }
+    if (m.type === 'warm') { warmed = warmed || Promise.resolve(!/Firefox\//.test(navigator.userAgent) && LfcPack.tables.warm && LfcPack.tables.warm()).catch(() => {}); await warmed; self.postMessage({ id: m.id, ok: true }); return; }
     if (m.type === 'open') {   // a format 3 file -> CSV parts for the import
       const t0 = performance.now(), b = new Uint8Array(await m.file.arrayBuffer());
       if (!isLfcp(b)) throw new Error('This is not an LFCP table file.');
@@ -57,7 +57,9 @@ self.onmessage = async (e) => {
         else if (Array.isArray(v) && num.has(k)) v = numsOf(v);
         out[k] = v;
       }
-      const f = await LfcPack.tables.packParallel(out, Object.assign({ app: m.app || null }, m.opts || {}));
+      // Firefox: pack on this thread. Background workers started from this worker can freeze there, and then the Save never ends (Dec 23, 2026: phone user agent, 1.5 million rows, 3 of 6). Same bytes.
+      const pk = /Firefox\//.test(navigator.userAgent) ? LfcPack.tables.pack : LfcPack.tables.packParallel;
+      const f = await pk(out, Object.assign({ app: m.app || null }, m.opts || {}));
       const t2 = performance.now(); self.postMessage({ id: m.id, ok: true, bytes: f, ms: Math.round(t2 - t0), split: { read1: Math.round(t1 - t0), pack3: Math.round(t2 - t1) } }, [f.buffer]);
     }
   } catch (err) { self.postMessage({ id: m.id, ok: false, message: String(err && err.message || err) }); }
