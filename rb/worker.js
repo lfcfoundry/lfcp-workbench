@@ -1075,7 +1075,7 @@ const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = []
 const rbDetach = () => { if (/noshed/.test(location.hash) || !storeP || storeDone || !headers || DETACH.has(importGen) || srcSize > 600 * 1048576 || 2 * owners.length + SPARE.length > memRoom()) return false;
   const old = owners, p = storeP; DETACH.set(importGen, catColumns().slice(0, plan.length)); const g = importGen; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; dropPk();
   p.catch(() => null).then(() => { DETACH.delete(g); old.forEach((w) => w.terminate()); }); return true; };
-const rbFlush = () => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; if (rbDetach()) { rbDone = storeP; return null; } relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
+const rbFlush = (imp) => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; if (imp && rbDetach()) { rbDone = storeP; return null; } relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
 self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'recover') { doRecover(m); return; }
@@ -1083,7 +1083,7 @@ self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'list') listPre();
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
   if (m.type === 'import' && rbCancelled.delete(m.id)) return;
-  if (m.type === 'import' && !/noflush/.test(location.hash)) { const f = rbFlush(); if (f) return rbHold(f, e); }
+  if (m.type === 'import' && !/noflush/.test(location.hash)) { const f = rbFlush(true); if (f) return rbHold(f, e); }
   if ((m.type === 'verify' || m.type === 'delete' || m.type === 'open') && m.name && ALIAS.has(m.name) && !(m.type === 'open' && m.name === srcName && headers)) {
     const st = ALIAS.get(m.name), it = st[st.length - 1];   /* the newest import with this file name (a delete takes it off, so an older one with the same name is found again) */
     if (!it.name) return rbHold(rbFlush() || it.p, e);
