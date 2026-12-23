@@ -41,12 +41,42 @@ self.RbUnpack = (() => {
     if (/\.zip$/i.test(file.name || '')) return zipPick(file, want, pmodP);
     return gzOpen(file);
   }
+  /* Dec 23 (lead 10): where rows end, by the reader's own quote rules (rb/rbparse.c): a quote opens a quoted cell only as the first character of a cell, "" inside one is an escaped quote, any other quote is
+     plain text (12" pizza). State at a byte: 0 = outside quotes, 1 = inside, 2 = outside and a cell starts here, 3 = inside and the byte before was a quote (it closes the cell unless this byte is one too).
+     Counting quotes (before) took a stray quote for an open cell: pieces were cut in the wrong places and rows were lost without a word. */
+  // the state at byte `to`, given the state st at byte i. log: Int32Array of 65 (log[64] = count) that keeps the first cells opened; look: such a log of another walk: returns -1 once this walk opens a cell the other one opened too (from there on both agree)
+  function qEnd(b, i, to, st, D, log, look) {
+    const u = to < b.length ? b.subarray(0, to) : b;
+    for (;;) {
+      if (st === 3) { if (i >= to) return 3; if (u[i] === 34) { i++; st = 1; } else st = 0; continue; }
+      if (st === 1) { const j = u.indexOf(34, i); if (j < 0) return 1; i = j + 1; st = 3; continue; }
+      if (i >= to) return st;
+      if (st === 2 && u[i] === 34) i++;
+      else { let k = i + 1; for (;;) { const j = k < to ? u.indexOf(34, k) : -1; if (j < 0) { const c = u[to - 1]; return c === D || c === 10 ? 2 : 0; } const c = u[j - 1]; if (c === D || c === 10) { i = j + 1; break; } k = j + 1; } }
+      if (look && look.subarray(0, look[64]).indexOf(i) >= 0) return -1;
+      if (log && log[64] < 64) log[log[64]++] = i;
+      st = 1;
+    }
+  }
+  // [the byte after the first line break outside quotes at or after i, 0], or [-1, state at the end] when there is none before `to`
+  function qLine(b, i, st, D, to = b.length) {
+    for (; i < to; i++) { const c = b[i]; if (st === 3) { if (c === 34) { st = 1; continue; } st = 0; } if (st === 1) { if (c === 34) st = 3; continue; } if (c === 34 && st === 2) { st = 1; continue; } if (c === 10) return [i + 1, 0]; st = c === D ? 2 : 0; }
+    return [-1, st];
+  }
   // Unpacked bytes so far, as a list of chunks with absolute offsets. bytes(a, b) copies a span into its own buffer (for transfer to an owner). Spans already handed out are dropped.
   class Acc {
     constructor() { this.ch = []; this.at = []; this.n = 0; this.first = 0; this.done = false; }
     push(u) { if (!u.length) return; this.ch.push(u); this.at.push(this.n); this.n += u.length; }
     bytes(a, b) { const out = new Uint8Array(Math.max(0, b - a)); let i = this._find(a); for (let k = i; k < this.ch.length && this.at[k] < b; k++) { const c = this.ch[k], o = this.at[k], s = Math.max(a, o), e = Math.min(b, o + c.length); if (e > s) out.set(c.subarray(s - o, e - o), s - a); } return out; }
     lineEnd(pos) { if (pos >= this.n) return -1; for (let k = this._find(pos); k < this.ch.length; k++) { const c = this.ch[k], o = this.at[k], j = c.indexOf(10, Math.max(0, pos - o)); if (j >= 0) return o + j + 1; } return -1; }
+    // the end of the row that holds byte `to` (rows start at `from`, outside quotes): kept across calls while more bytes arrive; -1 = not here yet
+    rowEnd(from, to, D) {
+      let w = this.w; if (!w || w.from !== from || w.to !== to) w = this.w = { from, to, pos: from, st: 2 }; if (from > to) { this.w = null; return from; }
+      for (let k = this._find(w.pos); k < this.ch.length && this.ch.length; k++) { const c = this.ch[k], o = this.at[k]; let i = w.pos - o; if (i >= c.length) continue;
+        if (w.pos < to) { const e = Math.min(c.length, to - o); w.st = qEnd(c, i, e, w.st, D); i = e; w.pos = o + e; if (w.pos < to) continue; if (i >= c.length) continue; }
+        const r = qLine(c, i, w.st, D); if (r[0] >= 0) { this.w = null; return o + r[0]; } w.st = r[1]; w.pos = o + c.length; }
+      return -1;
+    }
     drop(pos) { let k = 0; while (k < this.ch.length && this.at[k] + this.ch[k].length <= pos) k++; if (k) { this.ch.splice(0, k); this.at.splice(0, k); } }
     _find(pos) { let lo = 0, hi = this.at.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.at[m] <= pos) lo = m; else hi = m - 1; } return lo; }
   }
@@ -61,5 +91,5 @@ self.RbUnpack = (() => {
   const X2N = [0x40000000]; for (let k = 1; k < 32; k++) X2N[k] = mulp(X2N[k - 1], X2N[k - 1]);
   const x2nmodp = (n, k) => { let p = 0x80000000; while (n) { if (n % 2) p = mulp(X2N[k & 31], p); n = Math.floor(n / 2); k++; } return p; };
   const combine = (a, b, lenB) => (mulp(x2nmodp(lenB, 3), a) ^ b) >>> 0;
-  return { packed, open, Acc, crc32, combine, ZIP_BAD };
+  return { packed, open, Acc, qEnd, qLine, crc32, combine, ZIP_BAD };
 })();

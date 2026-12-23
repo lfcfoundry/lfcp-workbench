@@ -98,7 +98,7 @@ async function doImport(m, src, qs) { tsNeg = null; B0 = null; B0tok++; IMP0 = t
     const yieldTask = () => new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
     const emit = (e, last) => { e = Math.max(e, s); const o = id % N, bytes = acc.bytes(s, e); shardOwner[id] = o; shardRows[id] = 0; owners[o].postMessage({ t: 'bytes', id, bytes, crc: src.crc != null, range: [b1 - RANGE, last ? Math.min(b1, acc.n) : b1] }, [bytes.buffer]); id++; s = e; b1 += RANGE; acc.drop(s); };
     for (;;) {
-      let e; while (s < acc.n && (e = acc.lineEnd(b1)) >= 0) emit(e, false);
+      let e; while (s < acc.n && (e = acc.rowEnd(s, b1, d.charCodeAt(0))) >= 0) emit(e, false);
       if (id !== lastYield) { lastYield = id; await yieldTask(); }   // let this thread's task queue run: the owners only start (and take their ranges) when it does; without this they started after the whole unpack (taxi zip: +0.3 s)
       if (acc.done) { if (s < acc.n) emit(acc.n, true); break; }
       const { done: dn, value } = await readSrc(rd, src); if (dn) { acc.done = true; continue; } acc.push(value);
@@ -107,9 +107,8 @@ async function doImport(m, src, qs) { tsNeg = null; B0 = null; B0tok++; IMP0 = t
     owners.forEach((w) => w.postMessage({ t: 'end' }));
   }
   await done; if (lfc && PH) PH.parsed = performance.now() - PH.t0;
-  if (!src && !qs && qpar.length) { let P = 0, bad = false; for (let k = 0; k < qpar.length; k++) { const q = qpar[k]; if (!q) { bad = true; break; } if (k && (P ^ q[0])) { bad = true; break; } P ^= q[1]; }   /* a cut inside a quoted cell (a line break inside quotes): this file is read by the current engine, whole */
-    if (bad) { const st = [0]; let Q = 0; for (let k = 0; k < qpar.length; k++) { if (!qpar[k]) { owners.forEach((w) => w.terminate()); owners = []; legacyOpen = '(import)'; return toLegacy(m); } Q ^= qpar[k][1]; st.push(Q); }   /* read again with each cut moved to the first line end outside quotes */
-      owners.forEach((w) => w.terminate()); owners = []; return doImport(m, src, st); } }
+  if (!src && !qs && qpar.length) { let P = 2, bad = false; const st = []; for (let k = 0; k < qpar.length; k++) { const q = qpar[k]; if (!q) { owners.forEach((w) => w.terminate()); owners = []; legacyOpen = '(import)'; return toLegacy(m); } st.push(P); if (k && !((q[0] >> P) & 1)) bad = true; P = (q[1] >> (2 * P)) & 3; } st.push(P);   /* each piece says, for every quote state its first byte can have, whether it began at the right row and which state it ends in (rb/owner.js cutInfo): followed from the start of the file */
+    if (bad) { owners.forEach((w) => w.terminate()); owners = []; return doImport(m, src, st); } }   /* a piece began in the wrong place (a line break inside quotes): read again, every cut at the first line end outside quotes */
   if (src && src.crc != null && !zipDone) { let c = headCrc; for (let k = 0; k < id; k++) { const r = rcrc[k] || [0, 0]; c = RbUnpack.combine(c, r[0], r[1]); } if (c !== src.crc) throw new Error(RbUnpack.ZIP_BAD); }   // the zip entry's CRC-32 from the owners' ranges
   let final = pq ? null : plan; for (const sp of shardPlans) final = pq ? (final ? final.map((p, c) => pqWidest(p, sp[c])) : sp) : final.map((p, c) => RbParse.widest(p, sp[c]));
   if (lfc && shardPlans.some((sp) => sp.some((p, c) => p.kind === 'date' && (final[c].kind !== 'date' || final[c].fmt !== p.fmt)))) throw Object.assign(new Error('pqfallback'), { pqFallback: true });   // a saved file whose dates read differently in different blocks: the current engine opens it

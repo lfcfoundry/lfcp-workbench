@@ -429,7 +429,13 @@ function wholeMask(x, n, f, mask) {   // same results as the Float64 view (empty
 }
 const qshards = { get: (id) => qview(shards.get(id)), keys: () => shards.keys(), values: function* () { for (const sh of shards.values()) yield qview(sh); } };
 let tsLen = [], tsUnit = [];   // kept for derived columns only; parsed dates are epoch ms
-function quoteParity(b, s, to) { let q = 0, i = 0; for (; i < s; i++) q ^= b[i] === 34 ? 1 : 0; const h = q; for (; i < to; i++) q ^= b[i] === 34 ? 1 : 0; return (h << 1) | q; }
+/* For each quote state (RbUnpack.qEnd) the piece's first byte can have: hs bit = the piece's first row starts right (s), he = two bits each, the state at the piece's nominal end (to) */
+const QLOG = new Int32Array(65);
+function cutInfo(b, s, to, first) {
+  let hs = first ? 15 : 0, he = 0; if (!first) for (let q = 0; q < 4; q++) { const r = RbUnpack.qLine(b, 0, q, delim, s)[0]; if (r === s || r < 0 && s === b.length) hs |= 1 << q; }
+  if (b[0] === 34) { for (let q = 0; q < 4; q++) he |= RbUnpack.qEnd(b, 0, to, q, delim) << (2 * q); return [hs, he]; }
+  QLOG[64] = 0; const e0 = to > 0 ? RbUnpack.qEnd(b, 0, to, 0, delim, QLOG) : 0; let e1 = RbUnpack.qEnd(b, 0, to, 1, delim, null, QLOG); if (e1 < 0) e1 = e0;
+  return to > 0 ? [hs, e0 * 0x51 | e1 << 2] : [hs, 0xE4]; }   /* states 0, 2 and 3 are the same once a first byte that is no quote has passed */
 let RDB = null, RDK = 0; const RD_WK = /AppleWebKit/.test((self.navigator || {}).userAgent || '') && !/Chrome|Chromium/.test((self.navigator || {}).userAgent || '');   /* WebKitGTK reads into two reused buffers at every size: a fresh 4 MB buffer per read could set off WebKit memory cleanup that spun one helper for ~250 ms per read (about 1 import in 5-10 usable 3.5 s late; 0 with reuse). It also frees read buffers late: with a big table (30x taxi: usable 21.8 s instead of 46.8 s, read-in memory about 2 GB lower); Chromium reads faster with arrayBuffer() */
    /* two reused read buffers (one being parsed, one being read ahead): no new 4 MB buffer per range, which some browsers free late */
 async function readInto(file, b0, end) {
@@ -443,20 +449,18 @@ async function readPlain(file, b0, end) { let u = null; try { u = new Uint8Array
    both ways: the way that gives the header's number of columns is taken. Both helpers at a cut look at the same 64 KB, so they agree; the coordinator still checks every cut by counting quotes, and reads again if one is wrong.
    #nocutq = the old way */
 const CUTQ = !/nocutq/.test(location.hash);
-function cutFits(b, i, q, lim, nc) { for (; i < lim; i++) { const c = b[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) break; } i++; let rows = 0, d = 0; q = 0;
-  for (; i < lim; i++) { const c = b[i]; if (c === 34) q ^= 1; else if (q) continue; else if (c === delim) d++; else if (c === 10) { if (d !== nc - 1) return false; d = 0; if (++rows === 4) return true; } }
-  return rows > 0 && !q; }
+function cutFits(b, i, q, lim, nc) { i = RbUnpack.qLine(b, i, q, delim, lim)[0]; if (i < 0) return false; let rows = 0, d = 0, st = 2;   /* (Dec 23) the reader's quote rules, so stray quotes do not turn a right cut into a wrong one */
+  for (; i < lim; i++) { const c = b[i]; if (st === 3) { if (c === 34) { st = 1; continue; } st = 0; } if (st === 1) { if (c === 34) st = 3; continue; } if (c === 34 && st === 2) { st = 1; continue; } st = 0; if (c === delim) { d++; st = 2; } else if (c === 10) { st = 2; if (d !== nc - 1) return false; d = 0; if (++rows === 4) return true; } }
+  return rows > 0 && st !== 1; }
 function cutState(b, i) { const nc = headers.length; if (!CUTQ || nc < 2) return -1; const lim = Math.min(b.length, i + 65536); return cutFits(b, i, 0, lim, nc) ? 0 : cutFits(b, i, 1, lim, nc) ? 1 : -1; }   /* -1: neither way fits (uneven rows, stray quotes): the first line break, as before */
 async function readRange(file, b0, b1, first, q0, q1) {   /* q0, q1: quote state at b0 and b1 when known: cuts go to the first line end outside quotes */   // returns whole lines: from the first line start at/after b0 (b0 itself if first) to the line end at/after b1
-  const pad = 65536; const end = Math.min(file.size, b1 + pad);
-  const buf = RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : await readPlain(file, b0, end);
-  const lineEnd = (i, q) => { for (; i < buf.length; i++) { const c = buf[i]; if (c === 34) q ^= 1; else if (c === 10 && !q) return i + 1; } return buf.length; };
-  if (q0 != null) { const s = first ? 0 : lineEnd(0, q0), e = b1 >= file.size ? buf.length : lineEnd(Math.min(buf.length, b1 - b0), q1); return { buf, s, e, qh: 0, qb: 0 }; }
-  const cutAt = (i) => { const q = cutState(buf, i); if (q >= 0) return lineEnd(i, q); while (i < buf.length && buf[i] !== 10) i++; return i + 1; };
-  const s = first ? 0 : cutAt(0); let e = b1 - b0; e = e >= buf.length ? buf.length : Math.min(buf.length, cutAt(e));
-  if (b1 >= file.size) e = buf.length;
-  const qp = quoteParity(buf, s, Math.min(buf.length, b1 - b0));   /* quote parity: lets the coordinator see a cut that fell inside a quoted cell */
-  return { buf, s, e, qh: qp >> 1, qb: qp & 1 };
+  for (let pad = 65536; ; pad *= 8) { const end = Math.min(file.size, b1 + pad), all = end >= file.size;
+    const buf = pad === 65536 && RDB !== false && !/nordreuse/.test(location.hash) && (/rdreuse/.test(location.hash) || RD_WK) ? await readInto(file, b0, end) : await readPlain(file, b0, end), to = Math.min(buf.length, b1 - b0), n = buf.length;   /* the two reused buffers only for the usual read: the other one may still be in use */
+    const cutAt = (i, q) => { if (q == null) { q = cutState(buf, i); if (q < 0) return buf.indexOf(10, i) + 1 || -1; } return RbUnpack.qLine(buf, i, q, delim)[0]; };
+    let s = first ? 0 : cutAt(0, q0), e = b1 >= file.size ? n : cutAt(to, q1);
+    if ((s < 0 || e < 0) && !all) continue;   /* (Dec 23) a row longer than what was read past the piece: read further (before, its end was cut off) */
+    if (s < 0) s = n; if (e < 0) e = n; if (e < s) e = s;
+    const h = q0 != null ? [15, 0] : cutInfo(buf, s, to, first); return { buf, s, e, qh: h[0], qb: h[1] }; }
 }
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 function colsFor(sh) { const o = Object.create(null); for (let c = 0; c < headers.length; c++) { const k = sh.kind[c], x = sh.cols[c]; o[headers[c]] = k === 'ts' ? { kind: 'ts', unit: tsUnit[c], values: x, fmt: FMT[tsLen[c]] } : x; } return o; }
