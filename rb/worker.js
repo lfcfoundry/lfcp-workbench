@@ -367,29 +367,31 @@ let colEmpty = null; const colNullable = (c) => !colEmpty || !!colEmpty[c] || !!
 const typedCols = () => (/notypedcols/.test(location.hash) || !headers ? [] : catColumns().map((c, i) => Object.assign({ id: 'field-' + (i + 1) }, c)));
 const catColumns = () => headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: colNullable(c) }, plan[c].kind === 'number' && plan[c].fmt ? { fmt: plan[c].fmt } : {}));   // fmt: decimals shown (the current engine's 'decimals' means scaled whole numbers, so the rebuild uses its own name)
 const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' || plan[c].numText ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
-async function storeTable(gen) {
+async function storeTable(gen) { const src0 = srcName, rows0 = totalRows();
   let dir = null; try { dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { if (/nomemstore/.test(location.hash) || srcSize > 1e9) {   /* files over 1 GB: no copy in the tab (WebKitGTK closes a tab above 8 GB) */ if (gen === importGen && !/keepprepack/.test(location.hash)) owners.forEach((w) => w.postMessage({ t: 'nostore' })); keepNote(null, 'none', 'big'); return null; } }   /* no browser storage here (WebKitGTK): the packed file is kept in this tab, as the current engine does, so the table can be opened again after another import (#nomemstore: old way, table in memory only until the next import) */
   const name = String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
   const memParts = dir ? null : [], h = dir ? await dir.getFileHandle(name, { create: true }) : null, w = dir ? await h.createWritable() : { write: async (p) => { memParts.push(p); }, close: async () => {}, abort: async () => {} }; let bytes = 0;
   const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.3.0-rebuild', sourceFormat: srcFmt, sourceName: srcName.slice(0, 200), sourceBytes: srcSize, tables: [{ name: 'rows', rows: 0, columns: typedCols() }] };
   await LfcPack.init(); const packer = LfcPack.packStream({ level: 3, blockBytes: 2097152, share: false, meta });
   try {
-    const got = new Map(), ws = new Map(), own = owners.slice(), nS = shardOwner.length; let errS = null;   /* every owner packs its own pieces at once (all owners in parallel); they are written in file order */
+    const got = new Map(), ws = new Map(), own = owners.slice(), nS = shardOwner.length, SO = shardOwner.slice(); let errS = null;   /* every owner packs its own pieces at once (all owners in parallel); they are written in file order */
     let dead = false; own.forEach((w2) => { const prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (!dead && x.t === 'packed' && x.rid === 'st' && !got.has(x.ids[0])) { if (x.err) errS = x.err; got.set(x.ids[0], x.err ? [] : x.blocks[0]); const r = ws.get(x.ids[0]); if (r) { ws.delete(x.ids[0]); r(); } } else if (prev) prev(e); }; });   /* left in place, idle once done: later hooks wrap this one */
-    const AHEAD = /storeahead=(\d+)/.test(location.hash) ? +/storeahead=(\d+)/.exec(location.hash)[1] : 2 * own.length; let asked = 0; const ask = (upto) => { for (; asked < Math.min(nS, upto); asked++) own[shardOwner[asked]].postMessage({ t: 'pack', rid: 'st', ids: [asked], idleOnly: !storeUrgent }); };   /* at most AHEAD pieces asked ahead of the one being written: pieces that come back out of order wait here, so asking for all at once held most of the packed table in memory (WebKitGTK 100x: +4 GB in 14 s after import) */
+    const AHEAD = /storeahead=(\d+)/.test(location.hash) ? +/storeahead=(\d+)/.exec(location.hash)[1] : 2 * own.length; let asked = 0; const ask = (upto) => { for (; asked < Math.min(nS, upto); asked++) own[SO[asked]].postMessage({ t: 'pack', rid: 'st', ids: [asked], idleOnly: !storeUrgent && !DETACH.has(gen) }); };   /* at most AHEAD pieces asked ahead of the one being written: pieces that come back out of order wait here, so asking for all at once held most of the packed table in memory (WebKitGTK 100x: +4 GB in 14 s after import) */
     try { ask(AHEAD);
       for (let id = 0; id < nS; id++) { ask(id + AHEAD);
-        if (gen !== importGen) throw new Error('stale');
+        if (gen !== importGen && !DETACH.has(gen)) throw new Error('stale');
         if (!got.has(id)) await new Promise((r) => ws.set(id, r)); if (errS) throw new Error(errS);
         for (const b of got.get(id)) for (const p of packer.pushPacked(b)) { await w.write(p); bytes += p.byteLength; } got.delete(id);
       } } finally { dead = true; }
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
   } catch (e) { try { await w.abort(); } catch {} try { if (dir) await dir.removeEntry(name); } catch {} if (!(e && e.message === 'stale')) keepNote(name, 'none', whyNot(e)); return null; }
-  if (!dir) { const file = new File(memParts, name); MEMF.set(name, { file, entry: { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'memory, this tab only', engine: 'rebuild' } }); tmark('stored'); fpcBuild(name); ncBuild(name); send('stored', null, { name, bytes, where: 'tab', why: 'nostorage' }); return { name, file: async () => file, bytes }; }
-  try { await catAdd(dir, { name, source: srcName, rows: totalRows(), bytes, columns: catColumns().slice(0, plan.length), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch (e) { keepNote(name, 'unlisted', whyNot(e)); throw e; }   /* the file is whole but missing from the list: the saved-files list offers to recover it */
-  tmark('stored'); fpcBuild(name); ncBuild(name); send('stored', null, { name, bytes, where: 'browser' }); return { name, file: () => h.getFile(), bytes };
+  const cur = gen === importGen, cols0 = cur ? catColumns().slice(0, plan.length) : DETACH.get(gen);   /* a store finished behind a newer import: its own names and columns, not the new table's */
+  if (!dir) { const file = new File(memParts, name); MEMF.set(name, { file, entry: { name, source: src0, rows: rows0, bytes, columns: cols0, created: Date.now(), storage: 'memory, this tab only', engine: 'rebuild' } }); tmark('stored'); if (cur) { fpcBuild(name); ncBuild(name); } send('stored', null, { name, bytes, where: 'tab', why: 'nostorage' }); return { name, file: async () => file, bytes }; }
+  try { await catAdd(dir, { name, source: src0, rows: rows0, bytes, columns: cols0, created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch (e) { keepNote(name, 'unlisted', whyNot(e)); throw e; }   /* the file is whole but missing from the list: the saved-files list offers to recover it */
+  tmark('stored'); if (cur) { fpcBuild(name); ncBuild(name); } send('stored', null, { name, bytes, where: 'browser' }); return { name, file: () => h.getFile(), bytes };
 }
+const DETACH = new Map();   /* import generation -> its columns: a store that goes on behind a newer import (Dec 23, lead 11) */
 let importGen = 0, storeUrgent = false, storeDone = null;   // a whole-table Save waits on storing: owners then pack without waiting for idle
 /* Save made ahead (bigger change 3, Dec 10): once a filter or sort is done and nothing is asked for 300 ms, the owners pack that view at idle,
    as the stored copy already does for the whole table; Save then hands over that file if the view has not changed since. #noprepack: old way. */
@@ -1067,7 +1069,13 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
    - verify / delete / open of a table by the file name the page was given ('done' comes before storing) go to its stored name. */
 const ALIAS = new Map();   /* file name -> list of { p: storing promise, name: stored name once known }, oldest first */
 const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = [], rbCancelled = new Set();
-const rbFlush = () => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
+/* Dec 23 (lead 11): a second file picked while the first is still being stored no longer waits for that store (taxi 4-6 s, 13 s in WebKitGTK). The old helpers finish storing
+   behind the new import (packing at once, no quiet-time jobs) and close when the store is done; the new import gets other helpers. Only when the threads fit (Chromium's
+   per-tab limit) and the file is under 600 MB (WebKitGTK closes a tab above 8 GB). #noshed = old way (wait for the store) */
+const rbDetach = () => { if (/noshed/.test(location.hash) || !storeP || storeDone || !headers || DETACH.has(importGen) || srcSize > 600 * 1048576 || 2 * owners.length + SPARE.length > memRoom()) return false;
+  const old = owners, p = storeP; DETACH.set(importGen, catColumns().slice(0, plan.length)); const g = importGen; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; dropPk();
+  p.catch(() => null).then(() => { DETACH.delete(g); old.forEach((w) => w.terminate()); }); return true; };
+const rbFlush = () => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; if (rbDetach()) { rbDone = storeP; return null; } relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
 self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'recover') { doRecover(m); return; }

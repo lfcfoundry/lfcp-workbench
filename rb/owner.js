@@ -680,6 +680,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'pkHold') { pkHeld(m.on);
   } else if (m.t === 'pkServe') { pkServe(m.port);
   } else if (m.t === 'ping') { self.postMessage({ t: 'pong' });
+  } else if (m.t === 'drain') { HALT = true; spareW = false; warmed = true; idle = true; forced++; pump();   /* (Dec 23) a newer import came: pack the rest of the store at once, nothing else */
   } else if (m.t === 'idle') { if (!m.on && !/nohalt/.test(location.hash)) { HALT = true; spareW = false; } idle = m.on; if (idle) { bzAt('quiet'); pump(); warmLabels(); rsWarm(); lzBackground(); topIdle(); bzAt('quiet jobs begun'); if (LCMAX > 256) labelCounts(true);  }
   } else if (m.t === 'svStop') { RbSave.stopJob(m.sid);
   } else if (m.t === 'svRush') { RbSave.rushJob(m.sid);
