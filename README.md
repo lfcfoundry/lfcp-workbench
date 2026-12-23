@@ -53,8 +53,21 @@ node tests/lfcp-variable-length-string-roundtrip.cjs
 
 The second test is intentionally expected to demonstrate the defect against the pinned vendor in its default mode; consult the test comments and retained results before interpreting its exit status. Browser results are specific to the recorded Android Chrome environment. No general Workbench test command is established.
 
+## Live Workbench on format 3: measured speed
+
+The public page (version 2026.12.23.1259) opens and saves LFCP format 3 and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again). Measured on the cloud test machine (4 cores, one browser at a time: Firefox 158, Chromium 156, WebKitGTK 2.54.5), 2026-12-23. These are Save times for the Workbench alone; no Arrow, Parquet or DuckDB race was run on this build.
+
+**Faster.** Save after a pause, middle of 2 rounds, pre-release build 2026.12.05.0930 (never public) against the format 3 build, milliseconds: online shop (541,909 rows) Chromium 334 to 24, Firefox 276 to 59, WebKitGTK 526 to 18; airports (86,585 rows) 283 to 22, 310 to 26, 337 to 16; NYC taxi (1,500,000 rows) 1,183 to 46, 822 to 68, 1,896 to 1,549. Files are smaller too: shop 1.77 MB against 3.67 MB, taxi 14.19 against 19.31.
+
+**Taxi Save 3 s after opening**, public page 2026.12.23.1039 against 2026.12.23.1259 (2 runs each, so read the dots as a range): Chromium 2.1 to 3.4 s down to 0.11 to 0.41 s, Firefox 1.4 to 1.5 s down to 0.10 s, WebKitGTK 3.2 to 4.1 s down to 1.2 s.
+
+**Slower, and not fixed.**
+- Online shop Save right after a few steps: Chromium 263 against 726 ms, Firefox 375 against 717, WebKitGTK 393 against 1,360 (pre-release 2026.12.05.0930 against the format 3 build).
+- Taxi Save 8 s after opening: Firefox 4 ms slower (106 against 101), Chromium 20 ms slower (83 against 63).
+- One JSON log import is 10% slower in Chromium.
+
 ## Maturity and limitations
 
-Version 2026.12.23.1039 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
+Version 2026.12.23.1259 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
 
 The LFC-pack correction remains an isolated proposal. Its issue draft and Phase 11 evidence package are preserved, and the Phase 14 audit says the draft is ready for submission while production integration remains NO-GO. The Codex-to-Claude handoff is on the `codex/lfc-pack-0419-empty-string-investigation-handoff` branch in [JS-modules](https://github.com/lfcfoundry/JS-modules/tree/codex/lfc-pack-0419-empty-string-investigation-handoff). No maintainer communication has been sent.
