@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.04.2107 */
+/* build 2026.12.23.1259 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -63,8 +63,9 @@ let dateGate = null;   // set while the date columns of a live import are made
 let dateWait = null;   // the date columns of a live import still being made, each with its own promise: an op waits only for the date columns it reads (an open or a summary does not wait)
 const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const names = m.type === 'derive' ? [m.source] : m.type === 'query' ? [...Object.keys(m.filters || {}), ...(m.sort && m.sort.col != null ? [m.sort.col] : [])] : [...dateWait.keys()]; const ps = names.map((n) => dateWait.get(n)).filter(Boolean); if (ps.length) dateHurry = true; return ps.length ? Promise.all(ps) : null; };
 let dateHurry = false;   // an op waits for a date column: the column being made is finished without turns for other messages
+// A Save made ahead (dry) is not a user step: idle work keeps waiting for the user, not for it, so it does not count in msgEpoch.
 self.onmessage = async (e) => {
-  const m = e.data || {}; if (m.type !== 'list') msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
+  const m = e.data || {}; if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
   if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
@@ -92,7 +93,7 @@ self.onmessage = async (e) => {
   else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
   else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
   else if (m.type === 'open') openView(m);
-  else if (m.type === 'query') queryView(m);
+  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; }); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'page') pageView(m);
   else if (m.type === 'export') exportView(m);
   else if (m.type === 'derive') deriveColumn(m);
@@ -1207,10 +1208,12 @@ function makeSqlite(readBlock) {
     if (close < 0) return null; const body = sql.slice(open + 1, close), segs = []; let cur = '', d2 = 0, q2 = null;
     for (const c of body) { if (q2) { cur += c; if (c === q2) q2 = null; continue; } if (c === '"' || c === "'" || c === '`') { q2 = c; cur += c; continue; } if (c === '[') { q2 = ']'; cur += c; continue; } if (c === '(') d2++; if (c === ')') d2--; if (c === ',' && d2 === 0) { segs.push(cur); cur = ''; } else cur += c; }
     segs.push(cur); const names = []; let alias = -1; const tail = sql.slice(close + 1);
-    for (const sraw of segs) { const s = sraw.trim(); if (/^(constraint|primary\s+key|unique|check|foreign\s+key)\b/i.test(s)) continue;
+    const types = []; let tpk = null; for (const sraw of segs) { const s = sraw.trim(); if (/^(constraint|primary\s+key|unique|check|foreign\s+key)\b/i.test(s)) { const pk = /^(?:constraint\s+(?:"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|'[^']*'|\S+)\s+)?primary\s+key\s*\(([^)]*)\)/i.exec(s); if (pk) tpk = pk[1]; continue; }
       const m = /^(?:"((?:[^"]|"")*)"|`([^`]*)`|\[([^\]]*)\]|'([^']*)'|([^\s(]+))\s*([\s\S]*)$/.exec(s); if (!m) continue; const nm = (m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2] ?? m[3] ?? m[4] ?? m[5]); const rest = m[6] || '';
-      if (/^integer\s+primary\s+key\b(?!\s+desc)/i.test(rest) || /^integer\s+(?:constraint\s+\S+\s+)?primary\s+key\b/i.test(rest)) alias = names.length; names.push(nm); }
-    return { names, alias, withoutRowid: /without\s+rowid/i.test(tail) };
+      types.push(rest); if (/^integer\s+primary\s+key\b(?!\s+desc)/i.test(rest) || /^integer\s+(?:constraint\s+\S+\s+)?primary\s+key\b/i.test(rest)) alias = names.length; names.push(nm); }
+    const withoutRowid = /without\s+rowid/i.test(tail);
+    if (alias < 0 && !withoutRowid && tpk) { const ks = tpk.split(',').map((x) => x.trim()); if (ks.length === 1 && !/\sdesc$/i.test(ks[0])) { const k = ks[0].replace(/\s+asc$/i, '').replace(/^"(.*)"$|^`(.*)`$|^\[(.*)\]$|^'(.*)'$/, (_, a, b, c, d) => (a !== undefined ? a.replace(/""/g, '"') : b ?? c ?? d)).toLowerCase(), i = names.findIndex((n) => n.toLowerCase() === k); if (i >= 0 && /^integer\b(?!\s*\()/i.test(types[i].trim())) alias = i; } }   // Dec 23: PRIMARY KEY (x) written as a table constraint on a column declared INTEGER is the rowid too (SQLite's rule); before, such keys (Chinook's TrackId, AlbumId, ...) came out empty
+    return { names, alias, withoutRowid };
   }
   async function tables() {   // sqlite_master rows -> [{name, root, sql}] for real tables
     const out = [], st = { blobs: 0 };
@@ -2145,7 +2148,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
       else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
       else if (isZip(m.file)) { const z = (!m.noStreamZip && await lazyZipFile(m.file, m.zipEntry)) || await unzipFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: z.file }); send('notice', m.id, { text: 'Opened ' + z.picked + ' from the zip file' + (z.entries.length > 1 ? ' (' + z.entries.length + ' files inside).' : '.') }); }
       else if (isGz(m.file)) { m = Object.assign({}, m, { file: await gunzipFile(m.file) }); send('notice', m.id, { text: 'This file was gzip-compressed, so it was unpacked first.' }); }
-      else if (await isArrowFile(m.file)) { const ap = m.noArrow ? null : await arrowPlan(m.file); if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
+      else if (await isArrowFile(m.file)) { const ap = m.noArrow || isFirefox ? null : await arrowPlan(m.file);   /* Firefox: reading Arrow columns directly could hang while the copy was stored (about 1 import in 5); the conversion to CSV does not */ if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
       else if (await isDbfFile(m.file)) { const x = await dbfToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the dBase file' + (x.deleted ? ' (' + x.deleted.toLocaleString('en-US') + ' deleted rows skipped)' : '') + '.' + (x.left.length ? ' Left out (they cannot be read): ' + x.left.slice(0, 5).join(', ') + (x.left.length > 5 ? ', and ' + (x.left.length - 5) + ' more' : '') + '.' : '') }); break; }
       else if (await isDtaFile(m.file)) { const x = await dtaToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Stata file' + (x.labels ? '; value labels are shown as text' : '') + (x.dates ? '; date columns are shown as dates' : '') + '.' }); break; }
       else if (await xlsOpen(m.file)) { const x = await xlsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel 97-2003 workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); break; }
@@ -2195,7 +2198,7 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
     if (nl >= 0) { try { JSON.parse(lat.slice(0, nl)); first = true; } catch { first = false; } }
     if (!first) { const mm = /"(?:[^"\\]|\\.)*"\s*:\s*(\[)\s*\{/.exec(lat); if (!mm) throw new Error('This JSON file is not a list of objects, one object per line, or an object that holds such a list.'); arrStart = mm.index + mm[0].indexOf('['); splitter = flatTransform(); }
   } const splitterWasOn = !!splitter; const hasNested = (bytes) => { const text = dec.decode(bytes.subarray(0, Math.min(bytes.length, 262144))); const ls = text.split('\n'); for (let i = 0; i < Math.min(ls.length - 1, 50); i++) { let o; try { o = JSON.parse(ls[i]); } catch { return false; } for (const k in o) { const v = o[k]; if (v !== null && typeof v === 'object' && !Array.isArray(v)) return true; } } return false; };
-  let dateCand = []; const SL = 4 << 20, dec = new TextDecoder('utf-8'); let carry = new Uint8Array(0), rows = 0, headers = null, kinds = null, sample = [];
+  let nestFlat = null, dateCand = []; const SL = 4 << 20, dec = new TextDecoder('utf-8'); let carry = new Uint8Array(0), rows = 0, headers = null, kinds = null, sample = [];
   const sniff = (bytes) => {
     if (!splitter && !t.flatPack) { const tmp = flatTransform(), cut = bytes.lastIndexOf(10, Math.min(bytes.length, 4 << 20) - 1) + 1; if (cut > 0 && tmp.scan(bytes.subarray(0, cut)).maybeBig) { tmp.reset(0); const tb = tmp(bytes.subarray(0, cut)); if (tmp.big()) bytes = tb; } }   // whole numbers beyond 2^53 are quoted (kept as text), here for the column types as in the pack workers
     const text = dec.decode(bytes.subarray(0, Math.min(bytes.length, 4 << 20))); const lines = text.split('\n'); lines.pop();
@@ -2222,13 +2225,14 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
     const k = chunk.lastIndexOf(10); let body;
     if (k < 0) { const n = new Uint8Array(carry.length + chunk.length); n.set(carry); n.set(chunk, carry.length); carry = n; t.parseMs += performance.now() - s; continue; }
     body = new Uint8Array(carry.length + k + 1); body.set(carry); body.set(chunk.subarray(0, k + 1), carry.length); carry = chunk.slice(k + 1);
-    if (!headers && hasNested(body)) { t.flatPack = true; const tmp = flatTransform(); sniff(tmp(body.slice(0, Math.min(body.length, body.lastIndexOf(10, 1 << 20) + 1 || body.length)))); }
+    if (!headers && !splitter && hasNested(body)) { nestFlat = flatTransform(); nestFlat.reset(1); }   /* (Dec 23) one-level nested objects: every piece is flattened here, so the rows hold the dotted columns and keys seen later are added (before, only the first piece's names were flattened and the values were lost) */
+    if (nestFlat) { body = nestFlat(body); for (const k of nestFlat.keys()) (t.keys ||= new Set()).add(k); }
     if (splitter) { const sw = !splitterWasOn; body = splitter(body); if (sw && carry.length) { const x = splitter(carry); carry = new Uint8Array(0); const nb = new Uint8Array(body.length + x.length); nb.set(body); nb.set(x, body.length); body = nb; } rows = splitter.rows(); if (!headers) sniff(body); } else { if (!headers) sniff(body); for (let i = body.indexOf(10); i >= 0; i = body.indexOf(10, i + 1)) rows++; }
     if (!splitter && !t.flatPack) t.scanPack = true;
     if (splitter) { for (const k of splitter.keys()) (t.keys ||= new Set()).add(k); t.big = Math.max(t.big || 0, splitter.big()); }
     t.parseMs += performance.now() - s; await onBytes(body); onProgress(Math.min(file.size, off + SL), rows);
   }
-  if (!splitter && carry.length && dec.decode(carry).trim()) { const body = new Uint8Array(carry.length + 1); body.set(carry); body[carry.length] = 10; if (!headers) sniff(body); rows++; await onBytes(body); { const tmp = flatTransform(); for (const k of tmp.scan(body).keys) (t.keys ||= new Set()).add(k); } }
+  if (!splitter && carry.length && dec.decode(carry).trim()) { let body = new Uint8Array(carry.length + 1); body.set(carry); body[carry.length] = 10; if (nestFlat || (!headers && hasNested(body))) { nestFlat ||= (() => { const f = flatTransform(); f.reset(1); return f; })(); body = nestFlat(body); for (const k of nestFlat.keys()) (t.keys ||= new Set()).add(k); } if (!headers) sniff(body); rows++; await onBytes(body); { const tmp = flatTransform(); for (const k of tmp.scan(body).keys) (t.keys ||= new Set()).add(k); } }
   if (!headers || !headers.length) throw new Error('The file has no JSON lines.');
   return { headers, types: kinds.map((x, c) => ({ type: dateCand[c] ? 'date' : (x || 'string'), nullable: true })), rows, sample, lateKeys: () => { const have = new Set(headers); return [...(t.keys || [])].filter((k) => !have.has(k)); }, refine: (types) => { for (let c = 0; c < headers.length; c++) { if (types[c].type === 'integer' && t.chkDec && t.chkDec.has(headers[c])) types[c].type = 'number'; if (types[c].type === 'date' && t.chkBad && t.chkBad.has(headers[c])) types[c].type = 'string'; } } };
 }
@@ -2738,7 +2742,12 @@ async function ensureFullA() {   // the async form: waits for the helper's order
   ensureFull(); return 'f';
 }
 const MAX_COLUMN_ROWS = 20000000;   // column path: only the filtered and sorted columns are decoded, one block at a time
-let view = null, queryMod = null, colMod = null;
+let view = null, queryMod = null, colMod = null, lastDry = null;   // lastDry: the last Save made ahead (exportLfcp dry), kept for a Save of the same rows
+// What the open view shows now: cgen counts every step that changed its rows (a filter or sort other than none, a new column, a reopen that cleared a filter),
+// so a Save made ahead is kept while nothing changed (opening the table just imported, a plain no-filter query), and dropped by any real change, even one undone later.
+const PLAINQ = JSON.stringify({ f: {}, s: null });
+const qKey = (m) => { const f = {}; for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
+const viewSig = () => (view.cgen || 0) + '|' + view.total + '|' + view.columns.map((c) => c.name + ':' + c.type + ':' + (c.decimals || 0)).join(',');
 function scheduleWarm(m, total, delay) {
   // Warm the sort columns: whole-number, decimal and date columns are decoded on helper threads while the person looks at the first page,
   // so the first sort of one of them only has the selection scan left (the decode was most of a first sort).
@@ -2768,7 +2777,7 @@ async function openView(m) {
   setTimeout(prepSave, 0);
   if (view && (view.live || view.preview) && view.name === m.name) return send('opened', m.id, { name: m.name, total: view.total, columns: view.columns });   // still being saved: the kept columns answer
   if (view && !view.live && view.name === m.name && view.R && view.cols && !m.fresh) {   // the same dataset is already open (just imported): keep its decoded columns, start with no filter
-    view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map();
+    view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map(); if ((view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = PLAINQ;
     send('opened', m.id, { dictKept: Object.keys(view.dictCols || {}), name: m.name, total: view.total, columns: view.columns, reused: true });
     return scheduleWarm(m, view.total, m.warmDelay == null ? 0 : m.warmDelay);   // the columns the import did not keep are decoded in the background, as after a fresh open
   }
@@ -3225,6 +3234,7 @@ async function queryView(m) {
   setTimeout(prepSave, 0);
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   const t0 = performance.now(), active = Object.keys(m.filters || {}).filter((k) => m.filters[k]), plain = !m.sort && !active.length;
+  { const k = qKey(m); if (k !== PLAINQ || (view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = k; }   // only a no-filter query on a no-filter view leaves the rows as they were
   view.pending = null; zoneMinBlocks = m.gate || 0;
   if (plain) { view.filtered = false; return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: 0, decodedAll: !!view.rows }); }
   const colOk = view.flat && view.total <= MAX_COLUMN_ROWS;
@@ -3449,6 +3459,7 @@ function fromSeconds(ts, fn) {   // hour, minute, day, month or year of UTC epoc
 const DATE_AT = { month: [5, 7], day: [8, 10], hour: [11, 13], minute: [14, 16] };   // [first digit, shortest text]
 async function deriveColumn(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
+  view.cgen = (view.cgen || 0) + 1;
   try {
     deriveMod ||= MODS() && MODS().derive ? { derive: MODS().derive, isNumberDerive: MODS().isNumberDerive } : await import('../src/query/derive.mjs');
     const t0 = performance.now(), src = view.columns.find((c) => c.name === m.source), name = String(m.name || '').trim();
@@ -3629,9 +3640,21 @@ function warmSave() {
   setTimeout(async () => { try { const n = 512, a = new Float64Array(n), st = new Int32Array(n), en = new Int32Array(n), b = new Uint8Array(n * 6); for (let i = 0; i < n; i++) { a[i] = i * 1.25; st[i] = i * 6; en[i] = i * 6 + 1 + (i % 5); for (let j = 0; j < 6; j++) b[i * 6 + j] = 97 + ((i * 7 + j) % 26); }
     const o = { level: 3, blockBytes: 2097152, share: false }; await LfcPack.packBlock({ a, t: { bytes: b, start: st, end: en } }, o); } catch {} }, 0);
 }
+// m.dry: a Save made ahead in quiet time for the format 3 download, built in memory only (no library entry, no file, no repack); it answers with the bytes and stops.
 async function exportLfcp(m) {
   if (!view) return m.repack ? undefined : send('error', m.id, { message: 'No dataset is open.' });
-  const ep = m.repack ? m.__ep : msgEpoch, srcView = view.name;   // ep: the message count at this Save (the idle repack stops as soon as it changes)
+  if (m.reuse && lastDry && lastDry.view === view && lastDry.sig === viewSig() && lastDry.dryId === m.reuse && !storingCopy && !m.repack) {   // the page's Save made ahead holds these rows: keep its bytes as this Save's file (no packing)
+    const D = lastDry; lastDry = null; const t0 = performance.now();
+    const name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
+    const entry = { name, source: 'view of ' + D.srcName, rows: D.count, bytes: D.outBytes, columns: D.outCols, created: Date.now(), storage: STORAGE };
+    try {
+      const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await D.blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; }
+      await catEdit((cat) => { cat.push(entry); return cat; });
+    } catch (err) { try { await store.remove(name); } catch {} return send('error', m.id, { message: 'Save failed: ' + String(err && err.message || err) }); }
+    if (OPFS && !m.noRepack) scheduleRepack(Object.assign({}, m, { reuse: false }), entry, msgEpoch);
+    return send('exportedLfcp', m.id, { reused: true, name, rows: D.count, bytes: D.outBytes, blob: D.blob, ms: Math.round(performance.now() - t0) });
+  }
+  const ep = m.repack ? m.__ep : msgEpoch, srcView = view.name, dsig = m.dry ? viewSig() : '', dview = view;   // ep: the message count at this Save (the idle repack stops as soon as it changes)
   let writable = null, name = null, closed = false, lent = null, par = null; opBusy++;   // lent and par live out here: the catch below reads them (declared inside the try, a failed Save threw again in its catch and never answered)
   try {
     const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); const sortBy = await ensureFullA();
@@ -3643,7 +3666,7 @@ async function exportLfcp(m) {
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     // a file made ahead that is still waiting behind the import's own storage calls is not waited for (Firefox H4: up to 459 ms): Save makes its own, as before
     const oldPath = storingCopy;   // a Save while the import still stores its copy: no made-ahead file (there is none), answer after the catalog write, as before 1006
-    PH.warm = Math.round(performance.now() - t0); if (!oldPath && nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } const memSave = oldPath && OPFS && !m.noMemSave && !m.repack; let memParts = null; if (memSave) { memParts = []; writable = { write: async (p) => { memParts.push(p.slice()); }, close: async () => {}, abort: async () => {} }; PH.mem = 1; }   // while the import stores its copy, Save makes no OPFS call: the file is built in memory, answered, and stored after (owner's Ryzen, Firefox 161: OPFS calls during the storing hung Save; cloud H4 Firefox: create 20-97 ms, check and catalog 25-280 ms of a 3,769-row Save)
+    PH.warm = Math.round(performance.now() - t0); if (!m.dry && !oldPath && nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } const memSave = !!m.dry || (oldPath && OPFS && !m.noMemSave && !m.repack); let memParts = null; if (memSave) { memParts = []; writable = { write: async (p) => { memParts.push(p.slice()); }, close: async () => {}, abort: async () => {} }; PH.mem = 1; }   // while the import stores its copy, Save makes no OPFS call: the file is built in memory, answered, and stored after (owner's Ryzen, Firefox 161: OPFS calls during the storing hung Save; cloud H4 Firefox: create 20-97 ms, check and catalog 25-280 ms of a 3,769-row Save)
     if (!writable) writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
     let outBytes = 0;
@@ -3736,11 +3759,12 @@ async function exportLfcp(m) {
     // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
     let blob, v; if (memSave) { let n = 0; for (const q of memParts) n += q.byteLength; const all = new Uint8Array(n); n = 0; for (const q of memParts) { all.set(q, n); n += q.byteLength; } memParts = null; v = await validateBytes(count, all); blob = new Blob([all]); } else { blob = await store.file(name); v = await validate(name, count, blob); }   // a file built in memory is checked on its bytes (no Blob reads)
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
+    if (m.dry) { lastDry = view === dview && viewSig() === dsig ? { view, sig: dsig, dryId: m.id, srcName, count, outCols, outBytes, blob } : null; send('exportedLfcp', m.id, { dry: true, dryId: lastDry ? m.id : null, ep, epNow: msgEpoch, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) }); return; }
     const entry = { name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE };
     if (m.repack) { let did = false; if (outBytes < m.__oldBytes && msgEpoch === ep && view.name === srcView) { await catEdit((cat) => { const i = cat.findIndex((c) => c.name === m.repack); if (i < 0) return null; cat[i] = Object.assign({}, entry, { created: cat[i].created }); did = true; return cat; }); } if (did) await store.remove(m.repack); else await store.remove(name); return; }   // the smaller file replaces the Save's file in the library (not smaller, or the page did something meanwhile: it is dropped)
     if (memSave) { const sw = storedWait; persistQ = persistQ.then(() => sw).then(async () => { const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } await catEdit((cat) => { cat.push(entry); return cat; }); }).catch((e) => { store.remove(name); send('notice', m.id, { text: 'The saved view could not be kept in the library: ' + String(e && e.message || e) }); }); }   // stored once the import's copy is done; the answer (with the file) does not wait
     else { const catP = catEdit((cat) => { cat.push(entry); return cat; }); if (noSaveAhead || oldPath) await catP; else catP.catch(() => {}); }
-    PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); if (OPFS && !m.noRepack && !m.repack) scheduleRepack(m, entry, ep); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
+    PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); if (OPFS && !m.noRepack && !m.repack) scheduleRepack(m, entry, ep); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
     if (lent) { const l = lent; lent = null; l.L.want(() => {}); const back = []; for (const w of l.ws) { if (!l.wp.get(w)) back.push(w); else w.onmessage = () => { l.wp.set(w, l.wp.get(w) - 1); if (!l.wp.get(w)) l.L.give([w]); }; } l.L.give(back); }   // a failed Save: each borrowed worker goes back once its last Save job has answered (a late answer must not reach the import)
