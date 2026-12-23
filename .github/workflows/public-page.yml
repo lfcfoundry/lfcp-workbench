@@ -1,0 +1,13 @@
+# Fails a pull request whose public page (site/index.html) was not rebuilt from the current app.
+name: Public page up to date
+on:
+  pull_request:
+    paths: ['app/**', 'src/**', 'vendor/lfcp/1.4.1/**', 'tools/build-single.mjs', 'site/index.html']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/site-page.test.mjs

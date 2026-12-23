@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.05.0930 */
+/* build 2026.12.23.0837 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -515,11 +515,12 @@ async function packColsJob(m) {
           for (let r = 0; r < c.n; r++) ids[ro + r] = remap[x.codes[r]];
           ro += c.n;
         }
-        if (big) { cols[m.headers[k]] = null; throw new Error('dictionary column with more than 65,535 distinct values in a block'); }
+        if (!big) {   // more than 65,535 distinct values cannot be a dictionary column: it is packed as text below
         const bytes = new Uint8Array(tb); let bo = 0; for (const sub of parts) { bytes.set(sub, bo); bo += sub.length; }
         cols[m.headers[k]] = { kind: 'dict', labels: { bytes, start: Uint32Array.from(st), end: Uint32Array.from(en) }, ids };
         dk[m.headers[k]] = { ids: ids.slice(), bytes: bytes.slice(), start: Uint32Array.from(st), end: Uint32Array.from(en) };
         continue;
+        }
       }
       for (const c of ch) { const x = c.cols[k]; if (x.codes) c.cols[k] = expandDict(x, c.n); }   // a mix of dictionary and text chunks: all become text
       if (ch.some((c) => c.cols[k].bytes)) for (const c of ch) { const x = c.cols[k]; if (!x.bytes) c.cols[k] = f64Text(x); }   // a free-format number column that turned to text in this block: its number chunks become their exact text
@@ -1078,8 +1079,7 @@ async function xlsxToCsvFile(file, wantSheet) {
   };
   for (;;) {
     const { done, value } = await rd.read(); if (done) break;
-    if (fill + value.length > INCAP) throw new Error('A row in this sheet is larger than ' + (CAP >> 20) + ' MB.');
-    new Uint8Array(X.memory.buffer).set(value, inp + fill); fill += value.length; if (fill >= (4 << 20)) run(false);
+    for (let o = 0; o < value.length;) { const n = Math.min(value.length - o, INCAP - fill); if (n <= 0) throw new Error('A row in this sheet is larger than ' + (CAP >> 20) + ' MB.'); new Uint8Array(X.memory.buffer).set(value.subarray(o, o + n), inp + fill); fill += n; o += n; if (fill >= (4 << 20)) run(false); }   /* WebKitGTK hands over the unpacked sheet in very large pieces, so a piece is copied in parts */
   }
   run(true); if (acc.length) parts.push(new Blob(acc));
   const rows = X.get_rows(); if (!rows) throw new Error('The sheet "' + pick.name + '" has no data.');
@@ -1300,7 +1300,7 @@ async function odsStream(file, wantName, listOnly, onChunkOut) {
   new Uint8Array(X.memory.buffer).set(wb, wp); X.setup(inp, out, OUTCAP, listOnly ? 0xFFFFFFFF : 0, 0, nm, wp, wb.length);
   const rd = z.stream.getReader(); let fill = 0;
   const run = (final) => { let p = 0; for (;;) { p = X.process(p, fill, final ? 1 : 0); const n = X.out_len(); if (n) { if (onChunkOut) onChunkOut(new Uint8Array(X.memory.buffer, out, n).slice()); X.out_reset(); } const s = X.get_status(); if (s === 2) throw new Error('A cell or row in this spreadsheet is too large to read.'); if (s !== 1) break; } if (p < fill) new Uint8Array(X.memory.buffer).copyWithin(inp, inp + p, inp + fill); fill -= p; };
-  for (;;) { const { done, value } = await rd.read(); if (done) break; if (fill + value.length > INCAP) throw new Error('A row in this spreadsheet is larger than ' + (CAP >> 20) + ' MB.'); new Uint8Array(X.memory.buffer).set(value, inp + fill); fill += value.length; if (fill >= (4 << 20)) run(false); }
+  for (;;) { const { done, value } = await rd.read(); if (done) break; for (let o = 0; o < value.length;) { const n = Math.min(value.length - o, INCAP - fill); if (n <= 0) throw new Error('A row in this spreadsheet is larger than ' + (CAP >> 20) + ' MB.'); new Uint8Array(X.memory.buffer).set(value.subarray(o, o + n), inp + fill); fill += n; o += n; if (fill >= (4 << 20)) run(false); }   /* WebKitGTK hands over the unpacked sheet in very large pieces, so a piece is copied in parts */ }
   run(true);
   const raw = new TextDecoder().decode(new Uint8Array(X.memory.buffer, nm, X.get_names_len())).split('\0').filter(Boolean).map(xlUnescape), trows = raw.map((_, i) => X.get_trows(i));
   return { names: raw, trows, rows: X.get_rows(), width: X.get_width(), dropped: X.get_dropped() };
@@ -2145,7 +2145,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
       else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
       else if (isZip(m.file)) { const z = (!m.noStreamZip && await lazyZipFile(m.file, m.zipEntry)) || await unzipFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: z.file }); send('notice', m.id, { text: 'Opened ' + z.picked + ' from the zip file' + (z.entries.length > 1 ? ' (' + z.entries.length + ' files inside).' : '.') }); }
       else if (isGz(m.file)) { m = Object.assign({}, m, { file: await gunzipFile(m.file) }); send('notice', m.id, { text: 'This file was gzip-compressed, so it was unpacked first.' }); }
-      else if (await isArrowFile(m.file)) { const ap = m.noArrow ? null : await arrowPlan(m.file); if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
+      else if (await isArrowFile(m.file)) { const ap = m.noArrow || isFirefox ? null : await arrowPlan(m.file);   /* Firefox: reading Arrow columns directly could hang while the copy was stored (about 1 import in 5); the conversion to CSV does not */ if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
       else if (await isDbfFile(m.file)) { const x = await dbfToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the dBase file' + (x.deleted ? ' (' + x.deleted.toLocaleString('en-US') + ' deleted rows skipped)' : '') + '.' + (x.left.length ? ' Left out (they cannot be read): ' + x.left.slice(0, 5).join(', ') + (x.left.length > 5 ? ', and ' + (x.left.length - 5) + ' more' : '') + '.' : '') }); break; }
       else if (await isDtaFile(m.file)) { const x = await dtaToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Stata file' + (x.labels ? '; value labels are shown as text' : '') + (x.dates ? '; date columns are shown as dates' : '') + '.' }); break; }
       else if (await xlsOpen(m.file)) { const x = await xlsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel 97-2003 workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); break; }
@@ -2154,12 +2154,23 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
     }
   } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   if (m.file && (m.arrowNear || await isParquet(m.file))) return importFile(Object.assign({}, m, { parquet: true, untyped: true }));   // binary: no text checks
+  try { const bad = await notTextKind(m.file); if (bad) { jobs.delete(m.id); return send('error', m.id, { message: bad }); } } catch { /* a read error here is left to the normal import */ }   // a file that is not text (a DuckDB database, .zst, .tar, a picture) is refused here instead of being read as rows of garbage
   try { const u16 = m.file && m.file.size > 1 ? await sniffUtf16(m.file) : null; if (u16) { m = Object.assign({}, m, { file: await utf16ToUtf8File(m.file, u16) }); send('notice', m.id, { text: 'This file was UTF-16, so it was converted to UTF-8.' }); } else if (m.file && m.file.size && await notUtf8(m.file)) { m = Object.assign({}, m, { file: await toUtf8File(m.file) }); send('notice', m.id, { text: 'This file is not UTF-8, so it was read as Windows-1252.' }); } }
   catch { /* the normal import reports any real problem */ }
   try { const xm = await xmlStage(m); if (xm) { m = Object.assign({}, m, { file: xm.file, delimiter: ',' }); send('notice', m.id, { text: xm.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const fx = await fixedWidthStage(m); if (fx) { m = Object.assign({}, m, { file: fx.file, delimiter: ',' }); send('notice', m.id, { text: fx.text, widths: fx.widths || undefined }); } else if (m.delimiter === 'fixed') m = Object.assign({}, m, { delimiter: 'auto' }); } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   return importFile(m);
+}
+// Files the Workbench cannot read, spotted by their first bytes (so they are refused with a plain message instead of being read as text).
+async function notTextKind(f) {
+  if (!f || !f.size) return null; const u = new Uint8Array(await f.slice(0, 65536).arrayBuffer());
+  const at = (o, b) => b.every((x, i) => u[o + i] === x), str = (o, t) => [...t].every((c, i) => u[o + i] === c.charCodeAt(0));
+  const k = at(0, [0x28, 0xB5, 0x2F, 0xFD]) ? 'a zstd-compressed file (.zst)' : str(8, 'DUCK') && u.length >= 4096 ? 'a DuckDB database' : str(257, 'ustar') ? 'a tar archive' : at(0, [0x42, 0x5A, 0x68]) && at(4, [0x31, 0x41, 0x59, 0x26, 0x53, 0x59]) ? 'a bzip2-compressed file (.bz2)' : at(0, [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0]) ? 'an xz-compressed file (.xz)' : at(0, [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) ? 'a 7-Zip archive (.7z)' : at(0, [0x4F, 0x62, 0x6A, 1]) ? 'an Avro file' : at(0, [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]) ? 'a RAR archive' : str(0, '%PDF-') ? 'a PDF document' : at(0, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]) ? 'a PNG picture' : at(0, [0xFF, 0xD8, 0xFF]) ? 'a JPEG picture' : null;
+  if (k) return 'This file looks like ' + k + ', which the Workbench cannot open yet. Nothing was imported.';
+  let c = 0; for (let i = 0; i < u.length; i++) { const b = u[i]; if (b < 9 || (b > 13 && b < 32 && b !== 27)) c++; }   // control bytes: about 9% of packed or binary data, none in text (UTF-16 is converted before this check)
+  if (c > u.length / 100 && await sniffUtf16(f)) return null;   // UTF-16 text has many zero bytes; it is converted next
+  return c > u.length / 100 ? 'This file holds binary data, not text, and it is not a kind the Workbench can open. Nothing was imported.' : null;
 }
 const isNdjson = (f) => /\.(ndjson|jsonl|json|geojson)$/i.test(f.name || '');
 // NDJSON: one JSON object per line is already the JSON-lines form LFC-pack packs, so the bytes go to the pack workers cut at line ends; the first 2000 lines give the column names and types.
@@ -4209,7 +4220,7 @@ function arrowCol(c, node, B, bi, dicts, exact, ci) {   // one column of one bat
   const n = node.len, val = node.nulls > 0 && B[bi].length ? B[bi] : null, bad = (i) => !(val[i >> 3] >> (i & 7) & 1), k = c.ak;
   if (c.dictId !== null) {
     const ix = c.idxBits === 8 ? (c.idxSigned ? Int8Array : Uint8Array) : c.idxBits === 16 ? (c.idxSigned ? Int16Array : Uint16Array) : c.idxBits === 32 ? (c.idxSigned ? Int32Array : Uint32Array) : null; if (!ix) throw new Error('This Arrow file uses 64-bit dictionary indexes, which are not supported yet.');
-    const v = arrowView(B[bi + 1], ix, n), dd = dicts[c.dictId], codes = new Int32Array(n); let lb = dd, nulls = false;
+    const v = arrowView(B[bi + 1], ix, n), dd = dicts[c.dictId], codes = new Int32Array(n); let lb = { bytes: dd.bytes.slice(), start: dd.start.slice(), end: dd.end.slice(), n: dd.n }, nulls = false;   /* a copy too: one dictionary serves every batch */
     if (!val) for (let i = 0; i < n; i++) codes[i] = v[i]; else for (let i = 0; i < n; i++) { if (bad(i)) { codes[i] = dd.n; nulls = true; } else codes[i] = v[i]; }
     if (nulls) { const nb = new Uint8Array(dd.bytes.length), ns = new Int32Array(dd.n + 1), ne = new Int32Array(dd.n + 1); nb.set(dd.bytes); ns.set(dd.start); ne.set(dd.end); ns[dd.n] = ne[dd.n] = dd.bytes.length; lb = { bytes: nb, start: ns, end: ne, n: dd.n + 1 }; }
     return { codes, lb };
@@ -4219,7 +4230,7 @@ function arrowCol(c, node, B, bi, dicts, exact, ci) {   // one column of one bat
     if (val) for (let i = 0; i < n; i++) if (bad(i)) en[i] = st[i];
     return { bytes: B[bi + 2].slice(), start: st, end: en };
   }
-  if (k === K.BOOL) { const bits = B[bi + 1], codes = new Int32Array(n); for (let i = 0; i < n; i++) codes[i] = val && bad(i) ? 2 : (bits[i >> 3] >> (i & 7)) & 1; return { codes, lb: ARROW_BOOLLB }; }
+  if (k === K.BOOL) { const bits = B[bi + 1], codes = new Int32Array(n); for (let i = 0; i < n; i++) codes[i] = val && bad(i) ? 2 : (bits[i >> 3] >> (i & 7)) & 1; return { codes, lb: { bytes: ARROW_BOOLLB.bytes.slice(), start: ARROW_BOOLLB.start.slice(), end: ARROW_BOOLLB.end.slice(), n: ARROW_BOOLLB.n } }; }   /* a copy: the chunk's buffers are handed to the pack helpers, which emptied the shared table for every later yes/no column and batch */
   if (k === K.F64 && !val) return arrowView(B[bi + 1], Float64Array, n).slice();
   const out = new Float64Array(n);
   if (k === K.I64 || k === K.U64 || k === K.D64 || k === K.TS) {

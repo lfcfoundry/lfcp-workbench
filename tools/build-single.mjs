@@ -5,22 +5,37 @@
 // --test lets the page POST its plain-text result to a loopback server (used by tests/browser-run.py --file).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = process.argv[2]; const test = process.argv.includes('--test');
 if (!out) { console.error('usage: node tools/build-single.mjs OUT.html [--test]'); process.exit(2); }
 const rd = (p) => readFileSync(join(root, p), 'utf8');
-const strip = (src) => src.replace(/^import .*$/gm, '').replace(/^export (class|function|const|async function) /gm, '$1 ');
-const mods = '(function(){\n' + ['src/ingest/delimited.mjs', 'src/ingest/infer.mjs', 'src/ingest/colbuild.mjs', 'src/ingest/records.mjs', 'src/query/query.mjs', 'src/query/positions.mjs', 'src/query/topn.mjs', 'src/query/columnar.mjs', 'src/query/groupby.mjs', 'src/query/derive.mjs', 'src/export/csv.mjs', 'app/bigdata.mjs'].map((f) => strip(rd(f))).join('\n') +
-  '\nreturn { DelimitedParser, IngestError, placeColumns, cleanHeaders, detectDelimiter, TypeTracker, typedCell, typedDecimal, sampleDecimals, cellFormat, readRecords, parseFilter, matches, runQuery, sortKeyFor, runColumnQuery, primeTopN, groupBy, groupByCodes, groupBy2, derive, isNumberDerive, topSortIndices, positionsQuery, csvField, csvLines, csvHeader, HEADER, cells, line };\n})()';
+// The ES modules under src/ are found by following the imports in app.js and worker.js, so a new module cannot be left out.
+// Each one is wrapped in its own scope and hands its exports to one shared object, __M.
+const IMPORT_CALL = /\bimport\(\s*'((?:\.\.\/src|\.\/)[^']*\.mjs)'\s*\)/g, IMPORT_LINE = /^import\s*\{([^}]*)\}\s*from\s*'([^']+)';.*$/gm;
+const parts = [], seen = new Set(), names = new Set();
+function addModule(file) {
+  if (seen.has(file)) return; seen.add(file);
+  let src = rd(file);
+  src = src.replace(IMPORT_LINE, (_, list, from) => { addModule(posix.join(posix.dirname(file), from)); return 'const {' + list.replace(/\bas\b/g, ':') + '} = __M;'; });
+  const own = [];
+  src = src.replace(/^export (class|function|const|let|async function) (\w+)/gm, (_, kind, name) => { if (names.has(name) && !['formatScaled'].includes(name)) throw new Error(name + ' is exported by two modules'); names.add(name); own.push(name); return kind + ' ' + name; });
+  if (/^\s*(import|export)\b/m.test(src)) throw new Error(file + ' has an import or export form this builder does not handle');
+  parts.push('(function(){\n' + src + '\nObject.assign(__M, { ' + own.join(', ') + ' });\n})();');
+}
+const inline = (code, dir) => code.replace(IMPORT_CALL, (_, from) => { addModule(posix.join(dir, from)); return 'Promise.resolve(self.__M)'; });
+// '<!--' inside a string would upset the HTML parser; '<\!--' is the same string to JavaScript
+const safe = (code) => code.replace(/<!--/g, '<\\!--');
+const worker = safe(inline(rd('app/worker.js').replace(/^importScripts\(.*$/m, ''), 'app'));
+const appSrc = safe(inline(rd('app/app.js'), 'app'));
+const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nreturn __M;\n})()');
 const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
-const worker = rd('app/worker.js').replace(/^importScripts\(.*$/m, '');
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + worker;
-for (const [n, t] of [['worker source', workerSrc], ['mods', mods]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
+for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--|import\(\s*['"]\.|\bimportScripts\(['"]/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 const css = rd('app/app.css').trim();
-const app = 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\n' + rd('app/app.js')
+const app = 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\n' + appSrc
 // --autobig=N: the page runs the N MB big-file test by itself when it opens (a phone cannot add ?bigtest=N to a downloaded file)
 const autoBig = (process.argv.find((a) => a.startsWith('--autobig=')) || '').slice(10);
 const appFinal = autoBig ? app.replace('const bt = /[?&]bigtest=(\\d+)/.exec(location.search);', 'const bt = /[?&]bigtest=(\\d+)/.exec(location.search) || [0, ' + Number(autoBig) + '];') : app;
