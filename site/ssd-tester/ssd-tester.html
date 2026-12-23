@@ -1,0 +1,255 @@
+<!doctype html>
+<!--
+    ===================================================================================
+    APPLICATION : SSD tester: packed pages on disk against plain numbers
+    FORGED BY : LFC Foundry (https://github.com/lfcfoundry)
+    LICENSE : MIT License
+    ===================================================================================
+    Copyright (c) 2026 LFC Foundry
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    BRANDING NOTICE: While the code is open under MIT, the name "LFC Foundry" and 
+    associated project identities are reserved. If you fork, significantly modify, 
+    or commercially redistribute this software, you must change the external public 
+    product name and branding.
+    ===================================================================================
+    -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'">
+<title>SSD tester</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1b2433;--muted:#566277;--soft:#f1f4f9;--line:#dde3ee;--hero:#0f2a47;--hero-fg:#f3f7fc;--hero-muted:#a9bdd6;--accent:#1f7ae0;--us:#1f6fb5;--us-pale:#b9d3ea;--dot:#0b2e52;--rival:#7b8494;--rival-pale:#d3d7de;--font:'Segoe UI',system-ui,sans-serif;--mono:ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1522;--fg:#e4ebf5;--muted:#9db0c8;--soft:#13233a;--line:#25364f;--hero:#08111d;--accent:#4c9bf5;--us:#4c9bf5;--us-pale:#23466e;--dot:#d7e8fb;--rival:#8f9bb0;--rival-pale:#3a4556}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 var(--font)}
+header{background:var(--hero);color:var(--hero-fg);padding:22px 16px 20px}
+.in{max-width:1080px;margin:0 auto}
+header .tag{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--hero-muted)}
+h1{font-size:clamp(24px,5vw,34px);font-weight:800;letter-spacing:-.01em;line-height:1.15;margin:6px 0 6px}
+header p{margin:0 0 6px;color:var(--hero-muted);max-width:46rem}
+main{padding:16px 16px 40px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px}.bar button{flex:1 1 130px;max-width:220px}
+button{font:inherit;font-weight:600;min-height:48px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button small{display:block;font-weight:400;font-size:12px;opacity:.85}
+label.keep{display:block;font-size:14px;color:var(--muted);margin:0 0 12px}
+.card{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 14px;background:var(--bg)}
+.prog{height:12px;border-radius:6px;background:var(--soft);overflow:hidden;margin:10px 0 8px}
+.prog i{display:block;height:100%;width:0;background:var(--accent);border-radius:6px;transition:width .25s}
+#st{font-weight:600}
+#sub{color:var(--muted);font-size:14px;min-height:1.5em}
+.score{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
+.score div{border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.score b{display:block;font-size:28px;line-height:1.1;font-weight:800;letter-spacing:-.01em}
+.score span{color:var(--muted);font-size:13px}
+h2{font-size:20px;margin:0 0 2px;line-height:1.2}h3{font-size:15px;margin:12px 0 4px}
+.note{color:var(--muted);font-size:13px;margin:0 0 10px}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}.panels>div{max-width:520px}
+svg{display:block;width:100%;height:auto;color:var(--fg)}svg text{font-family:var(--font)}
+.tw{overflow-x:auto}table{border-collapse:collapse;font-size:13.5px;min-width:640px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th.us{color:var(--us)}th.pl{color:var(--muted)}
+details{margin:0 0 14px}summary{cursor:pointer;font-weight:600;padding:6px 0}
+pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono);padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--soft);margin:8px 0 0;max-height:60vh;overflow:auto}
+.stamp{font:12px var(--mono);opacity:.75;margin:6px 0 0}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted);margin:0 0 8px}.key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.float{position:sticky;top:0;z-index:20;background:var(--bg);margin:0 -16px 14px;padding:8px 16px 2px;border-bottom:1px solid var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.55)}
+.float .card{padding:8px 12px;margin:0 0 8px}.float .prog{height:8px;margin:6px 0 4px}.float #sub{font-size:13px;min-height:0}
+.float .score{grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 8px}.float .score div{padding:6px 10px;border-radius:10px}.float .score b{font-size:22px}.float .score span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11.5px;line-height:1.25}
+@media(max-width:640px){.float{margin:0 -12px 10px;padding:4px 12px 0}.float .card{padding:5px 10px;margin:0 0 5px}.float #st{font-size:14px;line-height:1.25}.float .prog{height:6px;margin:4px 0 2px}.float #sub{display:none}.float .score{gap:4px;margin:0 0 5px}.float .score div{padding:4px 6px;border-radius:8px}.float .score b{font-size:16px}.float .score span{font-size:9.5px;line-height:1.2;-webkit-line-clamp:3}}
+</style></head><body>
+<header><div class="in"><div class="tag">LFC Foundry tester</div><h1>SSD tester: packed pages on disk against plain numbers</h1>
+<p>Tests a design idea for the next LFCP format: keep big tables as small packed pages on your disk instead of plain numbers in memory. It writes about 2.2 GB of real taxi rows (100 million rows) to the browser's private disk area, times counting, grouping and finding the top fares five ways, then deletes the files. Measure only; nothing is sent anywhere.</p><p class="stamp">Tester version 2026.12.23.0541</p></div></header>
+<main><div class="in">
+<div class="bar"><button id="go" class="primary">Start<small>about 1 minute</small></button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button><button id="after" hidden>Read after restart<small>optional, about 30 seconds</small></button><button id="del" hidden>Delete test files<small></small></button></div>
+<label class="keep"><input type="checkbox" id="keep"> Optional: keep the test files (about 2.2 GB) so I can restart the computer, open this page again and tap "Read after restart". That gives a true first read from the disk. Without it the run is still complete.</label>
+<div class="float" id="float"><div class="card"><div id="st">Ready. Close other tabs, plug in the charger and keep the screen on, then tap Start. The first tap downloads about 8.6 MB of real taxi rows.</div><div class="prog"><i id="pb"></i></div><div id="sub"></div></div>
+<div class="score"><div><b id="s1">-</b><span>how much sooner packed pages give the first count from disk than plain numbers do</span></div><div><b id="s2">-</b><span>memory saved: packed on disk (256 MB cache) against plain numbers on disk (1 GB cache)</span></div><div><b id="s3">-</b><span>worst case: packed from disk, times the wait of plain numbers already in memory (over 1 = slower)</span></div><div><b id="s4">-</b><span>blocks read of all for a 15-minute pickup window (rows in real order)</span></div></div>
+</div>
+<div class="card"><h2>Your results</h2><p class="note">Blue is the packed design, grey is plain numbers. Solid bar = middle of the runs, pale bar = slowest run, dots = each run.</p>
+<div class="key"><span><i style="background:var(--us)"></i>packed, middle run</span><span><i style="background:var(--us-pale)"></i>packed, slowest run</span><span><i style="background:var(--rival)"></i>plain numbers</span></div>
+<div class="panels" id="bars"></div><div id="tables"></div></div>
+<details><summary>What is measured</summary><p class="note">Rows: 1,499,136 real New York taxi trips (January 2024), repeated 68 times to about 102 million rows, split over 4 helpers. Packed = blocks of 1,024 rows stored as small whole numbers from the block's lowest value, with each block's lowest and highest value kept as a summary; counting and grouping run straight on the packed numbers. Plain numbers = 8 bytes per fare and distance, 2 bytes per pickup zone. Disk = the browser's private disk area, read in 4 MB pages through a fixed page cache. Memory is what the test itself holds, counted by the page, not the whole browser. The computer may still hold freshly written files in its own file cache, so "from disk" is usually a warm read; the optional restart step gives a true first read. Real row order: the 1.5 million rows in their original order, where block summaries decide which blocks a filter can skip. Every way of storing must give the same answers; the result says so.</p></details>
+<details id="rawd"><summary>Results as text</summary><pre id="out"></pre></details>
+<details><summary>Error log</summary><button id="elogcopy">Copy error log</button><pre id="elog">No errors.</pre></details>
+</div></main>
+<script type="text/plain" id="wsrc">// SSD tester helper. Holds about a quarter of ~102M real taxi rows (1.5M real rows repeated), either packed (1,024-row blocks of small whole numbers)
+// or as plain numbers (8-byte fare and distance, 2-byte zone), in 4 MB pages kept in memory or in the browser's private disk area behind a page cache.
+const PAGE = 4 << 20; let REP = 17, B, ex, raw, hdr, kind, where, id, dir = {}, cols, blobs = {}, hd = {}, root, st, held = 0;
+let memBase = {}, slotBase, slotBuf, nslot, table, owner, ref, hand = 0, out1, out2, gPtr, plain = {};
+const NT = { fa: Float64Array, td: Float64Array, pu: Uint16Array };
+function colInfo(c) { const h = hdr.cols[c], base = 8 + hdr.jl; return { e: h.e, bytes: h.bytes, nb: h.nb, off: new Uint32Array(raw, base + h.off, h.nb), w: new Uint8Array(raw, base + h.w, h.nb), mn: new Float64Array(raw, base + h.mn, h.nb), nul: new Float64Array(raw, base + h.nul, h.nb), mx: new Float64Array(raw, base + h.mx, h.nb), data: new Uint8Array(raw, base + h.data, h.bytes) }; }
+function buildDir(c) { const ci = colInfo(c), n = ci.nb * REP; blobs[c] = ci.data;
+  const d = { pg: new Int32Array(n), off: new Int32Array(n), w: new Uint8Array(n), mn: new Float64Array(n), nul: new Float64Array(n), mx: new Float64Array(n), src: new Int32Array(n), len: new Int32Array(n), p10: 10 ** ci.e };
+  let p = 0, o = 0; for (let r = 0; r < REP; r++) for (let i = 0; i < ci.nb; i++) { const k = r * ci.nb + i, s = ci.off[i], L = (i + 1 < ci.nb ? ci.off[i + 1] : ci.bytes) - s;
+    if (o + L > PAGE) { p++; o = 0; } d.pg[k] = p; d.off[k] = o; d.w[k] = ci.w[i]; d.mn[k] = ci.mn[i]; d.nul[k] = ci.nul[i]; d.mx[k] = ci.mx[i]; d.src[k] = s; d.len[k] = L; o += L; }
+  d.pages = p + 1; d.first = new Int32Array(d.pages + 1); for (let k = n - 1; k >= 0; k--) d.first[d.pg[k]] = k; d.first[d.pages] = n; dir[c] = d; }
+function fillPage(c, p, dst) { const d = dir[c], b = blobs[c]; for (let k = d.first[p]; k < d.first[p + 1]; k++) dst.set(b.subarray(d.src[k], d.src[k] + d.len[k]), d.off[k]); }
+function fname(c) { return 'ssdt-' + (kind === 'plain' ? 'n' : 'p') + '-' + c + '-' + id; }
+function grab(key, c, p) { // page cache with clock eviction; returns the slot
+  let s = table.get(key); if (s !== undefined) { st.hit++; ref[s] = 1; return s; }
+  st.miss++; while (true) { s = hand; hand = (hand + 1) % nslot; if (owner[s] === -1) break; if (ref[s]) { ref[s] = 0; continue; } table.delete(owner[s]); break; }
+  const t = performance.now(); hd[c].read(new Uint8Array(slotBuf, slotBase + s * PAGE, PAGE), { at: p * PAGE }); st.readMs += performance.now() - t; st.mb += PAGE / 1048576;
+  owner[s] = key; table.set(key, s); ref[s] = 1; return s; }
+function pagePtr(c, p) { return where === 'mem' ? memBase[c] + p * PAGE : slotBase + grab(cols.indexOf(c) * 1e6 + p, c, p) * PAGE; }
+function dec(c, k, o) { const d = dir[c], ptr = pagePtr(c, d.pg[k]) + d.off[k];
+  if (d.w[k] === 64) { new Uint8Array(ex.memory.buffer, o, B * 8).set(new Uint8Array(ex.memory.buffer, ptr, B * 8)); return; } ex.blk(ptr, B, d.w[k], d.mn[k], d.nul[k], d.p10, o); }
+function top100(push) { const K = 100, top = new Float64Array(K).fill(-Infinity); let have = 0; return { top, add(v) { if (v !== v) return; if (have < K || v > top[K - 1]) { let j = Math.min(have, K - 1); while (j > 0 && top[j - 1] < v) { top[j] = top[j - 1]; j--; } top[j] = v; if (have < K) have++; } }, full() { return have >= K; } }; }
+function packedStep(step) { const d0 = dir[cols[0]], nb = d0.pg.length, A = new Float64Array(ex.memory.buffer, out1, B), Bv = new Float64Array(ex.memory.buffer, out2, B);
+  if (step === 'count') { let n = 0; const a = dir.fa, b = dir.td, ta = 20 * a.p10, tb = 5 * b.p10;
+    for (let k = 0; k < nb; k++) { if (a.w[k] === 64 || b.w[k] === 64 || a.nul[k] >= 0 || b.nul[k] >= 0) { dec('fa', k, out1); dec('td', k, out2); for (let i = 0; i < B; i++) if (A[i] > 20 && Bv[i] > 5) n++; continue; }
+      const pa = pagePtr('fa', a.pg[k]) + a.off[k], pb = pagePtr('td', b.pg[k]) + b.off[k];
+      n += ex.cnt2(pa, a.w[k], BigInt(Math.round(ta - a.mn[k])), 0xffffffff, pb, b.w[k], BigInt(Math.round(tb - b.mn[k])), 0xffffffff, B); } return n; }
+  if (step === 'unpack') { for (let k = 0; k < nb; k++) { dec('fa', k, out1); dec('td', k, out2); } return 0; }
+  if (step === 'group') { const g = new Int32Array(ex.memory.buffer, gPtr, 300); g.fill(0); const d = dir.pu; for (let k = 0; k < nb; k++) ex.grp(pagePtr('pu', d.pg[k]) + d.off[k], d.w[k], d.mn[k], d.nul[k] < 0 ? 0xffffffff : d.nul[k], B, gPtr); return Array.from(g); }
+  if (step === 'window' || step === 'windowAll') { const lo = 14 * 86400 + 36000, hi = lo + 900, d = dir.tm; let n = 0, read = 0;
+    for (let k = 0; k < nb; k++) { if (step === 'window' && (d.mx[k] < lo || d.mn[k] >= hi)) continue; read++; dec('tm', k, out1); for (let i = 0; i < B; i++) if (A[i] >= lo && A[i] < hi) n++; } return { n, read, blocks: nb }; }
+  if (step === 'rare' || step === 'rareAll') { const d = dir.fa; let n = 0, read = 0; for (let k = 0; k < nb; k++) { if (step === 'rare' && d.mx[k] / d.p10 <= 150) continue; read++; dec('fa', k, out1); for (let i = 0; i < B; i++) if (A[i] > 150) n++; } return { n, read, blocks: nb }; }
+  if (step === 'top') { const T = top100(), d = dir.fa; let skipped = 0; for (let k = 0; k < nb; k++) { if (T.full() && d.mx[k] / d.p10 <= T.top[99]) { skipped++; continue; } dec('fa', k, out1); for (let i = 0; i < B; i++) T.add(A[i]); } return { top: Array.from(T.top), skipped, blocks: nb }; }
+  throw new Error('unknown step ' + step); }
+function plainPage(c, p) { // a typed view of page p of column c
+  const T = NT[c], per = PAGE / T.BYTES_PER_ELEMENT, rows = plain.rows, len = Math.min(per, rows - p * per);
+  if (where === 'mem') return plain[c].subarray(p * per, p * per + len);
+  const s = grab(cols.indexOf(c) * 1e6 + p, c, p); return new T(slotBuf, slotBase + s * PAGE, len); }
+function plainStep(step) { const rows = plain.rows;
+  if (step === 'count') { let n = 0; const per = PAGE / 8; for (let p = 0; p * per < rows; p++) { const a = plainPage('fa', p), b = plainPage('td', p); for (let i = 0; i < a.length; i++) if (a[i] > 20 && b[i] > 5) n++; } return n; }
+  if (step === 'group') { const g = new Int32Array(300), per = PAGE / 2; for (let p = 0; p * per < rows; p++) { const a = plainPage('pu', p); for (let i = 0; i < a.length; i++) g[a[i]]++; } return Array.from(g); }
+  if (step === 'top') { const T = top100(), per = PAGE / 8; for (let p = 0; p * per < rows; p++) { const a = plainPage('fa', p); for (let i = 0; i < a.length; i++) T.add(a[i]); } return { top: Array.from(T.top), skipped: 0 }; }
+  throw new Error('unknown step ' + step); }
+function plainOnce(c) { // 1.5M real rows of one column as plain numbers, made by unpacking the blocks once
+  if (!scratch) scratch = ex.alloc(65536); const ci = colInfo(c), n = hdr.rows, o = ex.alloc(B * 8 + 64), A = new Float64Array(ex.memory.buffer, o, B), r = new NT[c](n), p10 = 10 ** ci.e;
+  for (let i = 0; i < ci.nb; i++) { const ptr = copyIn(ci, i); ex.blk(ptr, B, ci.w[i], ci.mn[i], ci.nul[i], p10, o); const m = Math.min(B, n - i * B); for (let j = 0; j < m; j++) r[i * B + j] = A[j]; } return r; }
+let scratch = 0; function copyIn(ci, i) { const s = ci.off[i], L = (i + 1 < ci.nb ? ci.off[i + 1] : ci.bytes) - s; if (!scratch) scratch = ex.alloc(65536); new Uint8Array(ex.memory.buffer, scratch, L + 8).set(ci.data.subarray(s, s + L)); return scratch; }
+async function openFiles(create) { root = await navigator.storage.getDirectory(); for (const c of cols) { const fh = await root.getFileHandle(fname(c), { create }); hd[c] = await fh.createSyncAccessHandle(); } }
+onmessage = async (e) => { const m = e.data; try {
+  if (m.t === 'init') { kind = m.kind; where = m.where; id = m.id; REP = m.rep; raw = m.raw; const dv = new DataView(raw); hdr = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 8, dv.getUint32(4, true)))); hdr.jl = dv.getUint32(4, true); B = hdr.B;
+    cols = kind === 'real' ? ['fa', 'tm'] : ['fa', 'td', 'pu']; ex = (await WebAssembly.instantiate(m.mod, {})).exports; ex._tmp = ex.alloc(64); out1 = ex.alloc(B * 8 + 64); out2 = ex.alloc(B * 8 + 64); gPtr = ex.alloc(4 * 300);
+    plain.rows = hdr.rows * REP;
+    if (kind !== 'plain') for (const c of cols) buildDir(c);
+    if (m.ph === 'write') { await openFiles(true); let bytes = 0; const t0 = performance.now(), buf = new Uint8Array(PAGE);
+      if (kind === 'packed') for (const c of cols) { hd[c].truncate(0); for (let p = 0; p < dir[c].pages; p++) { buf.fill(0); fillPage(c, p, buf); hd[c].write(buf, { at: p * PAGE }); bytes += PAGE; } hd[c].flush(); }
+      else for (const c of cols) { const one = plainOnce(c), T = NT[c], per = PAGE / T.BYTES_PER_ELEMENT, pg = new T(buf.buffer); hd[c].truncate(0); let row = 0, p = 0;
+        while (row < plain.rows) { const len = Math.min(per, plain.rows - row); for (let j = 0; j < len; j++) pg[j] = one[(row + j) % hdr.rows]; hd[c].write(len === per ? buf : buf.subarray(0, len * T.BYTES_PER_ELEMENT), { at: p * PAGE }); bytes += len * T.BYTES_PER_ELEMENT; row += len; p++; } hd[c].flush(); }
+      for (const c of cols) hd[c].close(); postMessage({ t: 'ok', bytes, ms: performance.now() - t0 }); return; }
+    if (m.ph === 'del') { root = await navigator.storage.getDirectory(); for (const c of ['fa', 'td', 'pu']) try { await root.removeEntry(fname(c)); } catch (_) {} postMessage({ t: 'ok' }); return; }
+    const t0 = performance.now();
+    if (where === 'mem') { if (kind === 'plain') { for (const c of cols) { const one = plainOnce(c), a = new NT[c](plain.rows); for (let r = 0; r < REP; r++) a.set(one, r * hdr.rows); plain[c] = a; held += a.byteLength; } }
+      else for (const c of cols) { memBase[c] = ex.alloc(dir[c].pages * PAGE + 64); const v = new Uint8Array(ex.memory.buffer); for (let p = 0; p < dir[c].pages; p++) fillPage(c, p, v.subarray(memBase[c] + p * PAGE, memBase[c] + (p + 1) * PAGE)); } }
+    else { await openFiles(false); nslot = Math.max(8, Math.floor(m.budget / PAGE)); owner = new Float64Array(nslot).fill(-1); ref = new Uint8Array(nslot); table = new Map();
+      if (kind === 'packed') { slotBase = ex.alloc(nslot * PAGE + 64); slotBuf = ex.memory.buffer; } else { slotBuf = new ArrayBuffer(nslot * PAGE); slotBase = 0; held += nslot * PAGE; } }
+    postMessage({ t: 'ok', held: held + ex.memory.buffer.byteLength, ms: performance.now() - t0 }); }
+  else if (m.t === 'step') { st = { miss: 0, hit: 0, mb: 0, readMs: 0 }; if (kind === 'packed' && where === 'disk') slotBuf = ex.memory.buffer; const t = performance.now(); const r = kind === 'plain' ? plainStep(m.step) : packedStep(m.step); postMessage({ t: 'ok', ms: performance.now() - t, r, st }); }
+  else if (m.t === 'close') { for (const c in hd) try { hd[c].close(); } catch (_) {} postMessage({ t: 'ok' }); }
+} catch (err) { postMessage({ t: 'ok', err: String(err && err.stack || err) }); } };
+</script>
+<script>const VERSION='2026.12.23.0541', WASM='AGFzbQEAAAABJwRgAX8Bf2AHf39/fHx8fwF8YAl/f35/f39+f38Bf2AGf39/f39/AAMFBAABAgMEBQFwAQEBBQMBAAIGCAF/AUGQiAQLByUFBm1lbW9yeQIABWFsbG9jAAADYmxrAAEEY250MgACA2dycAADCvcXBHcBAn8CQEEAKAKAiICAACIBDQBBAEGQiISAAEEPakFwcSIBNgKAiICAAAsCQCABIABqIgA/AEEQdCICTQ0AAkAgACACa0H//wNqQRB2QABBf0cNAEEADwtBACgCgIiAgAAhAQtBACAAQQ9qQXBxNgKAiICAACABC9gHCQF/AXsBfwJ+AX8BfgF/AXwDewJAAkAgAg0ARAAAAAAAAAAAIQQgAUUNASADIAWjIQVBACEHAkAgAUEBRg0AIAX9FCEIIAFBfnEiByECIAYhAANAIAAgCP0LAwAgAEEQaiEAIAJBfmoiAg0ACyAHIAFGDQILIAEgB2shAiAGIAdBA3RqIQADQCAAIAU5AwAgAEEIaiEAIAJBf2oiAg0ADAILC0EAIQn9DAAAAAAAAAAAAAAAAAAAAAAhCAJAIAFFDQBC/////w9CfyACrSIKhkJ/hSACQSBGGyELAkACQAJAAkAgBEQAAAAAAAAAAGZFDQAgAUEBcSEMIAFBAUcNAUEAIQdCACENDAILIAFBAXEhDAJAAkAgAUEBRw0AQQAhB0IAIQ0MAQsgAUF+cSEOQQAhB0IAIQ0gBiECA0AgAiAAIA1CBYinQQJ0aikCACANQh+DiCALg6e4OQMAIAJBCGogACANIAp8Ig1CBYinQQJ0aikCACANQh+DiCALg6e4OQMAIAJBEGohAiANIAp8IQ0gDiAHQQJqIgdHDQALCyAMRQ0CIAYgB0EDdGogACANQgWIp0ECdGopAgAgDUIfg4ggC4OnuDkDAAwCCyABQX5xIQ5BACEHQgAhDSAGIQIDQCACRAAAAAAAAPh/IAAgDUIFiKdBAnRqKQIAIA1CH4OIIAuDp7giDyAPIARhGzkDACACQQhqRAAAAAAAAPh/IAAgDSAKfCINQgWIp0ECdGopAgAgDUIfg4ggC4OnuCIPIA8gBGEbOQMAIAJBEGohAiANIAp8IQ0gDiAHQQJqIgdHDQALCyAMRQ0AIAYgB0EDdGpEAAAAAAAA+H8gACANQgWIp0ECdGopAgAgDUIfg4ggC4OnuCIPIA8gBGEbOQMACyABQQFGDQAgBf0UIRAgA/0UIRH9DAAAAAAAAAAAAAAAAAAAAAAhCEEAIQIgBiEAA0AgACARIAD9AAAA/fABIBD98wEiEv0LAAAgAEEQaiEAIAggEv3wASEIIAJBBGohByACQQJqIgkhAiAHIAFNDQALCwJAIAEgCU0NAAJAIAEgCWsiB0ECSQ0AIAYgCUEDdGohACAJIAFBAXEiDmogAWshAiAJIAcgDmtqIQkgBf0UIRIgA/0UIRADQCAAIAD9AAMAIBD98AEgEv3zAf0LAwAgAEEQaiEAIAJBAmoiAg0ACyAORQ0BCyABIAlrIQIgBiAJQQN0aiEAA0AgACAAKwMAIAOgIAWjOQMAIABBCGohACACQX9qIgINAAsLIAj9IQAgCP0hAaBEAAAAAAAAAACgIQQLIAQLhg4JA34BfwF7An4GewF+AnsDfgV7AkAgCA0AQQAPC0L/////D0J/IAWtIgmGQn+FIAVBIEYbIQoCQAJAAkAgAQ0AQgAhC0EAIQEgA0EARyACQgBTcSEMIAVFDQJBACEAAkAgCEEBRg0AIAn9Ev0MAAAAAAAAAAD///////////1OIQ0gCK0iDkL+////D4MiDyAJfiELIAlCAYb9EiEQIA+nIQAgDP0RIREgB/0RIRIgBv0SIRMgCv0SIRT9DAAAAAAAAAAAAAAAAAAAAAAhFSAPIRYDQCAVIAQgDUEF/c0BIhf9GwBBAnRqKQIAIA39DB8AAAAAAAAAHwAAAAAAAAD9TiIY/R0AiP0SIAQgF/0bAkECdGopAgAgGP0dAYj9HgEgFP1OIhf9DP////8AAAAA/////wAAAAD9TiAT/dkBIBIgFyAN/Q0AAQIDCAkKCwABAgMAAQID/TggDf0NAAECAwABAgMEBQYHAAECA/1OIBH9Tv0MAQAAAAAAAAABAAAAAAAAAP1OIA39DQABAgMICQoLAAECAwABAgP9rgEhFSANIBD9zgEhDSAWQn58IhZCAFINAAsgFSAVIA39DQQFBgcAAQIDAAECAwABAgP9rgH9GwAhASAPIA5RDQILIAggAGshAANAIAEgBCALQgWIp0ECdGopAgAgC0Ifg4ggCoMiFkL/////D4MgBlUgFqcgB0dxIAxxaiEBIAsgCXwhCyAAQX9qIgANAAwCCwtC/////w9CfyABrSIZhkJ/hSABQSBGGyEaAkAgBUUNAAJAAkAgCEEBRw0AQgAhC0EAIQFBACEMQgAhFgwBCyAJ/RL9DAAAAAAAAAAA//////////8iFf1OIQ0gGf0SIBX9TiEVIAitIhtC/v///w+DIg4gCX4hFiAOIBl+IQsgCUIBhv0SIRIgGUIBhv0SIRMgDqchDCAH/REhFCAG/RIhHCAD/REhHSAC/RIhHiAK/RIhHyAa/RIhIP0MAAAAAAAAAAAAAAAAAAAAACEXIA4hDwNAIBcgFCAEIA1BBf3NASIY/RsAQQJ0aikCACAN/QwfAAAAAAAAAB8AAAAAAAAAIhD9TiIR/R0AiP0SIAQgGP0bAkECdGopAgAgEf0dAYj9HgEgH/1OIhggDf0NAAECAwgJCgsAAQIDAAECA/04/ccBIAAgFUEF/c0BIhH9GwBBAnRqKQIAIBUgEP1OIhD9HQCI/RIgACAR/RsCQQJ0aikCACAQ/R0BiP0eASAg/U4iEP0M/////wAAAAD/////AAAAACIR/U4gHv3ZASAYIBH9TiAc/dkB/U4gHSAQIA39DQABAgMICQoLAAECAwABAgP9OCAN/Q0AAQIDAAECAwQFBgcAAQID/U79Tv0MAQAAAAAAAAABAAAAAAAAAP1OIA39DQABAgMICQoLAAECAwABAgP9rgEhFyANIBL9zgEhDSAVIBP9zgEhFSAPQn58Ig9CAFINAAsgFyAXIA39DQQFBgcAAQIDAAECAwABAgP9rgH9GwAhASAOIBtRDQILIAggDGshDANAIAEgBCAWQgWIp0ECdGopAgAgFkIfg4ggCoMiD6cgB0cgACALQgWIp0ECdGopAgAgC0Ifg4ggGoMiDkL/////D4MgAlUgD0L/////D4MgBlVxIA6nIANHcXFqIQEgFiAJfCEWIAsgGXwhCyAMQX9qIgwNAAwCCwtBACEBQgAhC0EAIQQCQCAIQQFGDQAgB0EARyAGQgBTcf0RIRAgGf0S/QwAAAAAAAAAAP///////////U4hDSAIrSIOQv7///8PgyIPIBl+IQsgGUIBhv0SIREgD6chBCAD/REhEiAC/RIhEyAa/RIhFP0MAAAAAAAAAAAAAAAAAAAAACEVIA8hFgNAIBUgECASIAAgDUEF/c0BIhf9GwBBAnRqKQIAIA39DB8AAAAAAAAAHwAAAAAAAAD9TiIY/R0AiP0SIAAgF/0bAkECdGopAgAgGP0dAYj9HgEgFP1OIhcgDf0NAAECAwgJCgsAAQIDAAECA/04IA39DQABAgMAAQIDBAUGBwABAgMgF/0M/////wAAAAD/////AAAAAP1OIBP92QH9Tv1O/QwBAAAAAAAAAAEAAAAAAAAA/U4gDf0NAAECAwgJCgsAAQIDAAECA/2uASEVIA0gEf3OASENIBZCfnwiFkIAUg0ACyAVIBUgDf0NBAUGBwABAgMAAQIDAAECA/2uAf0bACEBIA8gDlENAQsgCCAEayEEIAdBAEchDANAIAEgDCAAIAtCBYinQQJ0aikCACALQh+DiCAagyIWpyADRyAWQv////8PgyACVXEgBkIAU3FxaiEBIAsgGXwhCyAEQX9qIgQNAAsLIAEPCyAGQj+HpyAIQQAgDBtBACAHG3ELmgEBA34CQCAERQ0AIAUgAkECdGohAgJAIAFFDQBC/////w9CfyABrSIGhkJ/hSABQSBGGyEHQgAhCANAAkAgACAIQgWIp0ECdGopAgAgCEIfg4ggB4OnIgEgA0YNACACIAFBAnRqIgEgASgCAEEBajYCAAsgCCAGfCEIIARBf2oiBA0ADAILCyADRQ0AIAIgAigCACAEajYCAAsLADwEbmFtZQAHBmQud2FzbQEYBAAFYWxsb2MBA2JsawIEY250MgMDZ3JwBxIBAA9fX3N0YWNrX3BvaW50ZXIAOAlwcm9kdWNlcnMBDHByb2Nlc3NlZC1ieQEMVWJ1bnR1IGNsYW5nETE4LjEuMyAoMXVidW50dTEpADUPdGFyZ2V0X2ZlYXR1cmVzAysPbXV0YWJsZS1nbG9iYWxzKwhzaWduLWV4dCsHc2ltZDEyOA==';
+const DATA = 'ssd-tester-taxi-2026.12.23.bin.gz', H = 4, REP = 17, RUNS = 3, NEED = 2.2e9;
+const ARMS = [
+  { k: 'pd256', kind: 'packed', where: 'disk', budget: 256, label: 'Packed, from disk, 256 MB cache', us: 1 },
+  { k: 'pd1g', kind: 'packed', where: 'disk', budget: 1024, label: 'Packed, from disk, 1 GB cache', us: 1 },
+  { k: 'nd1g', kind: 'plain', where: 'disk', budget: 1024, label: 'Plain numbers, from disk, 1 GB cache', us: 0 },
+  { k: 'pm', kind: 'packed', where: 'mem', label: 'Packed, all in memory', us: 1 },
+  { k: 'nm', kind: 'plain', where: 'mem', label: 'Plain numbers, all in memory', us: 0 }];
+const STEPS = { packed: ['count', 'group', 'top', 'unpack'], plain: ['count', 'group', 'top'] };
+const SNAME = { count: 'Count fares over $20 on trips over 5 miles', group: 'Count trips by pickup zone', top: 'Find the 100 highest fares', unpack: 'Unpack fare and distance to numbers (part of a step, shown apart)' };
+const $ = (i) => document.getElementById(i), st = $('st'), sub = $('sub'), pb = $('pb');
+let mod, raw, wurl, stopAsked = false, busy = false, R = null, log = [];
+function med(a) { a = a.slice().sort((x, y) => x - y); return a[a.length >> 1]; }
+function gb(b) { return (b / 1073741824).toFixed(2) + ' GB'; }
+function err(e) { const s = e && e.message ? e.name + ': ' + e.message + '\n' + (e.stack || '') : String(e); log.push(new Date().toLocaleTimeString() + ' ' + s); $('elog').textContent = log.join('\n'); return s; }
+addEventListener('error', (e) => err(e.error || e.message)); addEventListener('unhandledrejection', (e) => err(e.reason));
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function call(w, msg) { return new Promise((res, rej) => { w.onmessage = (e) => e.data.err ? rej(new Error(e.data.err)) : res(e.data); w.onerror = (e) => rej(new Error(e.message || 'helper failed')); w.postMessage(msg); }); }
+function spawn(n) { const a = []; for (let i = 0; i < n; i++) a.push(new Worker(wurl)); return a; }
+async function crew(n, init) { const ws = spawn(n); try { const r = await Promise.all(ws.map((w, i) => call(w, Object.assign({ t: 'init', id: i, mod, raw: raw.slice(0) }, init)))); return { ws, r }; } catch (e) { ws.forEach((w) => w.terminate()); throw e; } }
+async function done(ws) { await Promise.all(ws.map((w) => call(w, { t: 'close' }).catch(() => {}))); ws.forEach((w) => w.terminate()); }
+function merge(step, rs) { if (step === 'count') return rs.reduce((s, r) => s + r, 0); if (step === 'unpack') return 0;
+  if (step === 'group') { const g = new Array(300).fill(0); for (const r of rs) for (let i = 0; i < 300; i++) g[i] += r[i]; return g.reduce((s, v, i) => (s * 31 + v * (i + 1)) % 1000000007, 7); }
+  const all = rs.flatMap((r) => r.top).sort((x, y) => y - x).slice(0, 100); return all[0] + '..' + all[99]; }
+async function loadData() {
+  st.textContent = 'Downloading the real taxi rows (about 8.6 MB)...'; const r = await fetch(DATA, { cache: 'no-cache' }); if (!r.ok) throw new Error('could not download the test rows (' + r.status + ')');
+  let buf = new Uint8Array(await r.arrayBuffer()); if (buf[0] === 0x1f && buf[1] === 0x8b) buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  if (String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) !== 'LFS1') throw new Error('the test rows file is damaged'); raw = buf.buffer;
+  mod = await WebAssembly.compile(Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0))); wurl = URL.createObjectURL(new Blob([$('wsrc').textContent], { type: 'text/javascript' })); }
+async function testFiles() { const root = await navigator.storage.getDirectory(), out = []; for await (const [name, h] of root.entries()) if (name.startsWith('ssdt-')) { const f = await h.getFile(); out.push([name, f.size]); } return out; }
+async function deleteFiles() { const root = await navigator.storage.getDirectory(); for (const [n] of await testFiles()) await root.removeEntry(n); localStorage.removeItem('ssdt-kept'); }
+function stopped() { if (stopAsked) throw new Error('stopped'); }
+let units = 0, unitsDone = 0, t0 = 0;
+function prog(msg) { unitsDone++; pb.style.width = (100 * unitsDone / units).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000; sub.textContent = (units - unitsDone) + ' of ' + units + ' tests left. ' + Math.round(el) + ' s so far.'; if (msg) st.textContent = msg; }
+async function runArm(arm, rounds, tag) {
+  const { ws, r } = await crew(H, { kind: arm.kind, where: arm.where, rep: REP, budget: (arm.budget || 0) * 1048576 / H }); const held = r.reduce((s, x) => s + x.held, 0), res = [];
+  try { for (const round of rounds) for (const step of STEPS[arm.kind]) { stopped(); st.textContent = (tag || '') + arm.label + ': ' + SNAME[step].toLowerCase() + ' (' + round + ' time)'; await tick();
+      const t = performance.now(), rs = await Promise.all(ws.map((w) => call(w, { t: 'step', step }))), ms = performance.now() - t;
+      res.push({ round, step, ms, ans: merge(step, rs.map((x) => x.r)), mb: rs.reduce((s, x) => s + x.st.mb, 0), readMs: Math.max(...rs.map((x) => x.st.readMs)) }); } }
+  finally { await done(ws); } return { held, res }; }
+async function writeAll() { const out = {}; for (const kind of ['packed', 'plain']) { stopped(); st.textContent = 'Writing the ' + (kind === 'packed' ? 'packed pages' : 'plain numbers') + ' to the browser\'s private disk area...'; await tick();
+  const t = performance.now(), { ws, r } = await crew(H, { kind, ph: 'write', rep: REP }), ms = performance.now() - t; ws.forEach((w) => w.terminate()); out[kind] = { bytes: r.reduce((s, x) => s + x.bytes, 0), ms }; prog(); } return out; }
+async function realOrder() { const { ws } = await crew(1, { kind: 'real', where: 'mem', rep: 1 }), w = ws[0], out = {};
+  try { for (let run = 0; run < RUNS; run++) for (const step of ['window', 'windowAll', 'rare', 'rareAll', 'top']) { stopped(); const t = performance.now(), m = await call(w, { t: 'step', step }), ms = performance.now() - t; (out[step] = out[step] || { ms: [], r: m.r }).ms.push(ms); } } finally { await done(ws); } return out; }
+function cell(arm, step, round, which) { const v = ((R && R.arms[arm.k]) || []).map((x) => x.res.find((q) => q.step === step && q.round === round)).filter(Boolean).map((q) => q.ms); return v.length ? v : null; }
+function heldOf(k) { const v = ((R && R.arms[k]) || []).map((x) => x.held); return v.length ? v : null; }
+function draw() {
+  let h = ''; for (const round of ['first', 'again']) { h += '<h3>' + (round === 'first' ? 'First time each step reads the data' : 'Second time (pages already in the cache)') + ', middle of runs so far</h3><div class="tw"><table><tr><th>Step</th>' + ARMS.map((a) => '<th class="' + (a.us ? 'us' : 'pl') + '">' + a.label + '</th>').join('') + '</tr>';
+    for (const s of STEPS.packed) h += '<tr><td>' + SNAME[s] + '</td>' + ARMS.map((a) => { const v = STEPS[a.kind].includes(s) ? cell(a, s, round) : 'x'; return '<td>' + (v === 'x' ? 'not needed' : v ? Math.round(med(v)) + ' ms' : 'not run yet') + '</td>'; }).join('') + '</tr>';
+    h += '</table></div>'; }
+  h += '<h3>Memory the test holds (counted by the page)</h3><div class="tw"><table><tr>' + ARMS.map((a) => '<th class="' + (a.us ? 'us' : 'pl') + '">' + a.label + '</th>').join('') + '</tr><tr>' + ARMS.map((a) => { const v = heldOf(a.k); return '<td>' + (v ? gb(med(v)) : 'not run yet') + '</td>'; }).join('') + '</tr></table></div>';
+  $('tables').innerHTML = h; bars(); score(); }
+function bars() { const rows = [['First count', (a) => cell(a, 'count', 'first'), 'ms', (v) => Math.round(v) + ' ms'], ['Memory the test holds', (a) => heldOf(a.k), 'GB', (v) => (v / 1073741824).toFixed(2) + ' GB']];
+  let h = ''; for (const [title, get, , fmt] of rows) { const vals = ARMS.map((a) => get(a)), mx = Math.max(1, ...vals.flat().filter((x) => x != null)); h += '<div><h3>' + title + ' (shorter is better)</h3><svg viewBox="0 0 426 ' + (ARMS.length * 44 + 6) + '">';
+    ARMS.forEach((a, i) => { const v = vals[i], y = i * 44 + 4; h += '<text x="0" y="' + (y + 13) + '" font-size="14" fill="currentColor">' + a.label + '</text>'; if (!v) { h += '<text x="0" y="' + (y + 27) + '" font-size="13" fill="currentColor" opacity=".7">not run yet</text>'; return; }
+      const m = med(v), w = Math.max(...v), sc = 290 / mx; h += '<rect x="0" y="' + (y + 20) + '" width="' + (w * sc).toFixed(1) + '" height="16" fill="var(--' + (a.us ? 'us-pale' : 'rival-pale') + ')"/><rect x="0" y="' + (y + 17) + '" width="' + (m * sc).toFixed(1) + '" height="11" fill="var(--' + (a.us ? 'us' : 'rival') + ')"/>';
+      for (const x of v) h += '<circle cx="' + (x * sc).toFixed(1) + '" cy="' + (y + 28) + '" r="3" fill="var(--dot)"/>'; h += '<text x="' + (w * sc + 6).toFixed(1) + '" y="' + (y + 33) + '" font-size="14" font-weight="700" fill="currentColor">' + fmt(m) + '</text>'; });
+    h += '</svg></div>'; } $('bars').innerHTML = h; }
+function score() { const c = (k) => { const v = cell(ARMS.find((a) => a.k === k), 'count', 'first'); return v && med(v); }, m = (k) => { const v = heldOf(k); return v && med(v); };
+  if (c('pd256') && c('nd1g')) $('s1').textContent = (c('nd1g') / c('pd256')).toFixed(1) + 'x';
+  if (m('pd256') && m('nd1g')) $('s2').textContent = ((m('nd1g') - m('pd256')) / 1073741824).toFixed(2) + ' GB';
+  if (c('pd256') && c('nm')) { const r = c('pd256') / c('nm'); $('s3').textContent = r.toFixed(1) + 'x'; }
+  if (R && R.real && R.real.window) $('s4').textContent = R.real.window.r.read + ' of ' + R.real.window.r.blocks; }
+function checks() { const bad = []; for (const step of ['count', 'group', 'top']) { const seen = new Set(); for (const a of ARMS) for (const x of R.arms[a.k] || []) for (const q of x.res) if (q.step === step) seen.add(String(q.ans)); if (seen.size > 1) bad.push(step); } return bad; }
+function text() { if (!R) return 'No results yet.'; const L = ['SSD tester ' + VERSION, 'When: ' + new Date(R.when).toString(), 'Browser: ' + navigator.userAgent, 'Processors the browser reports: ' + navigator.hardwareConcurrency + ', helpers used: ' + H, 'Space the browser offered this page: ' + (R.free >= 0 ? gb(R.free) : 'not read'), 'Rows: ' + (R.rows / 1e6).toFixed(1) + ' million (1,499,136 real taxi rows repeated ' + (REP * H) + ' times), runs: ' + RUNS, ''];
+  if (R.write) L.push('Write to disk: packed ' + gb(R.write.packed.bytes) + ' at ' + (R.write.packed.bytes / R.write.packed.ms / 1e6).toFixed(2) + ' GB/s, plain ' + gb(R.write.plain.bytes) + ' at ' + (R.write.plain.bytes / R.write.plain.ms / 1e6).toFixed(2) + ' GB/s');
+  for (const a of ARMS) { const xs = R.arms[a.k] || []; if (!xs.length) continue; L.push('', a.label + ': memory held ' + xs.map((x) => gb(x.held)).join(', '));
+    for (const round of ['first', 'again']) for (const s of STEPS[a.kind]) { const q = xs.map((x) => x.res.find((y) => y.step === s && y.round === round)).filter(Boolean); L.push('  ' + s + ' ' + round + ': ' + q.map((y) => Math.round(y.ms)).join(', ') + ' ms (middle ' + Math.round(med(q.map((y) => y.ms))) + '), disk read ' + Math.round(med(q.map((y) => y.mb))) + ' MB'); } }
+  if (R.real) { L.push('', 'Real row order, 1.5 million rows, 1 helper, in memory (page summaries decide which blocks to read):'); for (const k in R.real) L.push('  ' + k + ': ' + R.real[k].ms.map((v) => v.toFixed(1)).join(', ') + ' ms, ' + JSON.stringify(R.real[k].r.read != null ? { rows: R.real[k].r.n, blocksRead: R.real[k].r.read, of: R.real[k].r.blocks } : { skipped: R.real[k].r.skipped, of: R.real[k].r.blocks })); }
+  if (R.bad) L.push('', 'Answers match across all ways of storing: ' + (R.bad.length ? 'NO (' + R.bad.join(', ') + ')' : 'yes'));
+  if (R.after) { L.push('', 'After a restart (nothing in the computer\'s file cache):'); for (const k in R.after) for (const q of R.after[k].res) L.push('  ' + k + ' ' + q.step + ': ' + Math.round(q.ms) + ' ms'); }
+  if (log.length) L.push('', 'Error log:', ...log); return L.join('\n'); }
+function setBusy(b) { busy = b; $('go').disabled = b; $('after').disabled = b; $('del').disabled = b; $('stop').disabled = !b; $('copy').disabled = !R; }
+async function start() { if (busy) return; setBusy(true); stopAsked = false; st.textContent = 'Starting: checking free disk space...'; pb.style.width = '0%'; await tick(); t0 = performance.now();
+  R = { when: Date.now(), arms: {}, rows: 1499136 * REP * H }; units = 5 + RUNS * ARMS.length; unitsDone = 0; const keep = $('keep').checked;
+  try { if (!navigator.storage || !navigator.storage.getDirectory) throw new Error('this browser has no private disk area for pages'); const e = await navigator.storage.estimate(); R.free = (e.quota || 0) - (e.usage || 0);
+    if (R.free < NEED + 3e8) throw new Error('the browser offers this page only ' + (R.free >= 0 ? gb(R.free) : 'not read') + ' of disk space; the test needs about 2.2 GB. Free some disk space and try again.');
+    await deleteFiles(); if (!raw) await loadData(); prog('Free space is fine (' + (R.free >= 0 ? gb(R.free) : 'not read') + ' offered). The test uses about 2.2 GB of disk for about a minute.');
+    R.write = await writeAll();
+    for (let run = 0; run < RUNS; run++) for (const a of ARMS) { const x = await runArm(a, ['first', 'again'], 'Run ' + (run + 1) + ' of ' + RUNS + ': '); (R.arms[a.k] = R.arms[a.k] || []).push(x); draw(); prog(); }
+    st.textContent = 'Real row order: page summaries deciding which blocks to skip...'; await tick(); R.real = await realOrder(); prog(); draw();
+    R.bad = checks(); if (keep) { localStorage.setItem('ssdt-kept', JSON.stringify({ v: VERSION, when: Date.now() })); prog('Done in ' + Math.round((performance.now() - t0) / 1000) + ' s. Test files kept (about 2.2 GB) for the optional reading after a restart.'); }
+    else { await deleteFiles(); prog('Done in ' + Math.round((performance.now() - t0) / 1000) + ' s. Test files deleted. Tap Copy results and paste them to the orchestrater.'); }
+    if (R.bad.length) st.textContent += ' WARNING: answers did not match for ' + R.bad.join(', ') + '.'; }
+  catch (e) { const s = err(e); st.textContent = s === 'Error: stopped' || /stopped/.test(s) ? 'Stopped. Results so far are kept.' : 'Problem: ' + s.split('\n')[0]; if (!keep) try { await deleteFiles(); sub.textContent = 'Test files deleted.'; } catch (_) {} }
+  setBusy(false); await refreshKept(); }
+async function afterRestart() { if (busy) return; setBusy(true); stopAsked = false; st.textContent = 'Reading the kept files after the restart...'; await tick(); t0 = performance.now(); units = 3; unitsDone = 0; R = R || { when: Date.now(), arms: {}, rows: 1499136 * REP * H, free: 0 };
+  try { if (!raw) await loadData(); R.after = {}; for (const k of ['pd256', 'nd1g']) { const a = ARMS.find((x) => x.k === k); const x = await runArm(a, ['first'], 'After restart: '); R.after[a.label] = x; prog(); }
+    await deleteFiles(); const p = R.after[ARMS[0].label].res.find((q) => q.step === 'count').ms, q = R.after[ARMS[2].label].res.find((q) => q.step === 'count').ms;
+    prog('After the restart, the first count took ' + Math.round(p) + ' ms packed vs ' + Math.round(q) + ' ms plain (' + (q / p).toFixed(1) + 'x). Test files deleted.'); }
+  catch (e) { st.textContent = 'Problem: ' + err(e).split('\n')[0]; }
+  setBusy(false); await refreshKept(); }
+async function refreshKept() { let f = []; try { f = await testFiles(); } catch (_) {} const size = f.reduce((s, x) => s + x[1], 0); $('after').hidden = !(f.length && localStorage.getItem('ssdt-kept')); $('del').hidden = !f.length; $('del').querySelector('small').textContent = gb(size) + ' on disk'; $('copy').disabled = !R; }
+$('go').onclick = start; $('after').onclick = afterRestart; $('stop').onclick = () => { stopAsked = true; st.textContent = 'Stopping after this step...'; };
+$('del').onclick = async () => { if (busy) return; await deleteFiles(); st.textContent = 'Test files deleted.'; await refreshKept(); };
+$('copy').onclick = async () => { const t = text(); try { await navigator.clipboard.writeText(t); st.textContent = 'Results copied.'; } catch (_) { $('out').textContent = t; $('rawd').open = true; st.textContent = 'Copy was blocked; the results are shown below to copy by hand.'; } $('out').textContent = t; };
+$('elogcopy').onclick = () => navigator.clipboard.writeText(log.join('\n') || 'No errors.').catch(() => {});
+refreshKept(); draw();
+if (/[?&]keep=1/.test(location.search)) $('keep').checked = true;
+if (/[?&]auto=(1|after)/.test(location.search)) (/auto=after/.test(location.search) ? afterRestart() : start()).then(() => { window.__res = text(); return fetch('log', { method: 'POST', body: JSON.stringify({ done: 1, txt: text(), st: st.textContent }) }); }).finally(() => { document.title = 'DONE'; });
+</script>
+</body></html>
