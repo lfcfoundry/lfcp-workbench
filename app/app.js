@@ -296,6 +296,13 @@
   }
   $('gsave').addEventListener('click', () => saveSummary(true));
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
+  // Save as web page: the rows now shown as one .html file that opens by itself (app/pagekit.js, loaded on first use)
+  $('exportpage').addEventListener('click', async () => {
+    if (G.preview) { status('The file is still being read; try again when the rows are all in.', true); return; }
+    const w = settled(); if (w) await w;
+    if (!window.__PAGE) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'pagekit.js'; s.onload = res; s.onerror = rej; document.body.appendChild(s); });
+    window.__PAGE.open({ call, name: String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/(-view)?-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]*$/, ''), count: G.count, total: G.total });
+  });
   window.__wb = { whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
   $('closegrid').addEventListener('click', () => { $('gridbox').hidden = true; });
 
