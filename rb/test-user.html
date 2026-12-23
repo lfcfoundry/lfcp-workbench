@@ -256,6 +256,26 @@ async function kept() {
   const ok = i1.type === 'done' && o.type === 'opened' && got === norm(want), fast = i2.type === 'done' && t2 <= 2 * t1 + 500;
   return [[ok, ok ? '' : o.type + ' ' + (o.message || '') + firstDiff(want, got)], [fast, fast ? '' : `second file ${Math.round(t2)} ms, first ${Math.round(t1)} ms`], took, st.where];
 }
+/* Dec 23: whole numbers too long for a browser number (17 to 19 digits, negative, blank) and IDs with a leading zero must come out of a filtered, a sorted and a filtered-and-sorted Save exactly as they went in.
+   The true cells are made here, not taken from either engine. The sort and the filter are on a small counting column, so the order is certain. */
+async function longNums() {
+  const N = 20000, rows = [];
+  for (let i = 0; i < N; i++) { const big = i % 11 === 0 ? '' : (i % 5 === 0 ? '-' : '') + (i % 3 === 0 ? '9' + String(1000000000000000n + BigInt(i) * 7n) : i % 3 === 1 ? '1234567' + String(100000000000n + BigInt(i)) : '92233720368' + String(54000000n + BigInt(i))); rows.push([String(i), '007' + i, big]); }
+  const head = 'seq,id,big', text1 = (l) => [head, ...l.map((r) => r.join(','))].join('\n');
+  const E = engine(rebuild), out = []; const i1 = await E.call({ type: 'import', file: new File([text1(rows) + '\n'], 'long.csv', { type: 'text/csv' }), delimiter: ',' });
+  if (i1.type !== 'done') { E.end(); return [['long whole numbers are imported', false, i1.message || i1.type]]; }
+  await E.call({ type: 'open', name: i1.dataset.name });
+  const csv = async () => norm(await text(await E.call({ type: 'export', delim: ',', bom: false }))), norm = (t) => t.replace(/\r\n/g, '\n').trim();
+  const half = rows.slice(N / 2), desc = { col: 'seq', dir: 'desc' };
+  for (const [name, filters, sort, want] of [['filtered', { seq: '>=' + N / 2 }, null, half], ['sorted', {}, desc, rows.slice().reverse()], ['filtered and sorted', { seq: '>=' + N / 2 }, desc, half.slice().reverse()]]) {
+    await E.call({ type: 'open', name: i1.dataset.name }); await E.call({ type: 'query', filters, sort });
+    const ex = await csv(), sv = await E.call({ type: 'exportLfcp' }); let got = '';
+    if (sv.type !== 'error') { const pk = await E.call({ type: 'import', file: new File([sv.blob], 'long-view.lfcp'), delimiter: 'auto' }); if (pk.type === 'done') { await E.call({ type: 'open', name: pk.dataset.name }); await E.call({ type: 'query', filters: {}, sort: null }); got = await csv(); } else got = pk.message || pk.type; }
+    const w = text1(want); out.push(['long whole numbers, ' + name + ' view: Export CSV keeps every digit', ex === w, ex === w ? '' : firstDiff(w, ex)], ['long whole numbers, ' + name + ' Save keeps every digit', got === w, got === w ? '' : firstDiff(w, got)]);
+  }
+  E.end(); return out;
+}
+for (const [name, ok, why] of await longNums()) out.push({ name, ok, why });
 const K = await kept(); console.log('kept after ' + K[2] + ' ms, ' + K[3]);
 out.push({ name: 'an imported table is kept without a Save, and opens with every cell afterwards', ok: K[0][0], why: K[0][1] }, { name: 'a second file opens about as quickly as the first', ok: K[1][0], why: K[1][1] });
 function firstDiff(a, b) { let i = 0; while (i < a.length && a[i] === b[i]) i++; return ' at character ' + i + ': current ' + JSON.stringify(a.slice(Math.max(0, i - 20), i + 40)) + ' rebuild ' + JSON.stringify(b.slice(Math.max(0, i - 20), i + 40)); }

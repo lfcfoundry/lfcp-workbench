@@ -33,6 +33,7 @@ const RbSave = (() => {
   const GSTEP = +((/gstep=(\d+)/.exec(self.location.hash) || [])[1] ?? 2);
   function colArrays(shards, nc, raw) { const ids = [...shards.keys()], CA = [];
     for (let c = 0; c < nc; c++) {
+      if (raw && ids.length && isNumText(ids, raw, c)) { CA.push(exactText(ids, raw, c)); continue; }
       if (raw && ids.length && !NORAW && !NOCREF && self.__coldRef) { const e = coldEntry(shards, ids, raw, c); if (e) { CA.push(e); continue; } }
       // straight from the parsed shard when it can: whole numbers stay Int32 (no Float64 copy; lfc-pack packs Int32 faster), dictionary columns stay codes (the packer gets the labels, no rebuilt dictionary)
       if (raw && ids.length && !NORAW) { const R = ids.map((id) => raw(id)), pk = (x) => x.plan && x.plan[c] && x.plan[c].kind;
@@ -45,6 +46,15 @@ const RbSave = (() => {
       if (k === 'n' || k === 'd') { const A = []; for (const id of ids) { const x = shards.get(id).cols[c]; A[id] = k === 'd' ? x.values : x; } CA.push({ k: 'n', A }); }
       else { const TB = [], TS = [], TE = []; for (const id of ids) { let x = shards.get(id).cols[c]; if (x.codes) { const d = x.dict, n = x.codes.length, st = new Int32Array(n), en = new Int32Array(n); for (let r = 0; r < n; r++) { const v = x.codes[r]; st[r] = d.off[v]; en[r] = d.off[v + 1]; } x = { bytes: d.bytes, start: st, end: en }; } TB[id] = x.bytes; TS[id] = x.start; TE[id] = x.end; } CA.push({ k: 't', TB, TS, TE }); } }
     return CA; }
+  /* (Dec 23) a numText column is exact text that only LOOKS like numbers (whole numbers too long for Float64, 12.50 next to 12.5): the query view reads it as numbers
+     for filters and sorts, but a Save writes the cells as they are. Saving those numbers rounded long whole numbers (90000000000000042 became ...050) */
+  function isNumText(ids, raw, c) { for (const id of ids) { const p = raw(id).plan; if (p && p[c] && p[c].numText) return true; } return false; }
+  function exactText(ids, raw, c) { const TB = [], TS = [], TE = [];
+    for (const id of ids) { const sh = raw(id), p = sh.plan[c];
+      if (p.kind === 'text') { const x = sh.cols[c]; TB[id] = x.bytes; TS[id] = x.off.subarray(0, sh.n); TE[id] = x.off.subarray(1, sh.n + 1); continue; }
+      const enc = new TextEncoder(), t = [], st = new Int32Array(sh.n), en = new Int32Array(sh.n); let L = 0; for (let r = 0; r < sh.n; r++) { const s = self.RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; }   /* a range that kept the column as numbers */
+      TB[id] = enc.encode(t.join('')); TS[id] = st; TE[id] = en; }
+    return { k: 't', TB, TS, TE }; }
   // a column some shard of which is cold (owner.js keeps it compact): read the compact form in place, never unpack whole columns (memory grows with the batch, not the table)
   function coldEntry(shards, ids, raw, c) { const Z = ids.map((id) => self.__coldRef(id, c, true)), KF = Z.some((z) => z && z.kept); if (!Z.some(Boolean)) return null;
     const R = ids.map((id) => raw(id)), pk = R.map((x, i) => (x.plan && x.plan[c] && x.plan[c].kind) || (c >= x.plan.length && x.kind[c] === 'num' ? 'number' : undefined)), hotCol = (i) => R[i].cols[c];
@@ -275,7 +285,7 @@ const RbSave = (() => {
     for (let r = 0; r < k; r++) { const s = ids[r % ids.length], sh0 = shards.get(s), n = Math.min(sh0.n, self.__WN || BATCH), shv = new Int32Array(n).fill(s), row = new Int32Array(n), P = new Int32Array(n);
       for (let i = 0; i < n; i++) { row[i] = (i * 7919) % sh0.n; P[i] = i; }
       const lazy = (c) => { const d = Object.getOwnPropertyDescriptor(sh0.cols, c); return !!(d && d.get); };   // a lazy query-view column is not built here (it would copy or format the whole shard at idle)
-      const kinds = names.map((_, c) => lazy(c) ? (sh0.kind && sh0.kind[c] === 'num' ? 'n' : 't') : kindOf(sh0.cols[c])), ts = names.map((_, c) => { if (lazy(c)) return null; const x = sh0.cols[c]; return x && x.values ? { kind: 'ts', unit: x.unit, fmt: x.fmt } : null; });
+      const kinds = names.map((_, c) => raw && isNumText(ids, raw, c) ? 't' : lazy(c) ? (sh0.kind && sh0.kind[c] === 'num' ? 'n' : 't') : kindOf(sh0.cols[c])), ts = names.map((_, c) => { if (lazy(c)) return null; const x = sh0.cols[c]; return x && x.values ? { kind: 'ts', unit: x.unit, fmt: x.fmt } : null; });
       bz('sv gather'); const gap = self.__WG; let piece; { const sv = job; job = null; wSave(self.__WN && WALL ? 1e9 : 0); var CA = colArrays(shards, nc, raw); job = sv; } bz('sv colArrays done');
       if (gap && GSTEP > 0) { const cols = []; for (let a = 0; a < CA.length; a += GSTEP) { if (a && !(await gap())) return; const sv = job; job = null; wSave(self.__WN && WALL ? 1e9 : 0); const r = gatherPart(0, 0, n, P, shv, row, CA.slice(a, a + GSTEP)); job = sv; cols.push(...r.piece.cols); piece = r.piece; bz('sv gathered ' + a); } piece.cols = cols; }   /* Dec 23 (lead 11): the practice gathers a few columns at a time, a tapped step goes first in between: gathering all columns at once held a helper 30-60 ms on the first practice (Chromium taxi, Add Column 0.35 s after a summary waited for it). #gstep=0 = old way */
       else { const sv = job; job = null; wSave(self.__WN && WALL ? 1e9 : 0); piece = gatherPart(0, 0, n, P, shv, row, CA).piece; job = sv; } bz('sv gathered'); if (gap && !(await gap())) return; bz('sv assemble'); const wo = assemble([piece], names, kinds, ts); try { if (gap && nc > 4) { /* a few columns per pack, a step goes first in between (Dec 22, lead 10): the first practice pack of all columns held the helper 0.1 s and more */ for (let a = 0; a < nc; a += 4) { if (!(await gap())) return; const w4 = Object.create(null); for (const k of names.slice(a, a + 4)) w4[k] = wo[k]; bz('sv pack ' + a); await LfcPack.packBlock(w4, packOpts(opts, w4)); } } else await LfcPack.packBlock(wo, packOpts(opts, wo)); bz('sv packed'); } finally { globalThis.__TIER = undefined; globalThis.__FACTS = undefined; } if (self.__WN) await new Promise((r) => setTimeout(r, 0)); } }
