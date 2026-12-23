@@ -51,18 +51,21 @@ function pqShard(id, g, r, pcols) {
       } else { for (let i = 0; i < n; i++) { const x = v[i]; if (x !== x) { nulls++; continue; } if (x < mn) mn = x; if (x > mx) mx = x; } pl.push({ kind: 'number', fmt: 0 }); cols.push(v); }
       meta.push({ nulls, min: mn, max: mx });
     } else if (v.codes) {   // dictionary chunk: labels packed end to end (off), codes as they come
-      const lb = v.lb, L = lb.n, off = new Int32Array(L + 1); let len = 0; for (let k = 0; k < L; k++) { len += lb.end[k] - lb.start[k]; off[k + 1] = len; }
-      const bytes = new Uint8Array(len); for (let k = 0; k < L; k++) bytes.set(lb.bytes.subarray(lb.start[k], lb.end[k]), off[k]);
+      const lb = v.lb, L = lb.n, off = new Int32Array(L + 1); let len = 0, seq = lb.start[0] === 0; for (let k = 0; k < L; k++) { const a = lb.start[k], e = lb.end[k]; if (a !== len) seq = false; len += e - a; off[k + 1] = len; }
+      let bytes; if (seq) bytes = lb.bytes.slice(0, len); else { bytes = new Uint8Array(len); const B = lb.bytes; for (let k = 0; k < L; k++) { const a = lb.start[k], e = lb.end[k]; let o = off[k]; if (e - a < 32) for (let j = a; j < e; j++) bytes[o++] = B[j]; else bytes.set(B.subarray(a, e), o); } }   /* (Dec 23) labels already end to end (every Parquet dictionary page): one copy, not one per label */
       pl.push({ kind: 'dict', fmt: 0 }); cols.push({ codes: new Uint32Array(v.codes.buffer, v.codes.byteOffset, n), dict: { bytes, off } }); meta.push({ nulls: -1, distinct: L });
     } else if (v.bytes) {   // plain text: cells end to end (one copy), off[r]..off[r+1]
-      const off = new Int32Array(n + 1); let len = 0, nulls = 0; for (let i = 0; i < n; i++) { const L = v.end[i] - v.start[i]; if (!L) nulls++; len += L; off[i + 1] = len; }
-      const bytes = new Uint8Array(len); for (let i = 0; i < n; i++) bytes.set(v.bytes.subarray(v.start[i], v.end[i]), off[i]);
+      const off = new Int32Array(n + 1), S = v.start, E = v.end; let len = 0, nulls = 0, seq = n === 0 || S[0] === 0; for (let i = 0; i < n; i++) { const a = S[i], L = E[i] - a; if (a !== len) seq = false; if (!L) nulls++; len += L; off[i + 1] = len; }
+      let bytes; if (seq) bytes = v.bytes.length === len && v.bytes.byteOffset === 0 && v.bytes.buffer.byteLength === len ? v.bytes : v.bytes.slice(0, len); else { bytes = new Uint8Array(len); const B = v.bytes; for (let i = 0; i < n; i++) { const a = S[i], e = E[i]; let q = off[i]; if (e - a < 32) for (let j = a; j < e; j++) bytes[q++] = B[j]; else bytes.set(B.subarray(a, e), q); } }   /* (Dec 23) cells already end to end (the page reader's own copy): kept as they are; else short cells byte by byte (a subarray per cell cost more than the copy) */
       const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); cols.push(x); meta.push({ nulls });
     } else throw PQFB();
   }
   const sh = { id, r0: 0, n, cols, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
   shards.set(id, sh); return sh;
 }
+/* (Dec 23) practice the Parquet page reader and pqShard on a made-up file when the page loads (compiled code is per thread), 4 rounds, each its own task; stops when a real job comes (WSTOP). #nopqwarm = old way */
+async function pqWarmRead() { if (/nopqwarm/.test(location.hash)) return; const gap = () => new Promise((r) => setTimeout(r, 0)); try { await gap(); if (WSTOP()) return; await RbPq.initAsync(); await gap(); if (WSTOP()) return;
+  const { b, ft } = RbPq.warmFile(), g = ft.groups[0]; for (let k = 0; k < 4; k++) { await gap(); if (WSTOP()) return; pqShard(-7, g, { a: 0, u: b }, ft.cols); shards.delete(-7); } } catch (e) { shards.delete(-7); } }
 // A saved LFCP file opened by the rebuild: one flat block becomes one shard, its columns (LfcPack R.columns, text as bytes) turned straight into the shard kinds.
 // cols: the catalog's columns ({ name, type, decimals | fmt }). decimals: the current engine kept the column as whole numbers scaled by 10^decimals; fmt: the rebuild's own count of decimals to show.
 const enc8 = new TextEncoder();
@@ -543,7 +546,7 @@ async function saveWarmFake(mod) { if (headers) return; const R = 4096, W = ['RE
       if (/swlog/.test(location.hash)) console.log('sortwarm ok ' + H.join('|') + ' kinds ' + sh.kind.join('|')); } catch (e) { if (/swlog/.test(location.hash)) console.log('sortwarm fail ' + e); } finally { headers = null; shards.delete(0); sel.delete(0); sh.q = null; SORTUQ = null; LAB.clear(); } }
   }
 }
-self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { const n = +((/ownwarm=(\d+)/.exec(location.hash) || [])[1] || 4096); const md = ev.data.mod; LfcPack.init().then(() => LfcPack.warmShared(n)).then(() => md && !/noownsave/.test(location.hash) ? saveWarmFake(md) : null).catch(() => {}); return; }
+self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { const n = +((/ownwarm=(\d+)/.exec(location.hash) || [])[1] || 4096); const md = ev.data.mod; LfcPack.init().then(() => LfcPack.warmShared(n)).then(() => md && !/noownsave/.test(location.hash) ? saveWarmFake(md) : null).catch(() => {}).then(() => pqWarmRead()); return; }
   const m = ev.data; opEp++; if (lruBytes > LRUMAX) trimLRU(null);   /* columns unpacked for one request stay until the next one (no unpacking the same column cell by cell) */
   if (m.t === 'parse' && spareW) { spareW = false; idle = false; }   // the spare's warm-up stops at its next gap
   if (m.t === 'parse' && m.stream) {   // a zipped or gzipped CSV: the coordinator unpacks it and sends each range's whole lines as they arrive ('bytes'), then 'end'
