@@ -9,14 +9,21 @@ const enc = new TextEncoder();
 const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens; open it with lfc-pack 1.8.9, save it again, and open the new file here.'
 function isLfcp(b) { return b.length >= 4 && b[0] === 0x4c && b[1] === 0x46 && b[2] === 0x43 && b[3] === 0x50; }   // "LFCP": format 2 and 3 tables start with it; format 1 files start with their header length
 // A format 3 table (or the first table of a file holding several) as CSV text in 4 MiB parts; the normal CSV import then types the columns again.
-function csvOf(cols, names) {
+// Decimals to show: a number column whose cells all had the same count of decimals (16.60, 5.00) carries that count in the file (app.columns: fmt or decimals), and is written back with it. Only when the text still reads back as the same number.
+function showOf(app) { const o = {}; for (const c of app && Array.isArray(app.columns) ? app.columns : []) { const d = c && (c.fmt || c.decimals) | 0; if (d > 0 && d <= 15 && c.type === 'number') o[c.name] = d; } return o; }
+const FRAC = {};   // '.00' to '.99' and so on, for up to 3 decimals
+function fixedText(v, d) {
+  if (d <= 3) { const P = d === 1 ? 10 : d === 2 ? 100 : 1000, a = v < 0 ? -v : v, k = Math.round(a * P); if (k < 1e15 && k / P === a) { const F = FRAC[d] || (FRAC[d] = Array.from({ length: P }, (_, i) => '.' + String(i).padStart(d, '0'))), f = k % P; return (v < 0 ? '-' : '') + (k - f) / P + F[f]; } }
+  const t = v.toFixed(d); return Number(t) === v ? t : String(v);
+}
+function csvOf(cols, names, show) {
   const n = names.length ? cols[names[0]].length : 0, parts = []; let s = names.map(q).join(',') + '\n';
-  const isNum = names.map((k) => ArrayBuffer.isView(cols[k]));
+  const isNum = names.map((k) => ArrayBuffer.isView(cols[k])), dig = names.map((k) => show && Object.prototype.hasOwnProperty.call(show, k) ? show[k] : 0);
   for (let r = 0; r < n; r++) {
     let line = '';
     for (let c = 0; c < names.length; c++) {
       const v = cols[names[c]][r]; if (c) line += ',';
-      if (isNum[c]) { if (v === v) line += String(v); } else if (v != null) line += q(String(v));
+      if (isNum[c]) { if (v === v) line += dig[c] ? fixedText(v, dig[c]) : String(v); } else if (v != null) line += q(String(v));
     }
     s += line + '\n'; if (s.length >= 4194304) { parts.push(enc.encode(s)); s = ''; }
   }
@@ -28,7 +35,7 @@ async function readTable(b) {
   if (T.isStream(b)) return { cols: T.readStream(b), note: '' };
   let h; try { h = T.open(b); } catch (e) { if (/format 2/.test(e.message)) throw new Error(OLD2); throw e; }   // lfc-pack 2.0 refuses format 2 itself; show the Workbench's plain sentence
   if (h.major != null && h.major < 3) throw new Error(OLD2);
-  if (h.rows > 0 || !(h.parts || []).length) return { cols: await T.readAll(b), note: '' };
+  if (h.rows > 0 || !(h.parts || []).length) return { cols: await T.readAll(b), note: '', show: showOf(T.head(b).app) };
   const F = T.openFile(b), names = F.tables(); if (!names.length) throw new Error('This LFCP file holds no table.');
   return { cols: await T.readAll(F.table(names[0])), note: 'Read table "' + names[0] + '"' + (names.length > 1 ? ' (the file holds ' + names.length + ' tables).' : '.') };
 }
@@ -36,6 +43,8 @@ async function readTable(b) {
 // Plain decimals of up to 15 digits ("5.00", "-0.5") also become numbers: every such value is the double nearest to its text, so only trailing zeros of the spelling are not kept (older Workbench builds stored decimal columns as text).
 const PLAIN = /^-?\d+(\.\d+)?$/;
 function numsOf(a) { const o = new Float64Array(a.length); for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') { o[i] = NaN; continue; } if (typeof x === 'number') { o[i] = x; continue; } const v = Number(x); if (String(v) !== x && !(PLAIN.test(x) && x.replace(/[-.]/g, '').replace(/^0+(?=\d)/, '').length <= 15)) return a; o[i] = v; } return o; }
+// The same count of decimals in every filled cell of a text-kept number column (0 = they differ, or none).
+function sameDecimals(a) { let d = -1; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') continue; if (typeof x !== 'string') return 0; const p = x.indexOf('.'), k = p < 0 ? 0 : x.length - p - 1; if (d < 0) d = k; else if (d !== k) return 0; if (!k) return 0; } return d < 0 ? 0 : d; }
 let warmed = null;
 self.onmessage = async (e) => {
   const m = e.data || {};
@@ -45,7 +54,7 @@ self.onmessage = async (e) => {
     if (m.type === 'open') {   // a format 3 file -> CSV parts for the import
       const t0 = performance.now(), b = new Uint8Array(await m.file.arrayBuffer());
       if (!isLfcp(b)) throw new Error('This is not an LFCP table file.');
-      const { cols, note } = await readTable(b), names = Object.keys(cols), x = csvOf(cols, names);
+      const { cols, note, show } = await readTable(b), names = Object.keys(cols), x = csvOf(cols, names, show);
       self.postMessage({ id: m.id, ok: true, parts: x.parts, rows: x.rows, columns: names.length, note, ms: Math.round(performance.now() - t0) }, x.parts.map((p) => p.buffer));
     } else if (m.type === 'save') {   // the Workbench's own Save (format 1 bytes, as kept in this browser) -> a format 3 file for the download
       const t0 = performance.now(), b = new Uint8Array(await m.blob.arrayBuffer());
@@ -57,7 +66,7 @@ self.onmessage = async (e) => {
         let v = cols[k]; const sc = dec.get(k);
         if (ArrayBuffer.isView(v) && !(v instanceof Float64Array)) v = Float64Array.from(v);
         if (sc && v instanceof Float64Array) { const o = new Float64Array(v.length); for (let i = 0; i < v.length; i++) o[i] = v[i] / sc; v = o; }
-        else if (Array.isArray(v) && num.has(k)) v = numsOf(v);
+        else if (Array.isArray(v) && num.has(k)) { const t = v; v = numsOf(t); const d = v !== t ? sameDecimals(t) : 0, c = d && m.app && (m.app.columns || []).find((x) => x.name === k); if (c && !c.fmt && !c.decimals) c.fmt = d; }
         out[k] = v;
       }
       const f = await LfcPack.tables.packParallel(out, Object.assign({ app: m.app || null }, m.opts || {}));
