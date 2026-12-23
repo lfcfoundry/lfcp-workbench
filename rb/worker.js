@@ -857,6 +857,25 @@ async function doGroup(m) {
   const res = { headers: head, rows, groups: keys0.length, rowsUsed: BK && BK.sum != null ? BK.sum : cnt.reduce((a, x) => a + x, 0) }; if (groupCache.size > 50) groupCache.clear(); groupCache.set(ck, { res, lg: lastGroup });
   send('grouped', m.id, Object.assign({}, res, { ms: Math.round(performance.now() - t0), ph: op1 ? OPT : qc ? 'lcount' : 'helpers', tm: { before: Math.round(tA - t0), helpers: hr, hd: HD, stored: storeDone ? 1 : 0, merge: Math.round(performance.now() - tM), owners: owners.length } }));
 }
+/* What sets the filtered rows apart from all others (rb/why.js, read only when first asked for). The filter is the one last applied; its own columns are left out of the answer */
+let whyPrep = null; async function doWhy(m) {
+  const t0 = performance.now(); if (!self.RbWhy) importScripts('why.js'); if (!plan || !headers || !owners.length) throw new Error('No table is open'); const { out } = await filtersOf(m.filters);
+  const fk = JSON.stringify(m.filters || {}) + '|' + derivedN; if (FPEND) await FPEND; if (fk !== lastFk) await doQuery({ type: 'query', id: 'why-filter', filters: m.filters }); if (FPEND) await FPEND;
+  const w = whySet(m.noHours);
+  const r = await RbWhy.explain({ ask: (x) => askAll(Object.assign({ op: 'why' }, x)), cols: w.cols, hide: out.map((x) => x[0]), prep: w.prep, dateText: (v, c) => RbParse.dateText(v, plan[c].fmt), check: m.check, debug: m.debug, maxCells: m.maxCells });
+  r.ms = performance.now() - t0; send('why', m.id, r);
+}
+function whySet(noHours) {
+  const key = importGen + '|' + srcName + '|' + headers.length + '|' + derivedN; if (!whyPrep || whyPrep.key !== key) whyPrep = { key };
+  return { key, prep: whyPrep, cols: headers.map((h, c) => { const p = plan[c] || { kind: 'number', fmt: 0 }, k = p.kind; return { name: h, num: k === 'number' || k === 'whole' || !!p.numText, whole: k === 'whole', dec: k === 'number' ? p.fmt || 0 : 0, date: k === 'date', time: k === 'date' && (p.fmt & 15) !== 1 && !noHours && whyTimed(p) }; }) };
+}
+/* made ahead: the page asks once a filter has been on for a while (#nowhyahead = only on the tap). One column at a time; anything else goes first */
+async function doWhyAhead(m) {
+  if (/nowhyahead/.test(location.hash) || !plan || !headers || !owners.length) return send('whyahead', m.id, { off: true }); if (!self.RbWhy) importScripts('why.js'); const t0 = performance.now(), w = whySet();
+  try { await RbWhy.prepare({ ask: (x) => askAll(Object.assign({ op: 'why' }, x)), cols: w.cols, prep: w.prep, pause: async () => { do { await new Promise((z) => setTimeout(z, 8)); } while ((!idleOn || INFL > 0) && !w.prep.hurry); if (whyPrep !== w.prep || whySet().key !== w.key) throw new Error('why: another table'); } }); } catch (e) { if (!/another table/.test(String(e && e.message))) throw e; }
+  send('whyahead', m.id, { ms: performance.now() - t0 });
+}
+const whyTimed = (p) => { const s = RbParse.dateText(45296e6, p.fmt); return / \d|T\d/.test(s); };   /* does this date form carry a time of day? */
 async function doDerive(m) { const t0 = performance.now(); derivedN++; const dps = await askAll({ op: 'derive', source: m.source, fn: m.fn, name: m.name, at: performance.timeOrigin + performance.now() }); headers.push(m.name); plan.push({ kind: ['upper', 'lower', 'trim', 'first'].includes(m.fn) ? 'text' : 'number', fmt: 0, derived: true }); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); send('derived', m.id, { columns: headers.map((h, c) => ({ name: h, type: oldType(c), nullable: true, kind: plan[c].kind })), ms: Math.round(performance.now() - t0), tm: { helpers: dps.map((p) => p && p.dt), stored: storeDone ? 1 : 0, at: BZ ? Math.round(performance.timeOrigin + t0) % 100000 : undefined, bz: BZ ? BZ.splice(0) : undefined } }); }
 // Save of a filtered or sorted view (interim; the Save thread's direct-port version replaces it): owners gather their rows per 64K batch, this thread joins each batch, an owner packs it.
 async function fileOrder() { const n = viewCount, O = new Uint8Array(n), S = new Int32Array(n), R = new Int32Array(n); const ps = await askAll({ op: 'sort', col: headers[0], dir: 'none' });
@@ -1107,7 +1126,7 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   if (legacyHold && m.type !== 'import' && m.type !== 'open') return toLegacy(m);   /* while a rebuild import runs, the table the current engine shows keeps answering pages and steps (as one engine would) */
   legacyHold = m.type === 'import' ? (legacyOpen && legacyOpen !== '(import)' ? legacyOpen : null) : m.type === 'open' ? null : legacyHold;
   if (m.type === 'import' || m.type === 'open') legacyOpen = null;
-  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'mem' ? async (m) => { const r = await Promise.all(owners.map((w, o) => ask(o, { op: 'mem' }))); send('mem', m.id, { owners: r }); } : m.type === 'export' ? doExport : m.type === 'exportParquet' ? doExportParquet : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
+  const f = m.type === 'import' ? doImport : m.type === 'page' ? doPage : m.type === 'exportLfcp' ? doSave : m.type === 'mem' ? async (m) => { const r = await Promise.all(owners.map((w, o) => ask(o, { op: 'mem' }))); send('mem', m.id, { owners: r }); } : m.type === 'export' ? doExport : m.type === 'exportParquet' ? doExportParquet : m.type === 'exportSummary' ? doExportSummary : m.type === 'query' ? doQuery : m.type === 'groupby' ? doGroup : m.type === 'derive' ? doDerive : m.type === 'why' ? doWhy : m.type === 'open' ? async (m) => send('opened', m.id, { name: srcName, total: totalRows(), columns }) : null;
   if (!f) return toLegacy(m);
   clearTimeout(lzbT); INFL++; f(m).finally(() => { if (m.type === 'import') legacyHold = null; }).catch((err) => (lzOpen && String(err && err.message) === 'pqfallback' ? lzRedo(m, f) : Promise.reject(err))).catch((err) => send('error', m.id, { message: String(err && err.message || err), stack: err && err.stack })).finally(() => { if (m.type !== 'page' && m.type !== 'mem') { lastAns = performance.now(); afterImp = m.type === 'import'; } if (INFL === 1 && filtered && (m.type === 'query' || m.type === 'groupby')) topsAsk(); const busy = --INFL > 0 && !/noinfl/.test(location.hash); clearTimeout(idleT); if (!busy) idleT = setTimeout(() => setIdle(true), SVH > 2 && m.type === 'exportLfcp' ? 30 : IDLE_MS);   /* (Dec 23 PM) while another step is still running (a Save tapped as the import ends), its answer starts the quiet time, not this one: SEC Save 6.3 s -> see notes; #noinfl = old way */ if (lzOpen && LZBGQ >= 0 && totalRows() >= +((/lzbgmin=(\d+)/.exec(location.hash) || [])[1] || 100000)) { clearTimeout(lzbT); lzbT = setTimeout(() => { if (!idleOn && lzOpen) owners.forEach((w) => w.postMessage({ t: 'lzbg' })); }, LZBGQ); } }); };
 
@@ -1126,6 +1145,8 @@ const rbFlush = (imp) => { if (!storeP || storeDone || !headers || rbDone === st
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
 self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'recover') { doRecover(m); return; }
+  if (m.type === 'whyahead') { if (!legacyOpen && !rbBusy) doWhyAhead(m).catch((err) => send('whyahead', m.id, { error: String(err && err.message || err) })); else send('whyahead', m.id, { off: true }); return; }
+  if (m.type === 'why' && legacyOpen) { send('error', m.id, { message: 'This comparison is not available for this kind of file yet.' }); return; }
   if (m.type === 'cancel' && m.id != null && rbQ.some((x) => x.data && x.data.id === m.id)) { rbCancelled.add(m.id); send('cancelled', m.id, {}); return; }   /* an import still waiting behind the store */
   if (m.type === 'list') listPre();
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }

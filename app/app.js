@@ -153,7 +153,7 @@
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = r.errors[c.name] || ''; });
     if (r.errors['']) status(r.errors[''], true);
-    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; await loadWindow();
+    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); await loadWindow();
     return r;
   }
   let typedQ = null;   /* Dec 23: a filter typed less than 0.2 s ago has not run yet: a Save or export tapped then runs it first (it used to take the rows of the view before, the whole table when no other filter was on) */
@@ -212,6 +212,17 @@
     const opts = (f) => G.cols.filter(f || (() => true)).map((c) => '<option>' + esc(c.name) + '</option>').join('');
     $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option>' + f + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
   };
+  // What sets the filtered rows apart from all others (rebuild engine only: rb/why.js; the panel is app/why-ui.js, read on the first tap)
+  const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
+  function whyShow() { const on = /[?&]engine=rebuild/.test(location.search) && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
+  let whyJs = null; async function whyRun() {
+    const b = $('whygo'), t = whyText(), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('whymsg').textContent = 'Comparing…'; }, 150);
+    try { whyJs = whyJs || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'why-ui.js'; s.onload = res; s.onerror = () => rej(new Error('The panel could not be read')); document.head.appendChild(s); });
+      const [r] = await Promise.all([call({ type: 'why', filters: Object.assign({}, G.filters) }), whyJs]); if (r.type === 'error') { status(r.message, true); return r; }
+      if (t !== whyText()) return r; WhyPanel.draw($('why'), r, t, { filters: G.filters, file: ($('gridtitle').textContent || '').replace(/^Data: /, '') }); G.whyFor = t; clearTimeout(slow); $('whymsg').textContent = Math.round(performance.now() - t0) + ' ms'; return r;
+    } finally { clearTimeout(slow); b.disabled = false; if ($('whymsg').textContent === 'Comparing…') $('whymsg').textContent = ''; }
+  }
+  $('whygo').addEventListener('click', whyRun);
   async function addColumn(src, fn, name) {
     const r = await call({ type: 'derive', source: src, fn, name });
     if (r.type === 'error') { status(r.message, true); return r; }
@@ -240,7 +251,7 @@
   }
   $('gsave').addEventListener('click', () => saveSummary(true));
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
-  window.__wb = { saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
+  window.__wb = { whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
   $('closegrid').addEventListener('click', () => { $('gridbox').hidden = true; });
 
   // Self-test: messy generated CSV, imported in the worker, read back, compared row by row.

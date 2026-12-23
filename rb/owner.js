@@ -189,7 +189,7 @@ function topMerge(per, dir, T) {   /* the first T of several shards' first-T lis
   const sg = dir === 'desc' ? -1 : 1, K = [], S = [], R = []; let n = 0; for (const p of per.values()) { n = p.n; for (let i = 0; i < p.K.length; i++) { K.push(p.K[i]); S.push(p.S[i]); R.push(p.R[i]); } }
   const ix = Array.from(K, (_, i) => i).sort((a, b) => { const x = K[a], y = K[b], ex = x !== x, ey = y !== y; if (ex !== ey) return ex ? 1 : -1; if (!ex && x !== y) return sg > 0 ? x - y : y - x; return S[a] - S[b] || R[a] - R[b]; }).slice(0, T);
   return { K: Float64Array.from(ix, (i) => K[i]), S: Int32Array.from(ix, (i) => S[i]), R: Int32Array.from(ix, (i) => R[i]), text: null, top: T, n }; }
-const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols']);
+const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why']);
 function pgCells(part, m) {   /* (Dec 17) the cells of this helper's first m.pg sorted rows, sent with the sorted list (the first page then needs no second ask); a row whose cells are not in memory yet is left out (null) and asked for as before */
   if (!m.pg || !part || !part.S || !headers) return; const k = Math.min(m.pg, part.S.length), ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length, out = new Array(k);
   for (let i = 0; i < k; i++) { const sh = shards.get(part.S[i]), r = part.R[i]; if (!sh || sh.cold) { out[i] = null; continue; } let ok = true;   /* a packed (cold) shard unpacks a whole column per cell read here: left to the rows ask */ if (sh.lz) for (let c = ca; c < cb && c < sh.plan.length; c++) if (sh.cols[c] === undefined) { ok = false; break; } if (!ok) { out[i] = null; continue; }
@@ -251,7 +251,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
-  if (m.op === 'pqwarm') return;
+  if (m.op === 'pqwarm') return; if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
   if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
   if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
 }
@@ -1569,7 +1569,7 @@ let FULLC = null, FULLP = null;   /* (Dec 12) after a quick first-rows sort pick
 let FULLROWS = false; function fullPre(col, dir) { FULLC = null; FULLROWS = false; if (/nofullc/.test(location.hash)) return; const tok = {}, t0 = performance.now(); FULLP = tok; const go = () => { if (FULLP !== tok) return; if (opQ.length || opRun || (!FULLROWS && performance.now() - t0 < 40)) return setTimeout(go, 4);   /* the first page's rows go first */ SORTUQ = null; const part = sortPart(col, dir); if (SORTUQ) { part.uq = SORTUQ; SORTUQ = null; } if (FULLP === tok) FULLC = { col, dir, part }; }; setTimeout(go, 4); }
 async function runOp(m) {
   if (!TOPSAFE.has(m.op)) TOPC.clear(); if (m.op === 'filter' || !TOPSAFE.has(m.op)) TPJ = null;
-  if (m.op !== 'rows' && m.op !== 'mem' && !(m.op === 'sort' && !m.top)) { FULLC = null; FULLP = null; } if (m.op === 'rows') FULLROWS = true;
+  if (m.op !== 'rows' && m.op !== 'mem' && m.op !== 'why' && !(m.op === 'sort' && !m.top)) { FULLC = null; FULLP = null; } if (m.op === 'rows') FULLROWS = true;
   opT0 = performance.now(); opEp++; if (lruBytes > LRUMAX) trimLRU(null); busy++; try {
     if (!self.__matches) await loadQ();
     const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
@@ -1583,6 +1583,7 @@ async function runOp(m) {
           const sh = qview(raw); if (sh.kind[c] === 'num') { const v = Float64Array.from(sh.cols[c]); tr.push(v.buffer); per.push({ v }); continue; } if (k === 'whole') { const v = new Float64Array(raw.n), w = x.v, nb = x.nullBits; for (let r = 0; r < raw.n; r++) v[r] = nb && isNull(nb, r) ? NaN : w[r]; tr.push(v.buffer); per.push({ v }); continue; } per.length = 0; break; }
         cols.push(per.length === sh0.length ? per : null); }
       part = { n: sh0.reduce((a, r) => a + r.n, 0), cols: sh0.length ? cols : null }; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
+    else if (m.op === 'why') { part = whyPart(m); const tr = part.g && part.r ? [part.g.buffer, part.r.buffer] : []; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'mem') part = memPart();   /* memory held by this owner, by kind, in bytes (each buffer counted once) */
     else if (m.op === 'sort') { SORTUQ = null; const fc = !m.top && FULLC && FULLC.col === m.col && FULLC.dir === m.dir ? FULLC.part : null; FULLC = null; FULLP = null; const tc = !fc && m.top && m.top <= 1024 && m.dir !== 'none' && TOPC.get(m.col + '|' + m.dir + '|' + topSig()); part = fc || (tc && noFilter() ? { K: tc.K.slice(0, m.top), S: tc.S.slice(0, m.top), R: tc.R.slice(0, m.top), text: null, top: m.top, n: tc.n } : null) || (m.top && m.dir !== 'none' && sortTopNum(m.col, m.dir, m.top)) || sortPart(m.col, m.dir); if (m.cap && part && !part.top && part.S.length > m.cap) { const n0 = part.S.length; part = { K: part.K.slice(0, m.cap), S: part.S.slice(0, m.cap), R: part.R.slice(0, m.cap), text: part.text ? part.text.slice(0, m.cap) : null, top: m.cap, n: n0 }; SORTUQ = null; }   /* (Dec 17) remembered first page: only the first rows of a whole sort */ if (m.top && part && part.top && !m.cap) fullPre(m.col, m.dir); if (fc) { pgCells(part, m); self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; } if (SORTUQ) { part.uq = SORTUQ; SORTUQ = null; } const tS = performance.now() - opT0; pgCells(part, m); part.dt = dtOf(m); part.dt.srt = Math.round(tS * 10) / 10; part.dt.n = part.S.length; self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; }
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
@@ -1601,6 +1602,15 @@ async function runOp(m) {
   } catch (err) { self.postMessage({ t: 'part', qid: m.qid, error: String(err && err.message || err) }); } finally { busy--; lastOpMs = performance.now() - opT0; }
 }
 let lastOpMs = 0;
+/* What sets a filtered group apart (rb/why.js, read only when first asked for): this helper's columns as they are, no copies */
+let WHY = null; function whyPart(m) {
+  if (!self.RbWhy) importScripts('why.js');
+  if ((m.s === 'scan' && !m.from) || !WHY) WHY = RbWhy.helper({ shards: () => [...shards.values()].sort((a, b) => a.id - b.id).map((s) => ({ id: s.id, n: s.n })), rows: (id) => sel.get(id) || null,
+    col: (id, c) => { const sh = shards.get(id), p = sh.plan[c], k = sh.kind[c], x = sh.cols[c]; if (p && p.numText) return { f: numTextF64(sh, c) }; if (k === 'whole') return { i: x.v, nb: x.nullBits || null };
+      if (k === 'dict') { const o = x.dict.off; return { codes: x.codes, L: o.length - 1, bytes: x.dict.bytes, off: o, text: (q) => utf.decode(x.dict.bytes.subarray(o[q], o[q + 1])) }; }
+      if (x.bytes) return { cells: x, text: (r) => utf.decode(x.bytes.subarray(x.start[r], x.end[r])) }; return { f: x }; } }, SHM1 ? { memory: SHM1, base: SHMTOP } : null);
+  return WHY.run(m);
+}
 const dtOf = (m) => ({ w: m.at ? Math.round(performance.timeOrigin + opT0 - m.at) : -1, ms: Math.round(performance.now() - opT0), pk: cur, pq: packQ.length, idle: idle ? 1 : 0, uq: UQT || undefined, bz: BZ ? (BZ.push([Math.round(performance.timeOrigin + BZL) % 100000, Math.round(opT0 - BZL), 'until this step; ' + self.__bzIn(opT0)]), BZ.splice(0)) : undefined });   /* (Dec 18, lead 8) timing only, for device runs: how long a summary or add column waited to start in this helper (w), ran (ms), and whether storing was packing a piece (pk = piece id, -1 none; pq = pieces left; idle) */
 const prevOn = self.onmessage;
 // lfc-pack's WebAssembly compiled once by the coordinator and shared (LfcPack.modules, lfc-pack 1.8.2): owners init lfc-pack with those modules,
