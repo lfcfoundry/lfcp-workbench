@@ -31,14 +31,12 @@ jobs:
       - name: Show log as notice
         if: always()
         run: |
-          mkdir -p out
-          T=$(head -c 3500 out/log.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
-          echo "::notice title=safari log::$T"
+          mkdir -p out; touch out/log.txt
+          python3 tools/safari-check/notice.py out/log.txt 9
       - name: iPhone simulator
         if: always()
         run: |
-          mkdir -p out; xcrun simctl list runtimes 2>&1 | head -20 | tee out/sim.txt
-          xcrun simctl list devices available 2>&1 | grep -i iphone | head -5 | tee -a out/sim.txt; T=$(sed ':a;N;$!ba;s/\n/%0A/g' out/sim.txt | head -c 2500); echo "::notice title=simulators::$T"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: 'safari-out-${{ matrix.os }}', path: out}
+          mkdir -p out
+          xcrun simctl list runtimes > out/sim.txt 2>&1
+          xcrun simctl list devices available 2>&1 | grep -i iphone | head -5 >> out/sim.txt
+          python3 tools/safari-check/notice.py out/sim.txt 3
