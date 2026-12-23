@@ -199,7 +199,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); setTimeout(() => { try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); setTimeout(() => { try { f3Once({ type: 'warm' }).catch(() => {}); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -269,10 +269,15 @@
   // Format 3 helper (app/f3.js, lfc-pack 2.0): started at the first Save and kept for the next one.
   let F3 = null, f3seq = 0; const f3wait = new Map();
   function f3() { if (F3) return F3; F3 = new Worker(window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
-  function f3Call(msg) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res, rej }); f3().postMessage(Object.assign({ id }, msg)); }); }
+  /* A helper that never answers must not leave a Save or an open waiting: past the time limit (or after an error) it is ended, and a fresh one tries once more on its own, with no helpers of its own. If that fails too, the caller shows the message. */
+  function f3Once(msg, ms) { return new Promise((res, rej) => { const id = ++f3seq; let t = 0; const end = (f) => (x) => { clearTimeout(t); f(x); }; f3wait.set(id, { res: end(res), rej: end(rej) }); f3().postMessage(Object.assign({ id }, msg));
+    if (ms) t = setTimeout(() => { f3wait.delete(id); f3End('it stopped answering'); rej(new Error('it stopped answering')); }, ms); }); }
+  function f3End(why) { if (!F3) return; F3.terminate(); F3 = null; const l = [...f3wait.values()]; f3wait.clear(); for (const p of l) p.rej(new Error('The format 3 helper was ended: ' + why)); }
+  const f3Limit = (b) => window.__f3limit || 20000 + (b && b.size || 0) / 1048576 * 2000;   // 20 s and 2 s more for each MB: about ten times what the taxi table takes
+  async function f3Call(msg) { const lim = f3Limit(msg.blob || msg.file); try { return await f3Once(msg, lim); } catch (e) { if (/not an LFCP|old LFCP format 2|holds no table/.test(e.message)) throw e; console.warn('Format 3 helper: ' + e.message + '; trying once more on one thread'); f3End(e.message); return f3Once(Object.assign({ alone: true }, msg), lim * 3); } }
   async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
-  function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
+  async function toFormat3(r) { const d = await f3Call({ type: 'save', blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); r.f3split = d.split; return d.bytes; }
   async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await saveLfcpRun(download); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
   async function saveLfcpRun(download) {
     askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
