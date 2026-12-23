@@ -67,3 +67,4 @@ vendor/lfcp/1.8.3/LICENSE-JS-modules.txt
 vendor/lfcp/1.8.3/NOTICE-zstd.txt
 vendor/lfcp/1.8.3/PROVENANCE.md
 vendor/lfcp/1.8.3/lfc-pack-format1.js
+vendor/zip-open/1.24.0/zip-open.js
