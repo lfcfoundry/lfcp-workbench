@@ -123,4 +123,4 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - `PREF`: a view that is only filtered gets its Save made ahead 0.4 s later, because a sort usually comes next and threw that work away. `#prefilt=0` = old way.
 - `SVH`: right after a Save the spare helpers and the reading practice start at once (a reopen often comes next). `#svh=0` = off. A new import resets `savedOnce`.
 - Steps 0.35 s apart, whole job before vs after: Chromium (4 helpers, 8 a side) e-commerce 664 vs 527 ms, collisions 597 vs 471, taxi 1191 vs 871; Firefox (6) 737 vs 463, 748 vs 470, 1038 vs 845; WebKitGTK (6) 845 vs 699, 755 vs 682, 1310 vs 1012.
-- Cost: a step at about 2 s can meet the jobs now. Chromium e-commerce first summary 19 vs 34 ms, sort 10 vs 16 (6 a side). Firefox taxi Save 0.35 s after a filter 96 vs 143 (5 a side).
+- Cost: a step at about 2 s can meet the jobs now. Chromium e-commerce first summary 19 vs 34 ms, sort 10 vs 16 (6 a side); taxi sort 15 vs 23 (10 a side). A Save 0.35 s after a filter is level (Firefox taxi 96 vs 143 with 5 a side did not repeat: 203 vs 179 with 10).
