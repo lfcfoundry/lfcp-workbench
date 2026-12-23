@@ -35,6 +35,7 @@ const worker = safe(inline(rd('app/worker.js').replace(/^importScripts\(.*$/m, '
 // helper is started by the page (the rebuild's rbHost route), so no worker needs an address next to itself (a double-clicked file has none).
 const have = (p) => existsSync(join(root, p));
 const LEAF = { 'lfc-pack-format1.js': 'vendor/lfcp/1.8.3/lfc-pack-format1.js', 'save.js': 'rb/save.js', 'parse.js': 'rb/parse.js', 'unpack.js': 'rb/unpack.js', 'pq.js': 'rb/pq.js', 'json.js': 'rb/json.js', 'sqlite.js': 'rb/sqlite.js', 'pqw.js': 'rb/pqw.js', 'zip-open.js': 'vendor/zip-open/1.24.0/zip-open.js' };
+if (have('vendor/parquet-open-0.1.0/parquet-open.js')) LEAF['parquet-open.js'] = 'vendor/parquet-open-0.1.0/parquet-open.js';   // quicker Parquet pages
 for (const n of ['find.js', 'why.js', 'rules.js']) if (have('rb/' + n)) LEAF[n] = 'rb/' + n;   // read on the first search, or the first question about a filtered group
 if (have('rb/memcap.js')) LEAF['memcap.js'] = 'rb/memcap.js';   // small memory maximums on Android
 const CHILD = { 'owner.js': 'rb/owner.js', 'packer.js': 'rb/packer.js', 'jsonw.js': 'rb/jsonw.js', 'sqlitew.js': 'rb/sqlitew.js', 'worker.js': 'rb/worker.js' };
@@ -43,13 +44,13 @@ function rbSrc(file) {
   c = c.replace(/importScripts\('\.\.\/vendor\/lfcp\/' \+ .*?\+ '\/lfc-pack-format1\.js'/g, "importScripts('lfc-pack-format1.js'");   // the test switches that pick another library are not in the public page
   c = c.replace(/fetch\(new URL\('(\w+)\.wasm', self\.location\.href\)\)/g, "__wasm('$1')");
   c = c.replace(/new Worker\(new URL\('jsonw\.js', self\.location\.href\)\)/g, "mkW('jsonw.js')").replace(/new Worker\('packer\.js' \+ location\.hash\)/g, "mkW('packer.js' + location.hash)").replace(/new Worker\('\.\.\/app\/worker\.js'\)/g, "mkW('../app/worker.js', true)");
-  c = c.replace(/importScripts\(new URL\('(?:\.\.\/vendor\/zip-open\/[\d.]+\/)?([\w-]+\.js)', self\.location\.href\)\.href\)/g, "importScripts('$1')");
+  c = c.replace(/importScripts\(new URL\('(?:\.\.\/vendor\/(?:zip-open\/|parquet-open-)[\d.]+\/)?([\w-]+\.js)', self\.location\.href\)\.href\)/g, "importScripts('$1')");
   c = c.replace(/fetch\(new URL\((\/noshm1\/.*?), self\.location\.href\)\)/g, "__wasm(($1).replace('.wasm', ''))");
   if (/fetch\(new URL\(|new URL\('[^)]*self\.location|new Worker\(new URL/.test(c)) throw new Error(file + ' still builds an address from its own location');
   return safe(c);
 }
 // A double-clicked file's workers may not load another script, so each worker's source carries every script it can load, in this order (memcap first: it must run before any memory is made)
-const NEEDS = { 'owner.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'pqw.js', 'zip-open.js', 'find.js', 'why.js', 'rules.js'], 'packer.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js'], 'jsonw.js': ['memcap.js'], 'sqlitew.js': ['memcap.js', 'lfc-pack-format1.js', 'sqlite.js'], 'worker.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'json.js', 'sqlite.js', 'pqw.js', 'zip-open.js', 'why.js', 'rules.js'] };
+const NEEDS = { 'owner.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'pqw.js', 'parquet-open.js', 'zip-open.js', 'find.js', 'why.js', 'rules.js'], 'packer.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js'], 'jsonw.js': ['memcap.js'], 'sqlitew.js': ['memcap.js', 'lfc-pack-format1.js', 'sqlite.js'], 'worker.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'json.js', 'sqlite.js', 'pqw.js', 'zip-open.js', 'why.js', 'rules.js'] };
 const ANDROID = `((/Android/.test((self.navigator||{}).userAgent||'')||/[#,&]wmax/.test(self.location.hash))&&!/nowmax/.test(self.location.hash))`;
 const RB = {}; for (const [n, f] of Object.entries(CHILD)) { RB['rb-' + n] = NEEDS[n].filter((k) => LEAF[k]).map((k) => (k === 'memcap.js' ? 'if' + ANDROID + '{\n' + rbSrc(LEAF[k]) + '\n}' : rbSrc(LEAF[k]))).join('\n;\n') + '\n;\n' + rbSrc(f); }
 const WASM = {}; for (const f of readdirSync(join(root, 'rb'))) if (f.endsWith('.wasm')) WASM[f.slice(0, -5)] = readFileSync(join(root, 'rb', f)).toString('base64');
