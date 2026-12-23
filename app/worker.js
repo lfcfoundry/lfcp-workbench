@@ -515,11 +515,12 @@ async function packColsJob(m) {
           for (let r = 0; r < c.n; r++) ids[ro + r] = remap[x.codes[r]];
           ro += c.n;
         }
-        if (big) { cols[m.headers[k]] = null; throw new Error('dictionary column with more than 65,535 distinct values in a block'); }
+        if (!big) {   // more than 65,535 distinct values cannot be a dictionary column: it is packed as text below
         const bytes = new Uint8Array(tb); let bo = 0; for (const sub of parts) { bytes.set(sub, bo); bo += sub.length; }
         cols[m.headers[k]] = { kind: 'dict', labels: { bytes, start: Uint32Array.from(st), end: Uint32Array.from(en) }, ids };
         dk[m.headers[k]] = { ids: ids.slice(), bytes: bytes.slice(), start: Uint32Array.from(st), end: Uint32Array.from(en) };
         continue;
+        }
       }
       for (const c of ch) { const x = c.cols[k]; if (x.codes) c.cols[k] = expandDict(x, c.n); }   // a mix of dictionary and text chunks: all become text
       if (ch.some((c) => c.cols[k].bytes)) for (const c of ch) { const x = c.cols[k]; if (!x.bytes) c.cols[k] = f64Text(x); }   // a free-format number column that turned to text in this block: its number chunks become their exact text
