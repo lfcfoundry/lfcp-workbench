@@ -75,7 +75,7 @@ const nf=n=>n.toLocaleString('en-US'),mb=n=>n<1e6?Math.max(1,Math.round(n/1e3))+
 const slot=$('#D'),SUM=slot.getAttribute('data-sum');let H,C,N,ord=null,F={},S=null,notes={},BYTES,KEY=null;
 // the page's own parts, kept so that it can write a new copy of itself
 const save=(b,n)=>{const a=el('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4);window.lastBlob=b};
-const build=(raw,sum,title,nt)=>pageBlob({css:$('style').textContent,core:$('#core').textContent,ui:$('#ui').textContent,csp:$('meta[http-equiv]').content},raw,sum,title,nt);
+const build=(raw,sum,title,nt)=>pageBlob({css:$('style').textContent,core:$('#core').textContent,ui:$('#ui').textContent,csp:$('meta[http-equiv]').content},raw,sum,title,nt,slot.getAttribute('data-links'));
 // ---------------- reader side
 async function reader(){const u=fromRaw(slot.textContent);
   if(await check(u)!==SUM){const m=el('main','mk');m.append(el('h1','','This file was changed on the way'),el('p','sub','A mail or web program rewrote it, so the table inside cannot be trusted. Ask for it again inside a zip file.'));document.body.append(m);return}
@@ -83,9 +83,59 @@ async function reader(){const u=fromRaw(slot.textContent);
   if(u[0]===1){const m=el('main','mk lock');m.innerHTML='<h1>This table is locked</h1><p class=sub>Type the password the sender gave you.</p><form><input id=pw type=password autofocus><button class=go>Open</button></form><p class=out id=out></p>';document.body.append(m);
     r=await new Promise(ok=>$('form').onsubmit=async e=>{e.preventDefault();$('#out').textContent='Opening...';try{ok(await openSealed(u,$('#pw').value))}catch{$('#out').textContent='That password does not open it.'}});m.remove()}
   else r=await openSealed(u);
-  KEY=r.key;notes=await openNotes(slot.getAttribute('data-notes'),KEY);H=r.head;N=H.rows;C=await openCols(H,r.body);document.title=H.title;ui();window.openedAt=performance.now()}
+  KEY=r.key;notes=await openNotes(slot.getAttribute('data-notes'),KEY);H=r.head;N=H.rows;C=await openCols(H,r.body);document.title=H.title;ui();window.openedAt=performance.now();if(slot.hasAttribute('data-links'))follow()}
+// ---- links to other pages in the same folder
+// A neighbor page is opened in a hidden, sealed-off frame and only hands over its packed data. This page checks that data against
+// the fingerprint taken when the link was made, so nothing else from the neighbor is used. A locked neighbor's data stays locked
+// until its password is typed here.
+const neighborBytes=file=>new Promise((ok,no)=>{const f=el('iframe','nb');f.setAttribute('sandbox','allow-scripts');f.src=encodeURI(file);
+  const done=()=>{clearInterval(t);clearTimeout(z);removeEventListener('message',on);f.remove()};
+  const on=e=>{if(e.source===f.contentWindow&&e.data&&e.data.lfc instanceof Uint8Array){done();ok(e.data.lfc)}};addEventListener('message',on);
+  const t=setInterval(()=>f.contentWindow&&f.contentWindow.postMessage('lfc-data','*'),50),z=setTimeout(()=>{done();no()},6000);document.body.append(f)});
+const askPw=(file,u)=>new Promise(ok=>{const f=el('form','ln pwf'),i=el('input'),b=el('button','','Open it');i.type='password';i.setAttribute('aria-label','Password for '+file);f.append(el('span','',file+' is locked. Its password: '),i,b);$('section').before(f);
+  f.onsubmit=async e=>{e.preventDefault();try{const r=await openSealed(u,i.value);f.remove();ok(r)}catch{i.value='';i.placeholder='not that one'}}});
+const column=async(name,texts)=>{const r=await packCol(name,texts);r.h.l=r.b.map(x=>x.length);return(await openCols({rows:texts.length,cols:[r.h]},cat(r.b)))[0]};
+const places=t=>{const p=t.indexOf('.');return p<0?0:t.length-p-1};
+let LINKS=[];const note_=[];
+function say(t){let m=$('#ln');if(!m){m=el('p','ln sub');m.id='ln';$('section').before(m)}m.textContent=t}
+function linkify(){const hd=$('#hd').children;for(const l of LINKS){const i=C.findIndex(h=>h.n===l.col&&!h.from);if(i<0)continue;
+  for(const r of $('#rw').children){const d=r.children[i+1];if(!d||d.firstElementChild||!d.textContent)continue;const a=el('a','',d.textContent);a.href=encodeURI(l.file)+'#'+encodeURIComponent(l.key)+'='+encodeURIComponent(d.textContent);d.replaceChildren(a)}}
+  C.forEach((h,i)=>{if(h.from&&hd[i+1])hd[i+1].classList.add('from')})}
+function filterFromAddress(){const at=/^#([^=]+)=(.*)$/.exec(location.hash);if(!at)return;const i=C.findIndex(h=>h.n===decodeURIComponent(at[1]));if(i<0)return;
+  F[i]='='+decodeURIComponent(at[2]);$('#hd').children[i+1].querySelector('input').value=F[i];apply()}
+// on a page that others point at, the side list opens on who has the most: the first total, else the count
+function ranking(){const h=C.find(h=>h.from&&h.name==='total')||C.find(h=>h.from&&h.name==='count');if(!h||h.k!=='n')return;
+  const label=C.find(c=>!c.from&&c.k==='t'&&c.u===N&&!LINKS.some(l=>l.col===c.n))||C[0],v=r=>h.c[r]?h.c[r]-1+h.mn:0,top=Array.from({length:N},(_,r)=>r).sort((a,b)=>v(b)-v(a)).slice(0,14),a=$('#as'),mx=Math.max(1,v(top[0]));
+  window.P=null;a.innerHTML='';a.append(el('h2','','Highest '+h.n));for(const r of top){const b=el('div','bar'),i=el('i');i.style.width=Math.max(0,v(r))/mx*100+'%';b.append(el('span','',cell(label,r)),el('em','',cell(h,r)),i);a.append(b)}}
+function redraw(){for(const q of['header','section','#msg','#ln'])$(q)&&$(q).remove();F={};S=null;ui();if(note_.length)say(note_.join(' '));linkify();new MutationObserver(linkify).observe($('#rw'),{childList:true});ranking();filterFromAddress()}
+async function follow(){
+  try{LINKS=await openNotes(slot.getAttribute('data-links'),KEY)}catch{return}
+  if(!Array.isArray(LINKS)||!LINKS.length)return;
+  filterFromAddress();linkify();new MutationObserver(linkify).observe($('#rw'),{childList:true});
+  const add=[],looked=[],totals=[];
+  for(const l of LINKS){const i=C.findIndex(h=>h.n===l.col&&!h.from);if(i<0)continue;
+    try{say('Looking up '+l.file+'...');const u=await neighborBytes(l.file);
+      if(await check(u)!==l.sum){note_.push(l.file+' has changed since this page was made, so its details are not shown.');continue}
+      const r=u[0]===1?await askPw(l.file,u):await openSealed(u),T=await openCols(r.head,r.body),n=r.head.rows,key=T.find(h=>h.n===l.key);
+      if(l.total){ // the neighbor's rows point at mine: count and add them up
+        const at=new Map();for(let k=0;k<n;k++){const v=cell(key,k);let a=at.get(v);if(!a)at.set(v,a=[]);a.push(k)}
+        const mine=Array.from({length:N},(_,k)=>cell(C[i],k));
+        add.push(Object.assign(await column(l.name+' count',mine.map(v=>String((at.get(v)||[]).length))),{name:'count'}));
+        for(const c of l.total){const src=T.find(h=>h.n===c);if(!src||src.k!=='n')continue;const m=10**src.d;
+          add.push(Object.assign(await column(c+' in '+l.name,mine.map(v=>{let t=0;for(const k of at.get(v)||[])if(src.c[k])t+=src.c[k]-1+src.mn;return(t/m).toFixed(src.d)})),{name:'total'}))}
+        totals.push(l.file)
+      }else{ // my rows point at the neighbor's: look up its columns
+        const row=new Map();for(let k=0;k<n;k++)row.set(cell(key,k),k);
+        for(const c of l.show){const src=T.find(h=>h.n===c);if(!src)continue;
+          add.push(await column(C.some(h=>h.n===c)?l.name+' '+c:c,Array.from({length:N},(_,k)=>{const j=row.get(cell(C[i],k));return j===undefined?'':cell(src,j)})))}
+        looked.push(l.file)}
+    }catch{note_.push(l.file+' was not found in this folder. Put it next to this page to see its details.')}}
+  if(add.length){for(const h of add){h.from=true;C.push(h)}
+    note_.unshift('Shaded columns '+[looked.length&&'are looked up in '+looked.join(' and '),totals.length&&(looked.length?'and ':'')+'add up '+totals.join(' and ')].filter(Boolean).join(' ')+'. Tap a blue value to open its rows there.')}
+  if(add.length)redraw();else if(note_.length)say(note_.join(' '));else $('#ln')&&$('#ln').remove();window.linkedAt=performance.now()}
+
 const RH=30;
-function ui(){const b=document.body;b.className='rd';b.innerHTML+='<header><div><h1></h1><p class=sub id=sb></p></div><nav><button id=ins>What is inside</button><button id=cs>Save as CSV</button><button id=sv class=go>Save with notes</button></nav></header><p id=msg></p><section><div id=g tabindex=0><div id=hd></div><div id=sp></div><div id=rw></div></div><aside id=as></aside></section>';
+function ui(){const b=document.body;b.className='rd';b.insertAdjacentHTML('beforeend','<header><div><h1></h1><p class=sub id=sb></p></div><nav><button id=ins>What is inside</button><button id=cs>Save as CSV</button><button id=sv class=go>Save with notes</button></nav></header><p id=msg></p><section><div id=g tabindex=0><div id=hd></div><div id=sp></div><div id=rw></div></div><aside id=as></aside></section>');
   $('h1').textContent=H.title;$('#msg').textContent=H.note||'';if(!H.note)$('#msg').remove();
   const W=C.map(h=>Math.max(110,Math.min(260,30+8.2*Math.max(h.n.length,h.k==='t'?avg(h):6))));window.W=W;const hd=$('#hd');hd.style.width=$('#sp').style.width=$('#rw').style.width=W.reduce((a,b)=>a+b,40)+'px';
   hd.append(el('div','nt'));C.forEach((h,i)=>{const d=el('div','h'+(h.k==='n'?' num':''));d.style.width=W[i]+'px';const t=el('button','',h.n);t.title='Sort by '+h.n;t.onclick=()=>{S=S&&S.i===i?(S.d>0?{i,d:-1}:null):{i,d:1};panel(i);apply()};const f=el('input');f.placeholder=h.k==='n'?'>5':'find';f.setAttribute('aria-label','Filter '+h.n);let q;f.oninput=()=>{clearTimeout(q);q=setTimeout(()=>{f.value?F[i]=f.value:delete F[i];apply()},120)};d.append(t,f);hd.append(d)});
@@ -112,8 +162,10 @@ function panel(i){window.P=i;const h=C[i],n=len(),a=$('#as');a.innerHTML='';a.ap
   if(h.k==='t'){const k=new Uint32Array(h.words.length);for(let r=0;r<n;r++)k[h.c[at(r)]]++;const o=[];for(let j=0;j<k.length;j++)if(k[j])o.push(j);o.sort((x,y)=>k[y]-k[x]);a.append(el('p','sub',nf(o.length)+' different values'));o.slice(0,14).forEach(j=>bars.push([h.words[j]||'(empty)',k[j],'='+h.words[j]]))}
   else{let s=0,m=0,lo=Infinity,hi=-Infinity;for(let r=0;r<n;r++){const x=h.c[at(r)];if(x){s+=x;m++;if(x<lo)lo=x;if(x>hi)hi=x}}const v=x=>((x-1+h.mn)/10**h.d);const d=el('dl');[['Total',m?(s-m+h.mn*m)/10**h.d:0],['Average',m?(s/m-1+h.mn)/10**h.d:0],['Smallest',m?v(lo):0],['Largest',m?v(hi):0],['Empty',n-m]].forEach(([k,x])=>d.append(el('dt','',k),el('dd','',x.toLocaleString('en-US',{maximumFractionDigits:2}))));a.append(d)}
   const mx=Math.max(1,...bars.map(b=>b[1]));bars.forEach(([l,c,f])=>{const b=el('button','bar');const s=el('i');s.style.width=c/mx*100+'%';b.append(el('span','',l),el('em','',nf(c)),s);b.title='Show only these rows';b.onclick=()=>{const inp=$('#hd').children[i+1].querySelector('input');if(F[i]===f){delete F[i];inp.value=''}else{F[i]=f;inp.value=f}apply()};a.append(b)})}
-function inside(){window.P=null;const a=$('#as');a.innerHTML='';a.append(el('h2','','What is inside this file'));const l=H.left||{};a.append(el('p','','Exactly '+nf(N)+' rows and '+C.length+' columns, listed below. Nothing is hidden.'),el('p','',l.c||l.r?'The sender left out '+[l.c&&nf(l.c)+' column'+(l.c>1?'s':''),l.r&&nf(l.r)+' rows'].filter(Boolean).join(' and ')+'. They are not in this file.':'The sender left nothing out.'),el('p','sub','This page cannot connect to anything: its own rules block every network request. Data check '+SUM.slice(0,8)+' passed.'));C.forEach(h=>{const d=el('div','n1');d.append(el('b','',h.n),el('span','',h.k==='n'?'numbers':nf(h.u)+' different texts'));a.append(d)})}
-(document.characterSet!=='windows-1252'?Promise.reject(Error('a web program changed how this file is read. Save it and open it from your computer.')):reader()).catch(e=>{document.body.append(el('p','out','Could not open: '+e.message));console.error(e)});
+function inside(){window.P=null;const a=$('#as');a.innerHTML='';a.append(el('h2','','What is inside this file'));const l=H.left||{};a.append(el('p','','Exactly '+nf(N)+' rows and '+C.filter(h=>!h.from).length+' columns are in this file, listed below. Nothing is hidden.'),el('p','',l.c||l.r?'The sender left out '+[l.c&&nf(l.c)+' column'+(l.c>1?'s':''),l.r&&nf(l.r)+' rows'].filter(Boolean).join(' and ')+'. They are not in this file.':'The sender left nothing out.'),el('p','sub','This page cannot connect to anything: its own rules block every network request. Data check '+SUM.slice(0,8)+' passed.'));C.filter(h=>!h.from).forEach(h=>{const d=el('div','n1');d.append(el('b','',h.n),el('span','',h.k==='n'?'numbers':nf(h.u)+' different texts'));a.append(d)})}
+if(window.parent!==window&&slot.hasAttribute('data-links')){ // a linked page shown inside another one: hand over the packed data and nothing else
+  addEventListener('message',e=>{if(e.data==='lfc-data'&&e.source===window.parent)e.source.postMessage({lfc:fromRaw(slot.textContent)},'*')});
+}else(document.characterSet!=='windows-1252'?Promise.reject(Error('a web program changed how this file is read. Save it and open it from your computer.')):reader()).catch(e=>{document.body.append(el('p','out','Could not open: '+e.message));console.error(e)});
 };
 const PAGE_CSS = `:root{color-scheme:light dark;--bg:#fbfaf7;--ink:#1d2327;--mut:#5b6670;--line:#dcdad3;--pan:#fff;--ac:#0b5f73;--acs:#d5e8ec;--alt:#f4f2ec;--w:#8a3b00}
 @media(prefers-color-scheme:dark){:root{--bg:#14181b;--ink:#e9ecee;--mut:#a3adb5;--line:#343b41;--pan:#1c2226;--ac:#7cc8da;--acs:#1f434c;--alt:#191e22;--w:#ffb37a}}
@@ -126,17 +178,19 @@ button{background:var(--pan);border:1px solid var(--line);border-radius:7px;padd
 .rd{height:100dvh;display:flex;flex-direction:column}.rd header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px}nav{display:flex;gap:8px;flex-wrap:wrap}#msg{margin:0 18px 12px;padding:9px 13px;background:var(--acs);border-radius:8px}
 section{flex:1;min-height:0;display:grid;grid-template-columns:1fr 300px;border-top:1px solid var(--line)}#g{overflow:auto;position:relative;background:var(--pan)}#hd{position:sticky;top:0;z-index:2;display:flex;background:var(--bg);border-bottom:1px solid var(--line)}.h{padding:6px;flex:none}.h button{display:block;width:100%;text-align:left;background:none;border:0;padding:3px 4px;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.h.num button{text-align:right}.h[data-s=up] button::after{content:" \\2191"}.h[data-s=down] button::after{content:" \\2193"}.h input{width:100%;padding:3px 7px;font-size:13px}
 #rw{position:absolute;top:auto;left:0}#rw .r{position:absolute;left:0;height:30px;display:flex;width:100%;font-size:14px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}.r.o{background:var(--alt)}.r.has{background:var(--acs)}.r>div{padding:4px 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none}.num{text-align:right}.nt{width:40px;flex:none;border:0;background:none;padding:0;color:var(--ac)}#sp{position:absolute;pointer-events:none;top:0}
-aside{border-left:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:7px}.bar{position:relative;display:flex;justify-content:space-between;gap:10px;padding:5px 9px;text-align:left;overflow:hidden;border-color:transparent;border-radius:5px;flex:none}.bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar span,.bar em{position:relative;z-index:1;font-style:normal;font-size:14px}.bar em{font-variant-numeric:tabular-nums}.bar i{position:absolute;inset:0 auto 0 0;background:var(--acs)}dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}dd{text-align:right;font-variant-numeric:tabular-nums}dt{color:var(--mut)}textarea{min-height:110px;border:1px solid var(--line);background:var(--pan);border-radius:7px;padding:9px}.n1{border-top:1px solid var(--line);padding:7px 0;font-size:14px}.n1 b,.n1 span{display:block;overflow-wrap:anywhere}.n1 span{color:var(--mut)}
+aside{border-left:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:7px}.bar{position:relative;display:flex;justify-content:space-between;gap:10px;padding:5px 9px;text-align:left;overflow:hidden;border-color:transparent;border-radius:5px;flex:none}.bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar span,.bar em{position:relative;z-index:1;font-style:normal;font-size:14px}.bar em{font-variant-numeric:tabular-nums}.bar i{position:absolute;inset:0 auto 0 0;background:var(--acs)}dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}a{color:var(--ac)}.ln{margin:0 18px 10px}.pwf{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.nb{display:none}.from{background:var(--acs)}dd{text-align:right;font-variant-numeric:tabular-nums}dt{color:var(--mut)}textarea{min-height:110px;border:1px solid var(--line);background:var(--pan);border-radius:7px;padding:9px}.n1{border-top:1px solid var(--line);padding:7px 0;font-size:14px}.n1 b,.n1 span{display:block;overflow-wrap:anywhere}.n1 span{color:var(--mut)}
 @media(max-width:760px){section{grid-template-columns:1fr;grid-template-rows:1fr 38%}aside{border-left:0;border-top:1px solid var(--line)}.rd header{padding:10px 12px}nav button{padding:7px 10px;font-size:14px}}
 `;
 const slug=t=>(t||'table').replace(/[^\w-]+/g,'-').slice(0,60);
 // one file: the data as raw bytes, then the two scripts. nt is the notes text (locked pages: already locked)
-function pageBlob(k,raw,sum,title,nt){const x=String.fromCharCode(60),esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';').replace(/[^\x20-\x7e]/gu,c=>'&#'+c.codePointAt(0)+';');
-  const top=x+'!doctype html>'+x+'html lang=en>'+x+'meta charset=windows-1252>'+x+'meta http-equiv=Content-Security-Policy content="'+k.csp+'">'+x+'meta name=viewport content="width=device-width,initial-scale=1">'+x+'title>'+esc(title)+x+'/title>'+x+'style>'+k.css+x+'/style>'+x+'body>'+x+'script type=text/plain id=D data-sum="'+sum+'" data-notes="'+esc(nt)+'">';
+function pageBlob(k,raw,sum,title,nt,links){const x=String.fromCharCode(60),esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';').replace(/[^\x20-\x7e]/gu,c=>'&#'+c.codePointAt(0)+';');
+  const top=x+'!doctype html>'+x+'html lang=en>'+x+'meta charset=windows-1252>'+x+'meta http-equiv=Content-Security-Policy content="'+k.csp+'">'+x+'meta name=viewport content="width=device-width,initial-scale=1">'+x+'title>'+esc(title)+x+'/title>'+x+'style>'+k.css+x+'/style>'+x+'body>'+x+'script type=text/plain id=D data-sum="'+sum+'" data-notes="'+esc(nt)+(links?'" data-links="'+esc(links):'')+'">';
   return new Blob([top,raw,x+'/script>'+x+'script id=core>'+k.core+x+'/script>'+x+'script id=ui>'+k.ui+x+'/script>'],{type:'text/html'})}
 // ---- maker: runs in the Workbench page
 const WORK = function () {
   let T = null;
+  // what linking needs to know about each column that goes in
+  const factsOf = (keep) => { return keep.map((i) => { const a = T.cols[i], v = new Set(a); const empty = v.delete(''); return { n: T.names[i], values: v.size <= 300000 ? [...v] : [], unique: !empty && v.size === a.length, number: a.some((x) => x !== '') && a.every((x) => x === '' || /^-?\d+(\.\d+)?$/.test(x)) }; }); };
   onmessage = async (e) => {
     const m = e.data;
     try {
@@ -147,7 +201,7 @@ const WORK = function () {
           for (let k = 0; k < L; k++) { const x = a[k]; if (!x) continue; f++; s.add(x); if (/^[^@\s]+@[^@\s]+\.\w+$/.test(x)) em++; else if (/^\+?[\d ()-]{9,17}$/.test(x) && /[ ()-]/.test(x) && !/^\d{4}-\d\d-\d\d/.test(x)) ph++; }
           const n = T.names[i]; let warn = '';
           if (f && em > f * .5) warn = 'looks like e-mail addresses'; else if (f && ph > f * .5) warn = 'looks like phone numbers';
-          else if (/(^|_|\b)(ssn|passport|birth|dob|salary|password|first.?name|last.?name|surname|customer.?id|address)/i.test(n)) warn = 'the name suggests personal data';
+          else if (/(^|_|\b)(ssn|passport|birth|dob|salary|password|first.?name|last.?name|surname|address)/i.test(n)) warn = 'the name suggests personal data';
           return { n, ex: [...s].slice(0, 3), warn };
         });
         postMessage({ rows: T.cols[0] ? T.cols[0].length : 0, cols });
@@ -155,7 +209,12 @@ const WORK = function () {
         let u = await packTable(m.keep.map((i) => T.names[i]), m.keep.map((i) => T.cols[i]), { title: m.title, note: m.note, made: m.made, left: { c: T.names.length - m.keep.length, r: m.leftRows } });
         if (m.pw) { const o = await openSealed(u); u = await seal({}, o.head, o.body, m.pw); }
         const raw = toRaw(u);
-        postMessage({ raw, sum: await check(u) }, [raw.buffer]);
+        // what linking needs to know about each column that went in
+        postMessage({ raw, sum: await check(u), facts: factsOf(m.keep) }, [raw.buffer]);
+      } else if (m.do === 'facts') { postMessage({ facts: factsOf(m.keep) });
+      } else if (m.do === 'links') { // a locked page keeps its links locked too
+        const u = fromRaw(m.raw); let key = null; if (m.pw) key = await keyOf(m.pw, u.subarray(1, 17));
+        postMessage({ text: await sealNotes(m.links, key) });
       }
     } catch (x) { postMessage({ err: String((x && x.message) || x) }); }
   };
@@ -163,10 +222,42 @@ const WORK = function () {
 const body = (f) => { const s = String(f).replace(/\r/g, ''); return s.slice(s.indexOf('{') + 1, s.lastIndexOf('}')); };
 const nf = (n) => n.toLocaleString('en-US'), mb = (n) => (n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : (n / 1e6).toFixed(1) + ' MB');
 const sha = async (s) => "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))))) + "'";
-async function kit() {
+// pages made since the Workbench was opened: the next one can be linked to them
+const SET = [];
+const plain = (n) => n.toLowerCase().replace(/[^a-z0-9]/g, '');
+const idName = (n) => /(id|code|key|no|number)$/.test(plain(n));
+const stem = (file) => plain(file.replace(/\.html$/, '')).replace(/s$/, '');
+const matches = (a, b) => { const x = plain(a.n), y = plain(b.n); return x === y; };
+// which columns of the new table point at (or are pointed at by) a column of an earlier page
+function suggest(cols, rowsOf, page) {
+  const found = [];
+  for (const a of cols) for (const b of page.facts) {
+    const named = matches(a, b) || (plain(b.n) === 'id' && plain(a.n) === stem(page.file) + 'id') || (plain(a.n) === 'id' && plain(b.n) === stem(rowsOf) + 'id');
+    if (!named || (!a.unique && !b.unique)) continue;
+    const target = b.unique ? b : a, source = b.unique ? a : b, have = new Set(target.values);
+    const hit = source.values.reduce((n, v) => n + have.has(v), 0);
+    if (source.values.length && hit >= source.values.length * 0.5) found.push({ mine: a.n, theirs: b.n, toTheirs: b.unique, hit, of: source.values.length, file: page.file });
+  }
+  return found.slice(0, 1);
+}
+const sumColumns = (facts, skip) => facts.filter((f) => f.number && f.n !== skip && !idName(f.n) && /total|amount|sum|value|revenue|sales|cost|paid|qty|quantity|count/i.test(f.n)).slice(0, 2).map((f) => f.n);
+// one zip, stored as it is (the pages are already packed)
+function zip(files) {
+  const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const parts = [], dir = []; let at = 0, dirLen = 0;
+  for (const [name, data] of files) {
+    let c = ~0; for (let i = 0; i < data.length; i++) c = CRC[(c ^ data[i]) & 255] ^ (c >>> 8); c = ~c >>> 0;
+    const nm = new TextEncoder().encode(name), h = (sig, len, extra) => { const v = new DataView(new ArrayBuffer(len)); v.setUint32(0, sig, true); let o = extra; v.setUint16(o, 20, true); v.setUint16(o + 2, 0x800, true); v.setUint32(o + 6, 0x5b970000, true); v.setUint32(o + 10, c, true); v.setUint32(o + 14, data.length, true); v.setUint32(o + 18, data.length, true); v.setUint16(o + 22, nm.length, true); return v; };
+    const local = h(0x04034b50, 30, 4), central = h(0x02014b50, 46, 6); central.setUint16(4, 20, true); central.setUint32(42, at, true);
+    parts.push(local.buffer, nm, data); dir.push(central.buffer, nm); at += 30 + nm.length + data.length; dirLen += 46 + nm.length;
+  }
+  const end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, dirLen, true); end.setUint32(16, at, true);
+  return new Blob([...parts, ...dir, end.buffer], { type: 'application/zip' });
+}
+async function kit(linked) {
   // the saved page needs slug and pageBlob too: it writes copies of itself
   const k = { core: body(CORE), ui: 'const slug=' + String(slug).replace(/\r/g, '') + ';\n' + String(pageBlob).replace(/\r/g, '') + '\n' + body(READER), css: PAGE_CSS };
-  k.csp = "default-src 'none'; script-src " + await sha(k.core) + ' ' + await sha(k.ui) + '; style-src ' + await sha(k.css) + "; base-uri 'none'; form-action 'none'";
+  k.csp = "default-src 'none'; script-src " + await sha(k.core) + ' ' + await sha(k.ui) + '; style-src ' + await sha(k.css) + (linked ? "; frame-src 'self' file:" : '') + "; base-uri 'none'; form-action 'none'";
   return k;
 }
 const MAX_CSV = 500e6;   // above this the text of one table does not fit comfortably in a tab
@@ -175,7 +266,7 @@ function open(ctx) {
   d.innerHTML = '<h2>Save as web page</h2><p class="hint">One file that opens by itself in any browser. No program, account or internet needed.</p>' +
     '<p class="pgst" role="status"></p><div class="pgcols"></div>' +
     '<div class="pgopt"><label>Title<input class="pgti"></label><label>Message to the reader<input class="pgno" placeholder="optional"></label><label>Password<input class="pgpw" placeholder="optional: locks the file" autocomplete="off"></label></div>' +
-    '<div class="pgbtn"><button class="pggo" disabled>Make the page</button> <button class="pgx">Close</button></div>';
+    '<div class="pglinks"></div><div class="pgbtn"><button class="pggo" disabled>Make the page</button> <button class="pgx">Close</button></div>';
   document.body.appendChild(d); const q = (s) => d.querySelector(s), st = q('.pgst');
   let w = null, info = null, url = null;
   const close = () => { if (w) w.terminate(); if (url) URL.revokeObjectURL(url); d.remove(); };
@@ -199,8 +290,23 @@ function open(ctx) {
     });
     const out = ctx.total - info.rows;
     say(nf(info.rows) + ' rows go in' + (out > 0 ? ', ' + nf(out) + ' filtered out stay behind' : '') + '. A column you untick is not in the file at all.');
+    showLinks();
+    q('.pgcols').addEventListener('change', () => showLinks());
     q('.pggo').disabled = false;
   })().catch((e) => say(e.message, true));
+  // links to pages made earlier: suggested from matching column names and values, each one ticked until you untick it
+  let offers = [];
+  async function showLinks() {
+    const box = q('.pglinks'); if (!SET.some((x) => x.source !== ctx.name)) return;
+    const keep = [...d.querySelectorAll('.pgcols input:checked')].map((b) => +b.value);
+    const p = await ask({ do: 'facts', keep });
+    const file = slug(q('.pgti').value || 'table') + '.html';
+    offers = SET.filter((page) => page.source !== ctx.name).flatMap((page) => suggest(p.facts, file, page).map((o) => ({ ...o, page })));
+    box.innerHTML = '';
+    const h = document.createElement('p'); h.textContent = offers.length ? 'Link with pages you made earlier:' : 'No matching column in the pages you made earlier, so this page stands alone.'; box.append(h);
+    offers.forEach((o, i) => { const l = document.createElement('label'), c = document.createElement('input'), t = document.createElement('span'); c.type = 'checkbox'; c.checked = true; c.value = i;
+      t.textContent = o.mine + ' matches ' + o.theirs + ' in ' + o.page.file + ' (' + nf(o.hit) + ' of ' + nf(o.of) + ' values found)'; l.append(c, t); box.append(l); });
+  }
   q('.pggo').onclick = async () => {
     const keep = [...d.querySelectorAll('.pgcols input:checked')].map((b) => +b.value), title = q('.pgti').value.trim() || 'Table', pw = q('.pgpw').value;
     if (!keep.length) return say('Tick at least one column.', true);
@@ -208,10 +314,33 @@ function open(ctx) {
     try {
       const t0 = performance.now();
       const p = await ask({ do: 'pack', keep, title, note: q('.pgno').value, pw, leftRows: Math.max(0, ctx.total - info.rows), made: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) });
-      const b = pageBlob(await kit(), p.raw, p.sum, pw ? 'Locked table' : title, '{}'), name = (pw ? 'locked-table' : slug(title)) + '.html';
-      window.__lastPage = { blob: b, ms: Math.round(performance.now() - t0), size: b.size, name };
+      let file = slug(title) + '.html'; if (pw) file = 'locked-table.html';
+      // the same table saved again takes the place of its earlier page
+      const again = SET.findIndex((x) => x.source === ctx.name);
+      if (again >= 0) { const [old] = SET.splice(again, 1); for (const x of SET) x.links = x.links.filter((l) => l.file !== old.file); }
+      for (let k = 2; SET.some((x) => x.file === file); k++) file = file.replace(/(-\d+)?\.html$/, '-' + k + '.html');
+      const me = { source: ctx.name, file, title: pw ? 'Locked table' : title, raw: p.raw, sum: p.sum, pw, facts: p.facts, links: [] };
+      const picked = [...d.querySelectorAll('.pglinks input:checked')].map((c) => offers[+c.value]);
+      for (const o of picked) {
+        const them = o.page, pointer = o.toTheirs ? me : them, target = o.toTheirs ? them : me, col = o.toTheirs ? o.mine : o.theirs, key = o.toTheirs ? o.theirs : o.mine;
+        const name = (x) => x.file.replace(/\.html$/, '');
+        const show = target.facts.filter((f) => f.n !== key).slice(0, 3).map((f) => f.n);
+        pointer.links.push({ file: target.file, sum: target.sum, name: name(target), col, key, show });
+        target.links.push({ file: pointer.file, sum: pointer.sum, name: name(pointer), col: key, key: col, total: sumColumns(pointer.facts, col) });
+      }
+      SET.push(me);
+      const linked = SET.filter((x) => x.links.length), inSet = me.links.length > 0, pages = inSet ? linked : [me];
+      let b, name = me.file;
+      const files = [];
+      for (const x of pages) {
+        const text = x.links.length ? (await ask({ do: 'links', links: x.links, raw: new TextDecoder('windows-1252').decode(x.raw), pw: x.pw })).text : '';
+        b = pageBlob(await kit(!!text), x.raw, x.sum, x.title, '{}', text); files.push([x.file, b]);
+      }
+      if (inSet) { b = zip(await Promise.all(files.map(async ([n, f]) => [n, new Uint8Array(await f.arrayBuffer())]))); name = 'linked-pages.zip'; }
+      window.__lastPage = { blob: b, ms: Math.round(performance.now() - t0), size: b.size, name, pages: files.map((f) => f[0]) };
       save(b, name);
-      say('Saved ' + name + ': ' + mb(b.size) + ' (the same rows as CSV: ' + mb(info.csv) + ').' + (pw ? ' Send the password separately.' : ''));
+      say(inSet ? 'Saved ' + name + ' with ' + files.map((f) => f[0]).join(', ') + ' (' + mb(b.size) + '). Unzip them into one folder, then open any of them.' + (pages.some((x) => x.pw) ? ' Send passwords separately.' : '')
+        : 'Saved ' + name + ': ' + mb(b.size) + ' (the same rows as CSV: ' + mb(info.csv) + ').' + (pw ? ' Send the password separately.' : '') + ' Save another table as a web page to link the two.');
     } catch (e) { say(e.message, true); }
     q('.pggo').disabled = false;
   };
