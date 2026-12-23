@@ -121,7 +121,7 @@
     const CW = colWidth(), nc = G.cols.length, c0 = Math.max(0, Math.floor(sc.scrollLeft / CW) - 1), c1 = Math.min(nc, Math.ceil((sc.scrollLeft + sc.clientWidth) / CW) + 1); G.c0 = c0; G.c1 = c1;
     $('gridspace').style.width = (nc * CW) + 'px';
     host.style.setProperty('--pad', (c0 * CW) + 'px'); const pad = '', cls = G.cols.map((c) => (c.type === 'integer' || c.type === 'number' ? 'gc num' : 'gc'));
-    let h = ''; for (const r of G.rows) { h += '<div class="gr">' + pad; for (let i = c0; i < c1; i++) h += '<div class="' + cls[i] + '">' + esc(r[i]) + '</div>'; h += '</div>'; } host.innerHTML = h;
+    let h = ''; for (const r of G.rows) { h += '<div class="gr">' + pad; for (let i = c0; i < c1; i++) h += '<div class="' + cls[i] + '">' + (G.mark ? G.mark(r[i], G.cols[i].name) : esc(r[i])) + '</div>'; h += '</div>'; } host.innerHTML = h;
     return first;
   }
   // Wide tables (more than 24 columns): a page asks only for the columns in view and 8 more each side (an engine that ignores this sends them all); scrolling sideways past them reads the page again
@@ -136,14 +136,14 @@
   }
   function previewOpen(m) {
     Object.assign(G, { preview: true, cols: m.columns, filters: {}, sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
-    fillTools(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
+    fillTools(); findReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
   function previewGrow(m) {
     const was = scaled(); G.count = G.total = m.total; $('gridspace').style.height = spaceHeight() + 'px'; gridInfo();
     if (G.rows.length < WINDOW || scaled() !== was) { G.start = -1; loadWindow(); }
   }
   async function finishPreview(m) {   // the file is read: the same grid, now with all rows, sort and filter; the place in the list is kept
-    G.preview = false; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 });
+    G.preview = false; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 }); $('findq').disabled = false;
     fillTools(); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; gridInfo(); status('Ready to use. Storing a copy in this browser…'); await loadWindow();
   }
   function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); }
@@ -174,7 +174,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -213,7 +213,7 @@
     $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option>' + f + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
   };
   // What sets the filtered rows apart from all others (rebuild engine only: rb/why.js; the panel is app/why-ui.js, read on the first tap)
-  const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
+  const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => (k === '\u0001find') ? (G.filters[k].col == null ? 'any column' : G.filters[k].col) + ' has \u201c' + G.filters[k].q + '\u201d' : k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
   function whyShow() { const on = /[?&]engine=rebuild/.test(location.search) && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
   let whyJs = null; async function whyRun() {
     const b = $('whygo'), t = whyText(), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('whymsg').textContent = 'Comparing…'; }, 150);
@@ -223,6 +223,10 @@
     } finally { clearTimeout(slow); b.disabled = false; if ($('whymsg').textContent === 'Comparing…') $('whymsg').textContent = ''; }
   }
   $('whygo').addEventListener('click', whyRun);
+  // One search over every column (rebuild engine: rb/find.js; the list under the box is app/find-ui.js, read when the box is first tapped)
+  let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
+  $('findq').addEventListener('focus', () => findUi().then((u) => u.focus()).catch((e) => status(e.message, true))); $('findq').addEventListener('input', () => findUi().then((u) => u.input()).catch(() => {}));
+  const findReset = () => { G.mark = null; $('find').hidden = !/[?&]engine=rebuild/.test(location.search); $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
   async function addColumn(src, fn, name) {
     const r = await call({ type: 'derive', source: src, fn, name });
     if (r.type === 'error') { status(r.message, true); return r; }

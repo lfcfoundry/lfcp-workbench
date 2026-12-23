@@ -189,7 +189,7 @@ function topMerge(per, dir, T) {   /* the first T of several shards' first-T lis
   const sg = dir === 'desc' ? -1 : 1, K = [], S = [], R = []; let n = 0; for (const p of per.values()) { n = p.n; for (let i = 0; i < p.K.length; i++) { K.push(p.K[i]); S.push(p.S[i]); R.push(p.R[i]); } }
   const ix = Array.from(K, (_, i) => i).sort((a, b) => { const x = K[a], y = K[b], ex = x !== x, ey = y !== y; if (ex !== ey) return ex ? 1 : -1; if (!ex && x !== y) return sg > 0 ? x - y : y - x; return S[a] - S[b] || R[a] - R[b]; }).slice(0, T);
   return { K: Float64Array.from(ix, (i) => K[i]), S: Int32Array.from(ix, (i) => S[i]), R: Int32Array.from(ix, (i) => R[i]), text: null, top: T, n }; }
-const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why']);
+const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find']);
 function pgCells(part, m) {   /* (Dec 17) the cells of this helper's first m.pg sorted rows, sent with the sorted list (the first page then needs no second ask); a row whose cells are not in memory yet is left out (null) and asked for as before */
   if (!m.pg || !part || !part.S || !headers) return; const k = Math.min(m.pg, part.S.length), ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length, out = new Array(k);
   for (let i = 0; i < k; i++) { const sh = shards.get(part.S[i]), r = part.R[i]; if (!sh || sh.cold) { out[i] = null; continue; } let ok = true;   /* a packed (cold) shard unpacks a whole column per cell read here: left to the rows ask */ if (sh.lz) for (let c = ca; c < cb && c < sh.plan.length; c++) if (sh.cols[c] === undefined) { ok = false; break; } if (!ok) { out[i] = null; continue; }
@@ -245,13 +245,13 @@ function zoneVerdict(sh, filters) {
     if (!(z.count === sh.n && (op === 'gt' ? lo > v : op === 'gte' ? lo >= v : op === 'lt' ? hi < v : hi <= v))) all = false; }
   return all ? 1 : -1; }
 async function ensureFor(m) {   // the columns (and shards) a request reads
-  if (!anyLazy()) return; const all = [...shards.keys()], ci = (n) => headers.indexOf(n), fc = (f) => (f || []).map((x) => x[0]);
+  if (!anyLazy()) return; const all = [...shards.keys()], ci = (n) => headers.indexOf(n), fc = (f) => (f || []).flatMap((x) => (x[0] < 0 ? all0() : x[0])), all0 = () => allCols();
   if (m.op === 'filter') return ensure(all.filter((id) => zoneVerdict(shards.get(id), m.filters) < 0), fc(m.filters));
   if (m.op === 'group') return ensure(all, [ci(m.key), m.key2 != null ? ci(m.key2) : -1, ...m.aggs.map((a) => (a.col != null ? ci(a.col) : -1)), ...fc(m.filters)]);
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
-  if (m.op === 'pqwarm') return; if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
+  if (m.op === 'pqwarm') return; if (m.op === 'find') return ensure(all, m.cols.filter((c) => !plan[c] || findCan(c, m.q)).concat(fc(m.filters))); if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
   if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
   if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
 }
@@ -768,6 +768,7 @@ function fixedTest(raw, c, f) {
   const t = canon(f.value); return t === null ? { op: f.op === 'eq' ? 'none' : 'all' } : { op: f.op, value: t };
 }
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
+  if (f.op === 'find') { const x = findMask(sh.id, c, f); for (let r = 0; r < mask.length; r++) mask[r] &= x[r]; return; }
   const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
   if (exactTest(raw, c, f)) { if (rk !== 'dict') { textMask(raw.cols[c], n, f, mask); return; } }   /* labels: the label test below reads the same text */
   else { f = fixedTest(raw, c, f); if (f.op === 'none') { mask.fill(0, 0, n); return; } if (f.op === 'all') return;
@@ -798,7 +799,7 @@ const WFILT = !/nowfilt/.test((self.location && self.location.hash) || '') && ty
 const filtWasm = () => { if (!FX) { try { FX = SHM1 ? shmWrap(new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(FILT64S), (ch) => ch.charCodeAt(0))), { env: { memory: SHM1 } }).exports) : new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(FILT64), (ch) => ch.charCodeAt(0))), {}).exports; } catch (e) { FX = false; } } return FX; };
 const WOP = { gt: 0, gte: 1, lt: 2, lte: 3, eq: 4, ne: 5 };
 function wCmp(sh, c, f) {   // [kind, column, op, value] when rb/filt.c gives the same answer as maskFor for this test, else null (the same choices, in the same order)
-  const raw = shards.get(sh.id), rk = raw.kind[c];
+  if (f.op === 'find') return null; const raw = shards.get(sh.id), rk = raw.kind[c];
   if (exactTest(raw, c, f) || (CMASK && coldRef(sh.id, c))) return null; f = fixedTest(raw, c, f); if (f.op === 'none' || f.op === 'all') return null;
   if (rk === 'whole') { const x = raw.cols[c]; let op, val; if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; } else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); } else op = null;
     if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val]; }
@@ -1569,10 +1570,10 @@ let FULLC = null, FULLP = null;   /* (Dec 12) after a quick first-rows sort pick
 let FULLROWS = false; function fullPre(col, dir) { FULLC = null; FULLROWS = false; if (/nofullc/.test(location.hash)) return; const tok = {}, t0 = performance.now(); FULLP = tok; const go = () => { if (FULLP !== tok) return; if (opQ.length || opRun || (!FULLROWS && performance.now() - t0 < 40)) return setTimeout(go, 4);   /* the first page's rows go first */ SORTUQ = null; const part = sortPart(col, dir); if (SORTUQ) { part.uq = SORTUQ; SORTUQ = null; } if (FULLP === tok) FULLC = { col, dir, part }; }; setTimeout(go, 4); }
 async function runOp(m) {
   if (!TOPSAFE.has(m.op)) TOPC.clear(); if (m.op === 'filter' || !TOPSAFE.has(m.op)) TPJ = null;
-  if (m.op !== 'rows' && m.op !== 'mem' && m.op !== 'why' && !(m.op === 'sort' && !m.top)) { FULLC = null; FULLP = null; } if (m.op === 'rows') FULLROWS = true;
+  if (m.op !== 'rows' && m.op !== 'mem' && m.op !== 'find' && m.op !== 'why' && !(m.op === 'sort' && !m.top)) { FULLC = null; FULLP = null; } if (m.op === 'rows') FULLROWS = true;
   opT0 = performance.now(); opEp++; if (lruBytes > LRUMAX) trimLRU(null); busy++; try {
     if (!self.__matches) await loadQ();
-    const e0 = performance.now(); await ensureFor(m); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
+    const e0 = performance.now(); await ensureFor(m); if (m.op !== 'find' && m.filters) findAhead(m.filters); if (/lzlog/.test(location.hash)) { const e1 = performance.now(), op = m.op, n = LZT.n, rd = Math.round(LZT.rd), cv = Math.round(LZT.cv); LZT.rd = LZT.cv = LZT.n = 0; setTimeout(() => fetch('/post', { method: 'POST', body: JSON.stringify({ lz: op, at: Math.round(e0), ens: Math.round(e1 - e0), all: Math.round(lastOpMs), rd, cv, n }) }), 0); } let part = null;
     if (m.op === 'filter') { applyFilter(m.filters); let k = 0; for (const s of shards.values()) k += rowsOf(s) ? rowsOf(s).length : s.n; part = { count: k, per: m.per ? Array.from(shards.values(), (s) => [s.id, rowsOf(s) ? rowsOf(s).length : s.n]) : undefined }; const s0 = m.pg && shards.get(0), r0 = s0 && rowsOf(s0); if (r0 && r0.length) { const k = Math.min(m.pg, r0.length), pt = { S: new Int32Array(k), R: Int32Array.from(r0.subarray ? r0.subarray(0, k) : r0.slice(0, k)) }; pgCells(pt, m); part.pg = pt.pg; part.R = pt.R; } part.dt = dtOf(m); }   /* Dec 22: the first rows kept of block 0 go with the count, so the first page needs no second ask (#nofp1 = off) */
     else if (m.op === 'numc') { const c = colIdx(m.col), parts = []; for (const sh of shards.values()) { const v = qview(sh).cols[c]; parts.push([sh.id, Float64Array.from(v)]); } self.postMessage({ t: 'part', qid: m.qid, part: { parts } }, parts.map((x) => x[1].buffer)); return; }   /* (Dec 18) a number column as numbers, for the page's remembered copy after a Save (worker.js ncBuild) */
     else if (m.op === 'gjoin') { if (pjOff) pjOff(); part = pileJoinPart(m.L, m.top, m.keep); const tr = part.L ? pileBufs(part.L) : []; if (part.gp) tr.push(part.gp.buffer, part.gg.buffer, part.cnt.buffer); self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
@@ -1584,6 +1585,7 @@ async function runOp(m) {
         cols.push(per.length === sh0.length ? per : null); }
       part = { n: sh0.reduce((a, r) => a + r.n, 0), cols: sh0.length ? cols : null }; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'why') { part = whyPart(m); const tr = part.g && part.r ? [part.g.buffer, part.r.buffer] : []; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
+    else if (m.op === 'find') part = findPart(m);
     else if (m.op === 'mem') part = memPart();   /* memory held by this owner, by kind, in bytes (each buffer counted once) */
     else if (m.op === 'sort') { SORTUQ = null; const fc = !m.top && FULLC && FULLC.col === m.col && FULLC.dir === m.dir ? FULLC.part : null; FULLC = null; FULLP = null; const tc = !fc && m.top && m.top <= 1024 && m.dir !== 'none' && TOPC.get(m.col + '|' + m.dir + '|' + topSig()); part = fc || (tc && noFilter() ? { K: tc.K.slice(0, m.top), S: tc.S.slice(0, m.top), R: tc.R.slice(0, m.top), text: null, top: m.top, n: tc.n } : null) || (m.top && m.dir !== 'none' && sortTopNum(m.col, m.dir, m.top)) || sortPart(m.col, m.dir); if (m.cap && part && !part.top && part.S.length > m.cap) { const n0 = part.S.length; part = { K: part.K.slice(0, m.cap), S: part.S.slice(0, m.cap), R: part.R.slice(0, m.cap), text: part.text ? part.text.slice(0, m.cap) : null, top: m.cap, n: n0 }; SORTUQ = null; }   /* (Dec 17) remembered first page: only the first rows of a whole sort */ if (m.top && part && part.top && !m.cap) fullPre(m.col, m.dir); if (fc) { pgCells(part, m); self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; } if (SORTUQ) { part.uq = SORTUQ; SORTUQ = null; } const tS = performance.now() - opT0; pgCells(part, m); part.dt = dtOf(m); part.dt.srt = Math.round(tS * 10) / 10; part.dt.n = part.S.length; self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; }
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
@@ -1602,6 +1604,30 @@ async function runOp(m) {
   } catch (err) { self.postMessage({ t: 'part', qid: m.qid, error: String(err && err.message || err) }); } finally { busy--; lastOpMs = performance.now() - opT0; }
 }
 let lastOpMs = 0;
+/* One search over every column (rb/find.js, read only when a search is first asked for). The helper's columns are searched where they lie; what is remembered about them (repeated numbers and dates, numbered) goes with the table */
+let FND = null, fndKey = '', fndKeep = null; function finder() {
+  if (FND) return FND; if (!self.RbFind) importScripts('find.js');
+  return (FND = RbFind.helper({ shards: () => [...shards.values()].sort((a, b) => a.id - b.id).map((s) => ({ id: s.id, n: s.n })),
+    col: (id, c) => { const sh = shards.get(id), x = sh.cols[c]; if (x === undefined) return null; const key = sh.cold ? null : x;
+      if (c >= sh.plan.length) { const text = (r) => derivedText(sh, c, r); return x.bytes ? { key, bytes: x.bytes, start: x.start, end: x.end, text } : { key, f: x, d: -1, show: (v) => (v !== v ? '' : String(v)), text }; }
+      const p = sh.plan[c], text = (r) => RbParse.cellText(sh, sh.plan, c, r);
+      if (p.kind === 'number') return { key, f: x, d: p.fmt ? p.fmt : -1, show: (v) => (v !== v ? '' : p.fmt ? v.toFixed(p.fmt) : String(v)), text };
+      if (p.kind === 'date') return { key, f: x, date: p.fmt, show: (v) => (v !== v ? '' : RbParse.dateText(v, p.fmt)), text };
+      if (p.kind === 'whole') return { key, i: x.v, nb: x.nullBits || null, d: 0, show: (v) => (v !== v ? '' : String(v)), text };
+      if (p.kind === 'dict') return { key, codes: x.codes, bytes: x.dict.bytes, off: x.dict.off, text };
+      return x.off ? { key, bytes: x.bytes, off: x.off, text } : { key, bytes: x.bytes, start: x.start, end: x.end, text }; } }, SHM1 ? { memory: SHM1, base: SHMTOP } : null)); }
+const findCan = (c, q) => { const k = plan[c].kind; return q == null || (k === 'whole' ? /^[0-9-]+$/ : k === 'number' ? /^[0-9.e+-]+$/i : k === 'date' ? /^[0-9:.tz \/-]+$/i : /^/).test(q); };   /* can this column hold the search at all? Letters are never looked for in number columns, so those are not read from the file */
+/* The rows a search keeps, as one mask per shard. Made before the step itself starts (findAhead), because the step's own WebAssembly may use the same scratch memory; kept until another search is used, so the next summary does not search again */
+let fndMask = new WeakMap(), fndMaskKey = ''; function findMask(id, c, f) {
+  const sh = shards.get(id), k = c + '|' + f.value + '|' + sh.cols.length; if (k !== fndMaskKey) { fndMask = new WeakMap(); fndMaskKey = k; } let x = fndMask.get(sh); if (x) return x;
+  const cs = c < 0 ? allCols() : [c], whole = !!sh.cold || !cs.some((i) => sh.cols[i] === undefined && findCan(i, f.value)); x = new Uint8Array(sh.n).fill(1); finder().mask(id, cs, f.value, x); if (whole) fndMask.set(sh, x); return x; }
+function findForget() { if (FND) FND.reset(); fndMask = new WeakMap(); fndMaskKey = ''; fndKeep = null; }   /* after a step that changes cells: everything the search remembers is dropped */
+function findAhead(filters) { for (const [c, f] of filters) if (f.op === 'find') for (const sh of shards.values()) findMask(sh.id, c, f); }
+function findPart(m) {
+  const F = finder(); if (fndKey !== m.key) { F.reset(); fndKey = m.key; } if (m.s === 'learn') return F.learn(m);
+  const fl = m.filters || []; if (!fl.length) fndKeep = null; else if (!fndKeep || fndKeep.k !== m.fk) fndKeep = { k: m.fk, m: new Map() };
+  const keep = fl.length ? (id) => { let x = fndKeep.m.get(id); if (!x) { const sh = qview(shards.get(id)); x = new Uint8Array(sh.n).fill(1); for (const [c, f] of fl) maskFor(sh, c, f, x); if (!shards.get(id).cold) fndKeep.m.set(id, x); } return x; } : null;
+  return F.find({ q: RbFind.foldText(m.q), cols: m.cols, keep }); }
 /* What sets a filtered group apart (rb/why.js, read only when first asked for): this helper's columns as they are, no copies */
 let WHY = null; function whyPart(m) {
   if (!self.RbWhy) importScripts('why.js');
