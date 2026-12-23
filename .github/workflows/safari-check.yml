@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-14]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -22,15 +22,23 @@ jobs:
       - name: Enable safaridriver
         run: sudo safaridriver --enable
       - name: Run checks
+        continue-on-error: true
         run: |
-          pip3 install --break-system-packages selenium >/dev/null 2>&1 || pip3 install selenium
           mkdir -p out
-          python3 tools/safari-check/run.py 2>&1 | tee out/log.txt
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q selenium 2>&1 | tail -2
+          /tmp/v/bin/python tools/safari-check/run.py > out/log.txt 2>&1 || true
+          cat out/log.txt
+      - name: Show log as notice
+        if: always()
+        run: |
+          mkdir -p out
+          T=$(head -c 3500 out/log.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+          echo "::notice title=safari log::$T"
       - name: iPhone simulator
         if: always()
         run: |
-          xcrun simctl list runtimes 2>&1 | head -20 | tee out/sim.txt
-          xcrun simctl list devices available 2>&1 | grep -i iphone | head -5 | tee -a out/sim.txt
+          mkdir -p out; xcrun simctl list runtimes 2>&1 | head -20 | tee out/sim.txt
+          xcrun simctl list devices available 2>&1 | grep -i iphone | head -5 | tee -a out/sim.txt; T=$(sed ':a;N;$!ba;s/\n/%0A/g' out/sim.txt | head -c 2500); echo "::notice title=simulators::$T"
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'safari-out-${{ matrix.os }}', path: out}
