@@ -1160,7 +1160,6 @@ const rbFlush = (imp) => { if (!storeP || storeDone || !headers || rbDone === st
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
 self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'recover') { doRecover(m); return; }
-  if (m.type === 'find' && legacyOpen) { send('error', m.id, { message: 'Searching every column is not available for this kind of file yet. The box under each column name still filters that column.' }); return; }
   if (m.type === 'whyahead') { if (!legacyOpen && !rbBusy) doWhyAhead(m).catch((err) => send('whyahead', m.id, { error: String(err && err.message || err) })); else send('whyahead', m.id, { off: true }); return; }
   if (m.type === 'why' && legacyOpen) { send('error', m.id, { message: 'This comparison is not available for this kind of file yet.' }); return; }
   if (m.type === 'cancel' && m.id != null && rbQ.some((x) => x.data && x.data.id === m.id)) { rbCancelled.add(m.id); send('cancelled', m.id, {}); return; }   /* an import still waiting behind the store */

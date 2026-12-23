@@ -244,14 +244,14 @@
   function whyShow() { const on = REB && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
   let whyJs = null; async function whyRun() {
     const b = $('whygo'), t = whyText(), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('whymsg').textContent = 'Comparing…'; }, 150);
-    try { whyJs = whyJs || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'why-ui.js'; s.onload = res; s.onerror = () => rej(new Error('The panel could not be read')); document.head.appendChild(s); });
+    try { whyJs = whyJs || new Promise((res, rej) => { if (self.WhyPanel) return res(); const s = document.createElement('script'); s.src = 'why-ui.js'; s.onload = res; s.onerror = () => rej(new Error('The panel could not be read')); document.head.appendChild(s); });
       const [r] = await Promise.all([call({ type: 'why', filters: Object.assign({}, G.filters) }), whyJs]); if (r.type === 'error') { status(r.message, true); return r; }
       if (t !== whyText()) return r; WhyPanel.draw($('why'), r, t, { filters: G.filters, file: ($('gridtitle').textContent || '').replace(/^Data: /, '') }); G.whyFor = t; clearTimeout(slow); $('whymsg').textContent = Math.round(performance.now() - t0) + ' ms'; return r;
     } finally { clearTimeout(slow); b.disabled = false; if ($('whymsg').textContent === 'Comparing…') $('whymsg').textContent = ''; }
   }
   $('whygo').addEventListener('click', whyRun);
   // One search over every column (rebuild engine: rb/find.js; the list under the box is app/find-ui.js, read when the box is first tapped)
-  let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
+  let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const go = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); if (self.FindPanel) return go(); const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = go; s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
   $('findq').addEventListener('focus', () => findUi().then((u) => u.focus()).catch((e) => status(e.message, true))); $('findq').addEventListener('input', () => findUi().then((u) => u.input()).catch(() => {}));
   const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
   async function addColumn(src, fn, name) {

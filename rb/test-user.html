@@ -312,8 +312,21 @@ async function mixedDates() {
   const s2 = await F.call({ type: 'exportLfcp' }); F.end(); if (!s2.blob) say('a Save after it', s2.message || s2.type, 'a file'); else { F = await pick(s2.blob); await F.call({ type: 'query', filters: {}, sort: null }); say('a Save of the sorted table, opened again', await cells(F), csvOf(byMade)); F.end(); }
   return out;
 }
+/* Dec 23: a search over every column in tables the current engine holds (Excel, dBase, Stata, fixed-width text). The true counts are made here from the cells the table shows. */
+async function searchOther() {
+  const X = await userTestFiles(), out = [], fold = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC'), fw = ['id   name        score']; for (let i = 0; i < 300; i++) fw.push(String(i).padEnd(5) + (i % 3 ? 'Ann Lee' : 'Ren\u00e9 ' + i).padEnd(12) + i / 4);
+  for (const [k, bytes, name, opt] of [['Excel', X.xlsBytes, 'tiny.xls'], ['Excel binary', X.xlbBytes, 'tiny.xlsb'], ['dBase', X.dbfBytes, 'tiny.dbf'], ['Stata', X.dtaBytes, 'tiny.dta'], ['fixed-width text', fw.join('\n') + '\n', 'wide.txt', { delimiter: 'fixed', widths: '5,12' }]]) {
+    const E = engine(rebuild), i1 = await E.call(Object.assign({ type: 'import', file: new File([bytes], name), delimiter: 'auto' }, opt)); let bad = i1.type === 'done' ? '' : i1.message || i1.type;
+    if (!bad) { await E.call({ type: 'open', name: i1.dataset.name }); const cols = i1.dataset.columns.map((c) => c.name), all = (await E.call({ type: 'page', start: 0, count: 1000 })).rows, qs = new Set(all[0].map((v) => fold(v).slice(0, 3)).filter(Boolean).concat('rene', '.'));
+      for (const q of qs) { const r = await E.call({ type: 'find', q, filters: {} }), hit = all.filter((row) => row.some((v) => fold(v).includes(q))), want = cols.map((c, i) => c + '=' + all.filter((row) => fold(row[i]).includes(q)).length).filter((x) => !x.endsWith('=0')).join(), got = (r.cols || []).map((c) => c.name + '=' + c.rows).join(); if (r.rows !== hit.length || got !== want) bad = bad || '"' + q + '": ' + (r.message || r.rows + ' rows ' + got) + ', should be ' + hit.length + ' ' + want;
+        const f = await E.call({ type: 'query', filters: { '\u0001find': { col: null, q, f: q } }, sort: { col: cols[0], dir: 'desc' } }), pg = await E.call({ type: 'page', start: 0, count: 1000 }), key = (l) => l.map((x) => x.join('|')).sort().join('\n'); if (f.count !== hit.length || key(pg.rows || []) !== key(hit)) bad = bad || 'the rows kept for "' + q + '"';
+        if (q === '.' || f.count !== hit.length || !hit.length) continue; const sv = await E.call({ type: 'exportLfcp' }), G2 = engine(rebuild), i2 = sv.blob ? await G2.call({ type: 'import', file: new File([sv.blob], 'kept.lfcp'), delimiter: 'auto' }) : sv, x2 = i2.type === 'done' ? (await G2.call({ type: 'open', name: i2.dataset.name }), await G2.call({ type: 'page', start: 0, count: 1000 })) : {}; if (key(x2.rows || []) !== key(hit)) bad = bad || 'a Save of the rows kept for "' + q + '": ' + (i2.message || (x2.rows || []).length + ' rows'); G2.end(); } }
+    out.push(['a search over every column: ' + k, !bad, bad]); E.end(); }
+  return out;
+}
 for (const [name, ok, why] of await mixedDates()) out.push({ name, ok, why });
 for (const [name, ok, why] of await reloaded()) out.push({ name, ok, why });
+for (const [name, ok, why] of await searchOther()) out.push({ name, ok, why });
 for (const [name, ok, why] of await longNums()) out.push({ name, ok, why });
 for (const [name, ok, why] of await longFilters()) out.push({ name, ok, why });
 /* Dec 23: filters on a column kept as exact text that looks like numbers: long whole numbers, all different, and 12.50 next to 12.5. =, != and a list answer from the text, >, <, >=, <= by value

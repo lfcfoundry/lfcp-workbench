@@ -12,7 +12,18 @@ const enc = new TextEncoder(), jobs = new Map();
 let core = null;
 let NOQ = false;   // this import reads a space-separated list whose quote marks are ordinary characters (see spaceNoQuote)
 const MODS = () => self.__M || null; // set by the single-file build, which inlines the ES modules
-const send = (type, id, data) => self.postMessage(Object.assign({ type, id }, data));
+const HELD = new Map(), send = (type, id, data) => { if (HELD.size && HELD.has(id)) HELD.get(id).r = Object.assign({ type }, data); else self.postMessage(Object.assign({ type, id }, data)); };   // HELD: answers a kept search changes before they go out
+/* One search over every column (rb/find.js, rb/findold.js: read when a search is first asked for). A kept search is a filter under FINDK: { col: a column name, or null for any column, q, f: the text without capitals and accents } */
+const FINDK = '\u0001find', noFind = (f) => { const o = Object.assign({}, f); delete o[FINDK]; return o; }; let FNO = null, heldN = 0;
+const finder = () => { if (FNO) return FNO; if (!self.RbFind) importScripts('../rb/find.js'); if (!self.RbFindOld) importScripts('../rb/findold.js');
+  return (FNO = RbFindOld.make({ view: () => view, load: (names) => loadColumns(names, false), text: cellText, select: async (filters) => { colMod ||= MODS() || await import('../src/query/columnar.mjs'); const act = Object.keys(filters).filter((k) => filters[k]); return colMod.runColumnQuery(await loadColumns(act, false), view.total, view.columns, { filters }).indices; } })); };
+async function findView(m) { try { if (!view) throw new Error('No dataset is open.'); if (!view.flat || view.total > MAX_COLUMN_ROWS) throw new Error('This table is too large to search every column.'); send('found', m.id, await finder().find(m, noFind(m.filters))); } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); } }
+async function queryView(m) {
+  const f = m.filters && m.filters[FINDK]; if (!f || !view) return queryRows(m); const id = '\u0001held' + (++heldN), h = {}, t0 = performance.now(), v = view; HELD.set(id, h);
+  try { await queryRows(Object.assign({}, m, { id, filters: noFind(m.filters) })); } catch (err) { h.r = { type: 'error', message: String(err && err.message || err) }; } finally { HELD.delete(id); }
+  if (!h.r || h.r.type !== 'queried' || h.r.refused) return send(h.r ? h.r.type : 'error', m.id, Object.assign({ message: 'The search stopped.' }, h.r, { type: h.r ? h.r.type : 'error' }));
+  try { await ensureFullA(); const o = await finder().rows(f, v.filtered ? v.indices : null); if (view !== v) throw new Error('Another table was opened'); v.indices = o; v.filtered = true; v.pending = null; v.cgen = (v.cgen || 0) + 1; v.qsig = FINDK; send('queried', m.id, Object.assign({}, h.r, { count: o.length, firstPage: undefined, ms: Math.round(performance.now() - t0) })); } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); }
+}
 const loadCore = async () => (core ||= MODS() || Object.assign({}, await import('../src/ingest/delimited.mjs'), await import('../src/ingest/infer.mjs'), await import('../src/ingest/colbuild.mjs')));
 const safe = (s) => String(s || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dataset';
 // Storage layer: OPFS when the browser has it, otherwise memory for this tab only (WebKitGTK 2.52.6 has no navigator.storage).
@@ -61,7 +72,7 @@ const stop = (job) => { if (job.cancelled) { const e = new Error('Import cancell
 
 let dateGate = null;   // set while the date columns of a live import are made
 let dateWait = null;   // the date columns of a live import still being made, each with its own promise: an op waits only for the date columns it reads (an open or a summary does not wait)
-const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const names = m.type === 'derive' ? [m.source] : m.type === 'query' ? [...Object.keys(m.filters || {}), ...(m.sort && m.sort.col != null ? [m.sort.col] : [])] : [...dateWait.keys()]; const ps = names.map((n) => dateWait.get(n)).filter(Boolean); if (ps.length) dateHurry = true; return ps.length ? Promise.all(ps) : null; };
+const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const names = m.type === 'derive' ? [m.source] : m.type === 'query' && !(m.filters && m.filters[FINDK]) ? [...Object.keys(m.filters || {}), ...(m.sort && m.sort.col != null ? [m.sort.col] : [])] : [...dateWait.keys()]; const ps = names.map((n) => dateWait.get(n)).filter(Boolean); if (ps.length) dateHurry = true; return ps.length ? Promise.all(ps) : null; };
 let dateHurry = false;   // an op waits for a date column: the column being made is finished without turns for other messages
 // A Save made ahead (dry) is not a user step: idle work keeps waiting for the user, not for it, so it does not count in msgEpoch.
 self.onmessage = async (e) => {
@@ -90,10 +101,11 @@ self.onmessage = async (e) => {
   else if (m.type === 'verify') verify(m);
   else if (m.type === 'gen') genBig(m);
   else if (m.type === 'genclean') store.remove('scratch-big.csv').then(() => send('cleaned', m.id, {}));
-  else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
-  else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
+  else if (dateGate && (m.type === 'query' || m.type === 'find' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
+  else if (view && view.preview && (m.type === 'query' || m.type === 'find' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
   else if (m.type === 'open') openView(m);
   else if (m.type === 'query') { const v = view, c0 = v && v.cgen; queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; }); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
+  else if (m.type === 'find') findView(m);
   else if (m.type === 'page') pageView(m);
   else if (m.type === 'export') exportView(m);
   else if (m.type === 'derive') deriveColumn(m);
@@ -3230,7 +3242,7 @@ async function rowsAtBase(idx, from, to) {
   }
   return out;
 }
-async function queryView(m) {
+async function queryRows(m) {
   setTimeout(prepSave, 0);
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   const t0 = performance.now(), active = Object.keys(m.filters || {}).filter((k) => m.filters[k]), plain = !m.sort && !active.length;
@@ -3498,6 +3510,7 @@ function topGroups(g, two, top) {
 function isFlatFile(R) { const mine = !!(R.meta && R.meta.producer === 'LFCFoundry Workbench'); return R.blocks.length > 0 && R.blocks.every((b) => !b.table && (b.kind === 'f' || (mine && b.kind === 'n'))); }
 async function groupView(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
+  const fnd = m.filters && m.filters[FINDK]; if (fnd) m = Object.assign({}, m, { filters: noFind(m.filters) });
   try {
     groupMod ||= MODS() && MODS().groupBy ? { groupBy: MODS().groupBy, groupByCodes: MODS().groupByCodes, groupBy2: MODS().groupBy2 } : await import('../src/query/groupby.mjs');
     queryMod ||= MODS() || await import('../src/query/query.mjs'); colMod ||= MODS() || await import('../src/query/columnar.mjs');
@@ -3514,7 +3527,7 @@ async function groupView(m) {
     const cols = await loadColumns(need, false), tLoad = performance.now() - t0, tg = performance.now();
     // a number column that the import kept as text (a decimal with mixed digits after the point): sum, avg, min and max read it as numbers (NaN = empty), made once and kept
     for (const a of aggs) { const c = a.col && a.fn !== 'rate' && a.fn !== 'count' && view.columns.find((x) => x.name === a.col); if (c && (c.type === 'integer' || c.type === 'number') && !c.decimals && cols[a.col] && !ArrayBuffer.isView(cols[a.col])) { const nc = (view.numCache ||= new Map()); let f = nc.get(a.col); if (!f) { const t = cols[a.col]; f = new Float64Array(t.length); for (let i = 0; i < f.length; i++) { const x = t[i]; f[i] = x == null || x === '' ? NaN : +x; } nc.set(a.col, f); } cols[a.col] = f; } }
-    let rows = null; if (active.length) { const tq = useTsFilters(tsF, cols, view.columns, m.filters); rows = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters }).indices; }
+    let rows = null; if (active.length) { const tq = useTsFilters(tsF, cols, view.columns, m.filters); rows = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters }).indices; } if (fnd) rows = await finder().rows(fnd, rows);
     const codeCols = {}; for (const a of aggs) if (a.col && dc[a.col] && a.fn === 'rate' && !m.noDict) codeCols[a.col] = dc[a.col];
     const g = two ? groupMod.groupBy2(cols, view.total, rows, { key: m.key, key2: m.key2, aggs, forceMap: !!m.forceMap, codeCols, cache: m.noKeyCache ? null : (view.keyCache ||= new Map()), ids1: dc[m.key] && dc[m.key].ids, dict1: dc[m.key] && dc[m.key].dict, ids2: dc[m.key2] && dc[m.key2].ids, dict2: dc[m.key2] && dc[m.key2].dict }) : useIds ? groupMod.groupByCodes(dc[m.key].ids, dc[m.key].dict, cols, view.total, rows, { aggs, codeCols }) : groupMod.groupBy(cols, view.total, rows, { key: m.key, aggs }), order = topGroups(g, two, 1000);
     { let v = 0; for (const a of aggs) { if (a.fn === 'count') continue; const c = a.fn !== 'rate' && view.columns.find((x) => x.name === a.col), arr = g.values[v++]; if (c && c.decimals && arr) { const k = 10 ** c.decimals; for (let i = 0; i < arr.length; i++) arr[i] /= k; } } }   // a column kept as whole numbers scaled by 10^decimals (infer.mjs): sum, average, lowest and highest are worked on the scaled numbers, so scale them back (they were 10x or 100x too big)
