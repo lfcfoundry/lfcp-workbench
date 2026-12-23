@@ -396,7 +396,18 @@ async function maybeCold() {
     for (const sh of hs) { if (hot + cold <= MEMB - LRUMAX) break; cold += sh.cold ? 0 : shBytes(sh) / 3.5; hot -= shBytes(sh); await coldShard(sh); }
     if (!NODEEP && MEMB < Infinity) { let lc = 0; for (const sh of shards.values()) if (sh.cold && !sh.cold.deep) lc += sh.cold.bytes; if (lc > MEMB * DEEPF) for (const sh of [...shards.values()]) if (sh.cold && !sh.cold.deep) await deepShard(sh); } } finally { coldBusy = null; done(); }
 }
-function numTextF64(sh, c) { const n = sh.n, v = new Float64Array(n); for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); v[r] = s === '' ? NaN : +s; } return v; }   /* numText: exact text cells that are plain numbers (12.50 next to 12.5): the query view holds their values, so filter, sort and summaries go by value as in live Workbench; pages and Save keep the text */
+function numTextF64(sh, c) { const n = sh.n, v = new Float64Array(n), x = sh.cols[c]; if (sh.plan[c].kind === 'dict') { const D = x.dict, L = D.off.length - 1, lv = new Float64Array(L); for (let k = 0; k < L; k++) lv[k] = bytesNum(D.bytes, D.off[k], D.off[k + 1]); for (let r = 0; r < n; r++) v[r] = lv[x.codes[r]]; return v; }
+  const B = x.bytes, off = x.off; for (let r = 0; r < n; r++) v[r] = bytesNum(B, off[r], off[r + 1]); return v; }
+const P10 = Array.from({ length: 16 }, (_, k) => 10 ** k), numDec = new TextDecoder();
+/* the number a plain-number text stands for, the same value as Number(text), without making the text. Up to 15 digits: whole / 10^decimals (both exact, one rounding). Whole numbers of 16-20 digits: the first digits
+   x 10^15 (exact: under 2^53) + the last 15 (exact), one rounding. Anything else: Number(text) */
+function bytesNum(B, a, z) {
+  if (a === z) return NaN; let i = a, neg = false; if (B[i] === 45) { neg = true; i++; } const s = i; let v = 0, d = -1; const len = z - i;
+  if (len > 0 && len <= 16) { let k = 0; for (; i < z; i++) { const t = B[i] - 48; if (t >= 0 && t <= 9) { v = v * 10 + t; k++; if (d >= 0) d++; } else if (t === -2 && d < 0) d = 0; else return +numDec.decode(B.subarray(a, z)); }
+    if (k > 0 && k <= 15 && d !== 0) { if (d > 0) v /= P10[d]; return neg ? -v : v; } }
+  else if (len > 16 && len <= 20) { let hi = 0; const m = z - 15; for (; i < m; i++) { const t = B[i] - 48; if (!(t >= 0 && t <= 9)) return +numDec.decode(B.subarray(a, z)); hi = hi * 10 + t; } for (; i < z; i++) { const t = B[i] - 48; if (!(t >= 0 && t <= 9)) return +numDec.decode(B.subarray(a, z)); v = v * 10 + t; } v = hi * 1e15 + v; return neg ? -v : v; }
+  return +numDec.decode(B.subarray(a, z));
+}   /* numText: exact text cells that are plain numbers (12.50 next to 12.5): the query view holds their values, so filter, sort and summaries go by value as in live Workbench; pages and Save keep the text */
 function qview(sh) {   // lazy: a column that needs a copy (whole numbers with empties, dict as text, other dates) is built only when something reads it
   if (sh.q && sh.q.cols.length === sh.cols.length) return sh.q;
   const old = sh.q, kind = [], cols = [];
