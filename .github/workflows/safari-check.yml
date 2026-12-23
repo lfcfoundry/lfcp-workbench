@@ -40,3 +40,15 @@ jobs:
           xcrun simctl list runtimes > out/sim.txt 2>&1
           xcrun simctl list devices available 2>&1 | grep -i iphone | head -5 >> out/sim.txt
           python3 tools/safari-check/notice.py out/sim.txt 3
+      - name: iPhone simulator boot test
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          D=$(xcrun simctl list devices available | grep 'iPhone 16 (' | head -1 | sed 's/.*(\([0-9A-F-]\{36\}\)).*/\1/')
+          echo "device $D" > out/simboot.txt
+          xcrun simctl boot $D >> out/simboot.txt 2>&1 || true
+          xcrun simctl bootstatus $D -b >> out/simboot.txt 2>&1 || true
+          xcrun simctl openurl $D https://lfcfoundry.github.io/lfcp-workbench/ >> out/simboot.txt 2>&1 && echo "openurl ok (mobile Safari launched)" >> out/simboot.txt
+          sleep 8; xcrun simctl listapps $D 2>/dev/null | grep -c MobileSafari >> out/simboot.txt || true
+          python3 tools/safari-check/notice.py out/simboot.txt 2
