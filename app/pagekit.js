@@ -94,8 +94,19 @@ const neighborBytes=file=>new Promise((ok,no)=>{const f=el('iframe','nb');f.setA
   const t=setInterval(()=>f.contentWindow&&f.contentWindow.postMessage('lfc-data','*'),50),z=setTimeout(()=>{done();no()},6000);document.body.append(f)});
 const askPw=(file,u)=>new Promise(ok=>{const f=el('form','ln pwf'),i=el('input'),b=el('button','','Open it');i.type='password';i.setAttribute('aria-label','Password for '+file);f.append(el('span','',file+' is locked. Its password: '),i,b);$('section').before(f);
   f.onsubmit=async e=>{e.preventDefault();try{const r=await openSealed(u,i.value);f.remove();ok(r)}catch{i.value='';i.placeholder='not that one'}}});
-const column=async(name,texts)=>{const r=await packCol(name,texts);r.h.l=r.b.map(x=>x.length);return(await openCols({rows:texts.length,cols:[r.h]},cat(r.b)))[0]};
-const places=t=>{const p=t.indexOf('.');return p<0?0:t.length-p-1};
+// the filling is done in short slices so that typing and scrolling keep working meanwhile
+const tick=()=>new Promise(r=>{const m=new MessageChannel();m.port1.onmessage=()=>{m.port1.close();r()};m.port2.postMessage(0)});
+async function each(n,fn){let t=performance.now();for(let a=0;a<n;a+=1000){for(let k=a,e=Math.min(n,a+1000);k<e;k++)fn(k);if(performance.now()-t>8){await tick();t=performance.now()}}}
+async function pick(head,body,names){let o=0;const out=new Map(); // only the neighbor's columns that are needed, one at a time
+  for(const h of head.cols){const len=h.l.reduce((a,b)=>a+b,0);if(names.includes(h.n)&&!out.has(h.n)){out.set(h.n,(await openCols({rows:head.rows,cols:[h]},body.subarray(o,o+len)))[0]);await tick()}o+=len}return out}
+// for each of my rows, what its value in col leads to (-1: nothing). Worked out once per different value.
+async function follows(col,byText){const memo=new Map(),to=new Int32Array(N);await each(N,k=>{let j=memo.get(col.c[k]);if(j===undefined){j=byText.get(cell(col,k));if(j===undefined)j=-1;memo.set(col.c[k],j)}to[k]=j});return to}
+async function taken(name,src,to){const c=new Uint32Array(N);
+  if(src.k==='n'){await each(N,k=>{c[k]=to[k]<0?0:src.c[to[k]]});return{n:name,k:'n',d:src.d,mn:src.mn,c}}
+  const words=src.words[0]===''?src.words:['',...src.words],off=words.length-src.words.length;await each(N,k=>{c[k]=to[k]<0?0:src.c[to[k]]+off});return{n:name,k:'t',words,u:words.length,c}}
+async function numbers(name,v,d){let mn=Infinity,mx=-Infinity;await each(N,k=>{if(v[k]<mn)mn=v[k];if(v[k]>mx)mx=v[k]});const c=mx-mn<4294967290?new Uint32Array(N):new Float64Array(N); // very large totals (sorted by value instead)
+  await each(N,k=>{c[k]=v[k]-mn+1});return{n:name,k:'n',d,mn,c}}
+function addColumns(list){for(const h of list){h.from=true;const i=C.push(h)-1;W.push(colWidth(h));headCell(h,i);$('#hd').lastChild.classList.add('from')}widen();draw()}
 let LINKS=[];const note_=[];
 function say(t){let m=$('#ln');if(!m){m=el('p','ln sub');m.id='ln';$('section').before(m)}m.textContent=t}
 function linkify(){const hd=$('#hd').children;for(const l of LINKS){const i=C.findIndex(h=>h.n===l.col&&!h.from);if(i<0)continue;
@@ -107,7 +118,6 @@ function filterFromAddress(){const at=/^#([^=]+)=(.*)$/.exec(location.hash);if(!
 function ranking(){const h=C.find(h=>h.from&&h.name==='total')||C.find(h=>h.from&&h.name==='count');if(!h||h.k!=='n')return;
   const label=C.find(c=>!c.from&&c.k==='t'&&c.u===N&&!LINKS.some(l=>l.col===c.n))||C[0],v=r=>h.c[r]?h.c[r]-1+h.mn:0,top=Array.from({length:N},(_,r)=>r).sort((a,b)=>v(b)-v(a)).slice(0,14),a=$('#as'),mx=Math.max(1,v(top[0]));
   window.P=null;a.innerHTML='';a.append(el('h2','','Highest '+h.n));for(const r of top){const b=el('div','bar'),i=el('i');i.style.width=Math.max(0,v(r))/mx*100+'%';b.append(el('span','',cell(label,r)),el('em','',cell(h,r)),i);a.append(b)}}
-function redraw(){for(const q of['header','section','#msg','#ln'])$(q)&&$(q).remove();F={};S=null;ui();if(note_.length)say(note_.join(' '));linkify();new MutationObserver(linkify).observe($('#rw'),{childList:true});ranking();filterFromAddress()}
 async function follow(){
   try{LINKS=await openNotes(slot.getAttribute('data-links'),KEY)}catch{return}
   if(!Array.isArray(LINKS)||!LINKS.length)return;
@@ -116,29 +126,32 @@ async function follow(){
   for(const l of LINKS){const i=C.findIndex(h=>h.n===l.col&&!h.from);if(i<0)continue;
     try{say('Looking up '+l.file+'...');const u=await neighborBytes(l.file);
       if(await check(u)!==l.sum){note_.push(l.file+' has changed since this page was made, so its details are not shown.');continue}
-      const r=u[0]===1?await askPw(l.file,u):await openSealed(u),T=await openCols(r.head,r.body),n=r.head.rows,key=T.find(h=>h.n===l.key);
+      const r=u[0]===1?await askPw(l.file,u):await openSealed(u),n=r.head.rows,T=await pick(r.head,r.body,[l.key,...(l.total||l.show)]),key=T.get(l.key),byText=new Map();
       if(l.total){ // the neighbor's rows point at mine: count and add them up
-        const at=new Map();for(let k=0;k<n;k++){const v=cell(key,k);let a=at.get(v);if(!a)at.set(v,a=[]);a.push(k)}
-        const mine=Array.from({length:N},(_,k)=>cell(C[i],k));
-        add.push(Object.assign(await column(l.name+' count',mine.map(v=>String((at.get(v)||[]).length))),{name:'count'}));
-        for(const c of l.total){const src=T.find(h=>h.n===c);if(!src||src.k!=='n')continue;const m=10**src.d;
-          add.push(Object.assign(await column(c+' in '+l.name,mine.map(v=>{let t=0;for(const k of at.get(v)||[])if(src.c[k])t+=src.c[k]-1+src.mn;return(t/m).toFixed(src.d)})),{name:'total'}))}
+        const group=new Map(),of=new Int32Array(n),first=[];await each(n,k=>{let g=group.get(key.c[k]);if(g===undefined){g=first.length;first.push(k);group.set(key.c[k],g)}of[k]=g});
+        await each(first.length,g=>{byText.set(cell(key,first[g]),g)});const to=await follows(C[i],byText);
+        const count=new Float64Array(first.length),v=new Float64Array(N);await each(n,k=>{count[of[k]]++});await each(N,k=>{v[k]=to[k]<0?0:count[to[k]]});
+        add.push(Object.assign(await numbers(l.name+' count',v,0),{name:'count'}));
+        for(const c of l.total){const src=T.get(c);if(!src||src.k!=='n')continue;const sum=new Float64Array(first.length),w=new Float64Array(N);
+          await each(n,k=>{if(src.c[k])sum[of[k]]+=src.c[k]-1+src.mn});await each(N,k=>{w[k]=to[k]<0?0:sum[to[k]]});add.push(Object.assign(await numbers(c+' in '+l.name,w,src.d),{name:'total'}))}
         totals.push(l.file)
       }else{ // my rows point at the neighbor's: look up its columns
-        const row=new Map();for(let k=0;k<n;k++)row.set(cell(key,k),k);
-        for(const c of l.show){const src=T.find(h=>h.n===c);if(!src)continue;
-          add.push(await column(C.some(h=>h.n===c)?l.name+' '+c:c,Array.from({length:N},(_,k)=>{const j=row.get(cell(C[i],k));return j===undefined?'':cell(src,j)})))}
+        await each(n,k=>{byText.set(cell(key,k),k)});const to=await follows(C[i],byText);
+        for(const c of l.show){const src=T.get(c);if(src)add.push(await taken(C.some(h=>h.n===c)?l.name+' '+c:c,src,to))}
         looked.push(l.file)}
     }catch{note_.push(l.file+' was not found in this folder. Put it next to this page to see its details.')}}
-  if(add.length){for(const h of add){h.from=true;C.push(h)}
+  if(add.length){addColumns(add);
     note_.unshift('Shaded columns '+[looked.length&&'are looked up in '+looked.join(' and '),totals.length&&(looked.length?'and ':'')+'add up '+totals.join(' and ')].filter(Boolean).join(' ')+'. Tap a blue value to open its rows there.')}
-  if(add.length)redraw();else if(note_.length)say(note_.join(' '));else $('#ln')&&$('#ln').remove();window.linkedAt=performance.now()}
+  if(note_.length)say(note_.join(' '));else $('#ln')&&$('#ln').remove();if(add.length){linkify();if(!Object.keys(F).length&&![...document.querySelectorAll('#hd input')].some(f=>f.value))ranking()}window.linkedAt=performance.now()}
 
 const RH=30;
+const colWidth=h=>Math.max(110,Math.min(260,30+8.2*Math.max(h.n.length,h.k==='t'?avg(h):6)));
+const widen=()=>{$('#hd').style.width=$('#sp').style.width=$('#rw').style.width=W.reduce((a,b)=>a+b,40)+'px'};
+function headCell(h,i){const d=el('div','h'+(h.k==='n'?' num':''));d.style.width=W[i]+'px';const t=el('button','',h.n);t.title='Sort by '+h.n;t.onclick=()=>{S=S&&S.i===i?(S.d>0?{i,d:-1}:null):{i,d:1};panel(i);apply()};const f=el('input');f.placeholder=h.k==='n'?'>5':'find';f.setAttribute('aria-label','Filter '+h.n);let q;f.oninput=()=>{clearTimeout(q);q=setTimeout(()=>{f.value?F[i]=f.value:delete F[i];apply()},120)};d.append(t,f);$('#hd').append(d)}
 function ui(){const b=document.body;b.className='rd';b.insertAdjacentHTML('beforeend','<header><div><h1></h1><p class=sub id=sb></p></div><nav><button id=ins>What is inside</button><button id=cs>Save as CSV</button><button id=sv class=go>Save with notes</button></nav></header><p id=msg></p><section><div id=g tabindex=0><div id=hd></div><div id=sp></div><div id=rw></div></div><aside id=as></aside></section>');
   $('h1').textContent=H.title;$('#msg').textContent=H.note||'';if(!H.note)$('#msg').remove();
-  const W=C.map(h=>Math.max(110,Math.min(260,30+8.2*Math.max(h.n.length,h.k==='t'?avg(h):6))));window.W=W;const hd=$('#hd');hd.style.width=$('#sp').style.width=$('#rw').style.width=W.reduce((a,b)=>a+b,40)+'px';
-  hd.append(el('div','nt'));C.forEach((h,i)=>{const d=el('div','h'+(h.k==='n'?' num':''));d.style.width=W[i]+'px';const t=el('button','',h.n);t.title='Sort by '+h.n;t.onclick=()=>{S=S&&S.i===i?(S.d>0?{i,d:-1}:null):{i,d:1};panel(i);apply()};const f=el('input');f.placeholder=h.k==='n'?'>5':'find';f.setAttribute('aria-label','Filter '+h.n);let q;f.oninput=()=>{clearTimeout(q);q=setTimeout(()=>{f.value?F[i]=f.value:delete F[i];apply()},120)};d.append(t,f);hd.append(d)});
+  window.W=C.map(colWidth);const hd=$('#hd');widen();
+  hd.append(el('div','nt'));C.forEach(headCell);
   $('#g').onscroll=()=>requestAnimationFrame(draw);addEventListener('resize',draw);
   $('#ins').onclick=inside;$('#cs').onclick=()=>{const n=len(),o=[C.map(h=>q(h.n)).join(',')];for(let k=0;k<n;k++){const i=at(k);o.push(C.map(h=>q(cell(h,i))).join(','))}save(new Blob([o.join('\r\n')+'\r\n'],{type:'text/csv'}),slug(H.title)+'.csv')};
   $('#sv').onclick=async()=>save(build(toRaw(BYTES),SUM,KEY?'Locked table':H.title,await sealNotes(notes,KEY)),(KEY?'locked-table':slug(H.title))+'-with-notes.html');
@@ -153,7 +166,7 @@ function apply(){const t=performance.now();const ks=Object.keys(F);ord=null;
   $('#sp').style.height=Math.min(len()*RH,8e6)+'px';$('#g').scrollTop=0;draw();if(window.P!=null)panel(P);window.applied=performance.now()-t}
 function mk(h,f){if(h.k==='n'){const m=/^\s*(>=|<=|>|<|=)?\s*(-?[\d.]+)\s*$/.exec(f);if(!m)return[h.c,new Uint8Array(0)];const v=Math.round(+m[2]*10**h.d*1e6)/1e6-h.mn+1,o=m[1]||'=';return[h.c,null,Math.max(1,o==='>'?Math.floor(v)+1:o==='>='||o==='='?Math.ceil(v):1),o==='<'?Math.ceil(v)-1:o==='<='||o==='='?Math.floor(v):Infinity]}
   const m=new Uint8Array(h.words.length),ex=f[0]==='=',s=(ex?f.slice(1):f).toLowerCase();h.words.forEach((w,i)=>{const l=w.toLowerCase();m[i]=ex?l===s:l.includes(s)});return[h.c,m]}
-function bycode(o,c,d){let a=o,b=new Uint32Array(o.length),mx=0;for(let i=0;i<o.length;i++)if(c[o[i]]>mx)mx=c[o[i]];for(let s=0;s<32&&(s===0||mx>>>s);s+=16){const k=new Uint32Array(65537);for(let i=0;i<a.length;i++){const x=(c[a[i]]>>>s)&65535;k[(d>0?x:65535-x)+1]++}for(let i=0;i<65536;i++)k[i+1]+=k[i];for(let i=0;i<a.length;i++){const x=(c[a[i]]>>>s)&65535;b[k[d>0?x:65535-x]++]=a[i]}[a,b]=[b,a]}return a}
+function bycode(o,c,d){if(c instanceof Float64Array)return o.slice().sort((x,y)=>d*(c[x]-c[y]));let a=o,b=new Uint32Array(o.length),mx=0;for(let i=0;i<o.length;i++)if(c[o[i]]>mx)mx=c[o[i]];for(let s=0;s<32&&(s===0||mx>>>s);s+=16){const k=new Uint32Array(65537);for(let i=0;i<a.length;i++){const x=(c[a[i]]>>>s)&65535;k[(d>0?x:65535-x)+1]++}for(let i=0;i<65536;i++)k[i+1]+=k[i];for(let i=0;i<a.length;i++){const x=(c[a[i]]>>>s)&65535;b[k[d>0?x:65535-x]++]=a[i]}[a,b]=[b,a]}return a}
 function draw(){const g=$('#g'),n=len(),hh=$('#hd').offsetHeight,vis=Math.ceil(g.clientHeight/RH)+1,full=n*RH,sh=Math.min(full,8e6),max=Math.max(1,sh+hh-g.clientHeight),top=g.scrollTop,first=full<=8e6?Math.floor(top/RH):Math.floor(top/max*Math.max(0,n-vis+2)),y=full<=8e6?first*RH:top;
   const f=document.createDocumentFragment();for(let k=first;k<Math.min(n,first+vis);k++){const i=at(k),r=el('div','r'+(k&1?' o':''));r.style.top=y+(k-first)*RH+'px';const nb=el('button','nt',notes[i]?'\u25cf':'+');nb.title=notes[i]||'Add a note to this row';nb.setAttribute('aria-label','Note');nb.onclick=()=>note(i);if(notes[i])r.classList.add('has');r.append(nb);C.forEach((h,j)=>{const d=el('div',h.k==='n'?'num':'',cell(h,i));d.style.width=W[j]+'px';r.append(d)});f.append(r)}$('#rw').replaceChildren(f)}
 function note(i){const a=$('#as');window.P=null;a.innerHTML='';a.append(el('h2','','Note on this row'));const p=el('p','sub',C.slice(0,4).map(h=>cell(h,i)).filter(Boolean).join(' \u00b7 '));const t=el('textarea');t.id='nx';t.value=notes[i]||'';const b=el('button','go','Keep note');b.id='nk';b.onclick=()=>{t.value.trim()?notes[i]=t.value.trim():delete notes[i];draw();listNotes()};a.append(p,t,b);t.focus()}
