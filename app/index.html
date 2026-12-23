@@ -23,6 +23,13 @@
     <p id="status" role="status">Choose a file, or run the self-test.</p>
     <p id="keep" role="status" hidden></p>
   </section>
+  <details id="cmpbox"><summary><h2>Compare two files</h2></summary>
+    <p class="hint" id="cmphint">See which rows were added, removed or changed between an older and a newer version of a table.</p>
+    <div id="cmppick"><label>Older file <input id="cmpa" type="file" accept=".csv,.tsv,.txt,.gz,text/csv,text/tab-separated-values,application/gzip"></label>
+    <label>Newer file <input id="cmpb" type="file" accept=".csv,.tsv,.txt,.gz,text/csv,text/tab-separated-values,application/gzip"></label></div>
+    <button id="cmpgo" disabled>Compare</button> <span id="cmpmsg" role="status"></span>
+    <div id="cmpout" hidden></div>
+  </details>
   <section id="earlychart" hidden>
     <h2>Preview chart</h2>
     <p id="ecnote" class="hint"></p>

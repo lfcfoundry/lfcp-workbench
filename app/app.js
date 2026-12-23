@@ -640,6 +640,8 @@
   $('go').addEventListener('click', () => { const f = $('file').files[0]; if (f) runImport(f, false, $('zipbox').hidden ? { live: true } : { live: true, zipEntry: $('zipentry').value }); });
   $('cancel').addEventListener('click', () => { if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   $('selftest').addEventListener('click', selfTest);
+  let cmpP = null; const cmpLoad = () => cmpP ||= ['../rb/table-compare.js', 'compare.js'].reduce((p, src) => p.then(() => new Promise((y, n) => { const s = document.createElement('script'); s.src = src; s.onload = y; s.onerror = n; document.head.appendChild(s); })), Promise.resolve());   // Compare two files: nothing of it loads until the panel is opened
+  $('cmpbox').addEventListener('toggle', cmpLoad, { once: true });
   $('copy').addEventListener('click', async () => {
     const text = report(); let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch {}
