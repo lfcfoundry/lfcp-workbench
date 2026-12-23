@@ -2198,7 +2198,7 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
     if (nl >= 0) { try { JSON.parse(lat.slice(0, nl)); first = true; } catch { first = false; } }
     if (!first) { const mm = /"(?:[^"\\]|\\.)*"\s*:\s*(\[)\s*\{/.exec(lat); if (!mm) throw new Error('This JSON file is not a list of objects, one object per line, or an object that holds such a list.'); arrStart = mm.index + mm[0].indexOf('['); splitter = flatTransform(); }
   } const splitterWasOn = !!splitter; const hasNested = (bytes) => { const text = dec.decode(bytes.subarray(0, Math.min(bytes.length, 262144))); const ls = text.split('\n'); for (let i = 0; i < Math.min(ls.length - 1, 50); i++) { let o; try { o = JSON.parse(ls[i]); } catch { return false; } for (const k in o) { const v = o[k]; if (v !== null && typeof v === 'object' && !Array.isArray(v)) return true; } } return false; };
-  let dateCand = []; const SL = 4 << 20, dec = new TextDecoder('utf-8'); let carry = new Uint8Array(0), rows = 0, headers = null, kinds = null, sample = [];
+  let nestFlat = null, dateCand = []; const SL = 4 << 20, dec = new TextDecoder('utf-8'); let carry = new Uint8Array(0), rows = 0, headers = null, kinds = null, sample = [];
   const sniff = (bytes) => {
     if (!splitter && !t.flatPack) { const tmp = flatTransform(), cut = bytes.lastIndexOf(10, Math.min(bytes.length, 4 << 20) - 1) + 1; if (cut > 0 && tmp.scan(bytes.subarray(0, cut)).maybeBig) { tmp.reset(0); const tb = tmp(bytes.subarray(0, cut)); if (tmp.big()) bytes = tb; } }   // whole numbers beyond 2^53 are quoted (kept as text), here for the column types as in the pack workers
     const text = dec.decode(bytes.subarray(0, Math.min(bytes.length, 4 << 20))); const lines = text.split('\n'); lines.pop();
@@ -2225,13 +2225,14 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
     const k = chunk.lastIndexOf(10); let body;
     if (k < 0) { const n = new Uint8Array(carry.length + chunk.length); n.set(carry); n.set(chunk, carry.length); carry = n; t.parseMs += performance.now() - s; continue; }
     body = new Uint8Array(carry.length + k + 1); body.set(carry); body.set(chunk.subarray(0, k + 1), carry.length); carry = chunk.slice(k + 1);
-    if (!headers && hasNested(body)) { t.flatPack = true; const tmp = flatTransform(); sniff(tmp(body.slice(0, Math.min(body.length, body.lastIndexOf(10, 1 << 20) + 1 || body.length)))); }
+    if (!headers && !splitter && hasNested(body)) { nestFlat = flatTransform(); nestFlat.reset(1); }   /* (Dec 23) one-level nested objects: every piece is flattened here, so the rows hold the dotted columns and keys seen later are added (before, only the first piece's names were flattened and the values were lost) */
+    if (nestFlat) { body = nestFlat(body); for (const k of nestFlat.keys()) (t.keys ||= new Set()).add(k); }
     if (splitter) { const sw = !splitterWasOn; body = splitter(body); if (sw && carry.length) { const x = splitter(carry); carry = new Uint8Array(0); const nb = new Uint8Array(body.length + x.length); nb.set(body); nb.set(x, body.length); body = nb; } rows = splitter.rows(); if (!headers) sniff(body); } else { if (!headers) sniff(body); for (let i = body.indexOf(10); i >= 0; i = body.indexOf(10, i + 1)) rows++; }
     if (!splitter && !t.flatPack) t.scanPack = true;
     if (splitter) { for (const k of splitter.keys()) (t.keys ||= new Set()).add(k); t.big = Math.max(t.big || 0, splitter.big()); }
     t.parseMs += performance.now() - s; await onBytes(body); onProgress(Math.min(file.size, off + SL), rows);
   }
-  if (!splitter && carry.length && dec.decode(carry).trim()) { const body = new Uint8Array(carry.length + 1); body.set(carry); body[carry.length] = 10; if (!headers) sniff(body); rows++; await onBytes(body); { const tmp = flatTransform(); for (const k of tmp.scan(body).keys) (t.keys ||= new Set()).add(k); } }
+  if (!splitter && carry.length && dec.decode(carry).trim()) { let body = new Uint8Array(carry.length + 1); body.set(carry); body[carry.length] = 10; if (nestFlat || (!headers && hasNested(body))) { nestFlat ||= (() => { const f = flatTransform(); f.reset(1); return f; })(); body = nestFlat(body); for (const k of nestFlat.keys()) (t.keys ||= new Set()).add(k); } if (!headers) sniff(body); rows++; await onBytes(body); { const tmp = flatTransform(); for (const k of tmp.scan(body).keys) (t.keys ||= new Set()).add(k); } }
   if (!headers || !headers.length) throw new Error('The file has no JSON lines.');
   return { headers, types: kinds.map((x, c) => ({ type: dateCand[c] ? 'date' : (x || 'string'), nullable: true })), rows, sample, lateKeys: () => { const have = new Set(headers); return [...(t.keys || [])].filter((k) => !have.has(k)); }, refine: (types) => { for (let c = 0; c < headers.length; c++) { if (types[c].type === 'integer' && t.chkDec && t.chkDec.has(headers[c])) types[c].type = 'number'; if (types[c].type === 'date' && t.chkBad && t.chkBad.has(headers[c])) types[c].type = 'string'; } } };
 }
