@@ -728,8 +728,12 @@ function coldMask(z, n, op, v, mask) {   // value = S === 0 ? u[r] : S === 1 ? b
   else if (op === 'lte') for (let r = 0; r < n; r++) mask[r] &= val(r) <= v; else if (op === 'eq') for (let r = 0; r < n; r++) mask[r] &= val(r) === v; else for (let r = 0; r < n; r++) mask[r] &= val(r) !== v;
   if (nb) for (let r = 0; r < n; r++) if ((nb[r >> 3] >> (r & 7)) & 1) mask[r] = 0;   /* empty cells: NaN fails every test but "not equal" (above) */
 }
+/* (Dec 23) a numText column (exact text that only looks like numbers) answers =, !=, a list and "contains" from its text, as the current engine does: read as numbers,
+   "=9223372036854010002" matched nothing. Only >, >=, <, <= compare by value */
+function exactTest(raw, c, f) { const p = raw.plan && raw.plan[c]; return !!(p && p.numText) && f.op !== 'gt' && f.op !== 'gte' && f.op !== 'lt' && f.op !== 'lte'; }
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
   const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
+  if (exactTest(raw, c, f)) { const M = self.__matches; for (let r = 0; r < n; r++) if (mask[r] && !M(f, RbParse.cellText(raw, raw.plan, c, r), 0)) mask[r] = 0; return; }
   if (CMASK) { const z = coldRef(sh.id, c); if (z) { const k = rk === 'whole' ? 'num' : sh.kind[c]; let op = null, val = 0;   /* compact shard: compare its stored numbers in place, no unpacked 8-byte-a-row column per shard (WebKitGTK 100x memory climbed through filter) */
     if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1); }
     else if (k === 'num' && (f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); }
@@ -757,7 +761,7 @@ const filtWasm = () => { if (!FX) { try { FX = SHM1 ? shmWrap(new WebAssembly.In
 const WOP = { gt: 0, gte: 1, lt: 2, lte: 3, eq: 4, ne: 5 };
 function wCmp(sh, c, f) {   // [kind, column, op, value] when rb/filt.c gives the same answer as maskFor for this test, else null (the same choices, in the same order)
   const raw = shards.get(sh.id), rk = raw.kind[c];
-  if (CMASK && coldRef(sh.id, c)) return null;
+  if (exactTest(raw, c, f) || (CMASK && coldRef(sh.id, c))) return null;
   if (rk === 'whole') { const x = raw.cols[c]; let op, val; if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; } else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); } else op = null;
     if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val]; }
   if (rk === 'dict') return null;
