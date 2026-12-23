@@ -275,6 +275,23 @@ async function longNums() {
   }
   E.end(); return out;
 }
+/* Dec 23: a saved file whose first block holds plain dates and a later one also a few dates with a time. Picked from the computer, it lost its table ("not here") as soon as that column was read; now the column is kept as text.
+   The true cells are made here. Dates written this way sort the same as text and as dates; the counting column keeps the order certain. */
+async function mixedDates() {
+  const N = 60000, rows = [], pad = 'x'.repeat(60); for (let i = 0; i < N; i++) { const d = '20' + String(10 + i % 14) + '-0' + (1 + i % 9) + '-' + String(10 + i % 18); rows.push([String(i), i >= N - 40 && i % 4 === 0 ? d + ' 0' + i % 9 + ':30:00' : d, pad]); }
+  const head = 'seq,made,pad', csvOf = (l) => [head, ...l.map((r) => r.join(','))].join('\n'), norm = (t) => t.replace(/\r\n/g, '\n').trim(), out = [];
+  const E = engine(rebuild), i1 = await E.call({ type: 'import', file: new File([csvOf(rows) + '\n'], 'mixed.csv', { type: 'text/csv' }), delimiter: ',' }), sv = i1.type === 'done' ? await E.call({ type: 'exportLfcp' }) : i1; E.end();
+  if (!sv.blob) return [['a table with two ways of writing dates is saved', false, sv.message || sv.type]];
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0), byMade = rows.slice().sort((a, b) => cmp(a[1], b[1]) || +a[0] - +b[0]), some = rows.filter((r) => r[1].includes(':30:00')), n = new Map(); for (const r of rows) n.set(r[1], (n.get(r[1]) || 0) + 1);
+  const pick = async (blob) => { const F = engine(rebuild), p = await F.call({ type: 'import', file: new File([blob], 'mixed.lfcp'), delimiter: 'auto' }); if (p.type === 'done') await F.call({ type: 'open', name: p.dataset.name }); return F; };
+  const cells = async (F) => { const x = await F.call({ type: 'export', delim: ',', bom: false }); return x.type === 'error' ? x.message : norm(await text(x)); }, say = (name, got, want) => out.push(['dates written two ways, saved file picked: ' + name, got === want, got === want ? '' : firstDiff(want, String(got))]);
+  let F = await pick(sv.blob); const q = await F.call({ type: 'query', filters: { made: ':30:00' }, sort: null }); say('a filter on the column', q.type === 'error' ? q.message : await cells(F), csvOf(some)); F.end();
+  F = await pick(sv.blob); const g = await F.call({ type: 'groupby', key: 'made', aggs: [{ fn: 'count' }], filters: {} }); const gr = (g.rows || []).map((r) => (Array.isArray(r) ? r[0] + '=' + r[1] : JSON.stringify(r))); say('a summary of the column', g.type === 'error' ? g.message : String(gr.length > 0 && gr.every((x) => { const k = x.lastIndexOf('='); return n.get(x.slice(0, k)) === +x.slice(k + 1); }) && (gr.length === n.size || gr.length >= 1000)), 'true'); F.end();
+  F = await pick(sv.blob); const s = await F.call({ type: 'query', filters: {}, sort: { col: 'made', dir: 'asc' } }); say('a sort by the column', s.type === 'error' ? s.message : await cells(F), csvOf(byMade));
+  const s2 = await F.call({ type: 'exportLfcp' }); F.end(); if (!s2.blob) say('a Save after it', s2.message || s2.type, 'a file'); else { F = await pick(s2.blob); await F.call({ type: 'query', filters: {}, sort: null }); say('a Save of the sorted table, opened again', await cells(F), csvOf(byMade)); F.end(); }
+  return out;
+}
+for (const [name, ok, why] of await mixedDates()) out.push({ name, ok, why });
 for (const [name, ok, why] of await longNums()) out.push({ name, ok, why });
 for (const [name, ok, why] of await longFilters()) out.push({ name, ok, why });
 /* Dec 23: filters on a column kept as exact text that looks like numbers: long whole numbers, all different, and 12.50 next to 12.5. =, != and a list answer from the text, >, <, >=, <= by value

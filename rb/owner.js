@@ -593,10 +593,10 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       await LfcPack.init(); const R = await LfcPack.open(m.file); let next = m.groups.length ? R.columns(m.groups[0].g.blk, { text: 'bytes' }) : null;
       for (let k = 0; k < m.groups.length; k++) {
         const { id } = m.groups[k]; const a0 = performance.now(); const b = await next; tr += performance.now() - a0; if (k + 1 < m.groups.length) next = R.columns(m.groups[k + 1].g.blk, { text: 'bytes' });
-        const p0 = performance.now(); const sh = lfcShard(id, b, m.cols); tp += performance.now() - p0;
+        const p0 = performance.now(); let sh; try { sh = lfcShard(id, b, m.cols); } catch (e) { if (e && e.pqFallback) e.bad = m.cols.filter((c) => { if (c.type !== 'date') return false; try { lfcShard(id, { n: b.n, cols: { [c.name]: b.cols[c.name] } }, [c]); return false; } catch (x) { return true; } }).map((c) => c.name); throw e; } tp += performance.now() - p0;
         self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.plan, meta: sh.meta, enc: 'utf-8' }); if (!m.noPrepack) packQ.push(id); if (MEMB < Infinity) await maybeCold();
       }
-    } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err) }); return; }
+    } catch (err) { self.postMessage({ t: 'pqerr', message: err && err.pqFallback ? 'pqfallback' : String(err && err.message || err), bad: err && err.bad }); return; }
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'parse' && m.pq) {   // Parquet: each row group becomes one shard, decoded column by column (rb/pq.js, the current engine's page reader) straight into the shard kinds; no CSV text in between
     LAB.clear(); CSVD.clear(); noStore = false; headers = m.headers; rsEarly(); plan = m.plan; enc = 'utf-8'; FILE = m.file; setBudget(m.nOwners, m.giant); if (m.popts) POPTS = m.popts; wideBlocks(); RbPq.init(); const t0 = performance.now(); let tr = 0, tp = 0;
