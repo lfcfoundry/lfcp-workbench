@@ -63,8 +63,8 @@ function pqShard(id, g, r, pcols) {
   const sh = { id, r0: 0, n, cols, kind: pl.map((p) => QKIND[p.kind]), plan: pl, meta, buf: null, range: null, widened: [], q: null, enc: 'utf-8', hasHigh: false, pq: true };
   shards.set(id, sh); return sh;
 }
-/* (Dec 23) practice the Parquet page reader and pqShard on a made-up file when the page loads (compiled code is per thread), 4 rounds, each its own task; stops when a real job comes (WSTOP). #nopqwarm = old way */
-async function pqWarmRead() { if (/nopqwarm/.test(location.hash)) return; const gap = () => new Promise((r) => setTimeout(r, 0)); try { await gap(); if (WSTOP()) return; await RbPq.initAsync(); await gap(); if (WSTOP()) return;
+/* (Dec 23) practice the Parquet page reader and pqShard on a made-up file when the page loads (compiled code is per thread), 4 rounds, each its own task; stops when a real job comes (WSTOP). Off unless #pqwarm */
+async function pqWarmRead() { if (!/(^|[#,&])pqwarm/.test(location.hash)) return;   /* (Dec 23 PM) off by default: its zstd and snappy memories in every helper at page load made the owner's phone (Android Chrome, 8 GB) fail taxi with 0.35 s pauses ('Unable to grow instance memory'); #pqwarm = on */ const gap = () => new Promise((r) => setTimeout(r, 0)); try { await gap(); if (WSTOP()) return; await RbPq.initAsync(); await gap(); if (WSTOP()) return;
   const { b, ft } = RbPq.warmFile(), g = ft.groups[0]; for (let k = 0; k < 4; k++) { await gap(); if (WSTOP()) return; pqShard(-7, g, { a: 0, u: b }, ft.cols); shards.delete(-7); } } catch (e) { shards.delete(-7); } }
 // A saved LFCP file opened by the rebuild: one flat block becomes one shard, its columns (LfcPack R.columns, text as bytes) turned straight into the shard kinds.
 // cols: the catalog's columns ({ name, type, decimals | fmt }). decimals: the current engine kept the column as whole numbers scaled by 10^decimals; fmt: the rebuild's own count of decimals to show.
