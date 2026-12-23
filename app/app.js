@@ -156,6 +156,9 @@
     gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; await loadWindow();
     return r;
   }
+  let typedQ = null;   /* Dec 23: a filter typed less than 0.2 s ago has not run yet: a Save or export tapped then runs it first (it used to take the rows of the view before, the whole table when no other filter was on) */
+  const typedRun = () => { clearTimeout(G.timer); G.timer = 0; const p = typedQ = applyQuery().finally(() => { if (typedQ === p) typedQ = null; }); return p; };
+  const settled = () => (G.timer ? typedRun() : typedQ);
   function buildHead() {
     $('gridhead').innerHTML = G.cols.map((c, i) => '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(c.name) + '">' + esc(c.name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(c.name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>').join('');
     if (G.preview) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
@@ -164,7 +167,7 @@
       buildHead(); applyQuery();
     }));
     $('gridhead').querySelectorAll('[data-filter]').forEach((inp) => inp.addEventListener('input', () => {
-      G.filters[G.cols[+inp.dataset.filter].name] = inp.value; clearTimeout(G.timer); G.timer = setTimeout(applyQuery, 200);
+      G.filters[G.cols[+inp.dataset.filter].name] = inp.value; clearTimeout(G.timer); G.timer = setTimeout(typedRun, 200);
     }));
   }
   async function openGrid(name) {
@@ -179,7 +182,7 @@
   window.addEventListener('resize', () => { if (typeof G !== 'undefined' && G.rows && G.rows.length) renderRows(); });
   // Export the rows now shown (filter and sort applied) as CSV. Returns the worker's reply; with download=true also saves the file.
   async function exportCsv(download, bom) {
-    status('Preparing CSV…');
+    const w = settled(); if (w) await w; status('Preparing CSV…');
     const r = await call({ type: 'export', delim: ',', bom: bom === undefined ? $('excelbom').checked : bom });
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) {
@@ -192,7 +195,7 @@
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Save the rows now shown (filter and sort applied) as a Parquet file (rebuild engine: rb/pqw.js; DuckDB, pandas and Spark read it)
   async function exportParquet(download) {
-    status('Preparing Parquet…');
+    const w = settled(); if (w) await w; status('Preparing Parquet…');
     const r = await call({ type: 'exportParquet' });
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) {
@@ -222,7 +225,7 @@
     $('gmsg').textContent = r.groups.toLocaleString() + ' groups from ' + r.rowsUsed.toLocaleString() + ' rows in ' + r.ms + ' ms'; G.lastGroup = r; $('gsave').disabled = false; return r;
   }
   async function saveLfcp(download) {
-    status('Saving LFCP…'); askKeep(); const r = await call({ type: 'exportLfcp' });
+    askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); const r = await call({ type: 'exportLfcp' });
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) { const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
     status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(2) + ' MB.'); const k = KEPT.get(r.stored || r.name); if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
