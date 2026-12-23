@@ -1,0 +1,32 @@
+name: Safari check
+on:
+  push:
+    branches: [claude/project-thread-yyofni]
+    paths: ['.github/workflows/safari-check.yml','tools/safari-check/**']
+  workflow_dispatch:
+jobs:
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions
+        run: |
+          sw_vers; safaridriver --version || true
+          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+          sysctl -n hw.ncpu; sysctl -n hw.memsize
+      - name: Enable safaridriver
+        run: sudo safaridriver --enable
+      - name: Run checks
+        run: |
+          pip3 install --break-system-packages selenium >/dev/null 2>&1 || pip3 install selenium
+          mkdir -p out
+          python3 tools/safari-check/run.py 2>&1 | tee out/log.txt
+      - name: iPhone simulator
+        if: always()
+        run: |
+          xcrun simctl list runtimes 2>&1 | head -20 | tee out/sim.txt
+          xcrun simctl list devices available 2>&1 | grep -i iphone | head -5 | tee -a out/sim.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: safari-out, path: out}
