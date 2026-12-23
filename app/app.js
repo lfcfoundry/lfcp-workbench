@@ -76,7 +76,8 @@
     ecHide();     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id;
     let res = null;
-    if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
+    if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
+    else if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
       status('Reading the LFCP file…');
       try { const x = await f3Call({ type: 'open', file }); encNote = (x.note ? x.note + ' ' : '') + 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 3 file.'; if (!x.rows) throw new Error('This LFCP file has no rows.'); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
       catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
@@ -195,6 +196,7 @@
   let F3 = null, f3seq = 0; const f3wait = new Map();
   function f3() { if (F3) return F3; F3 = new Worker(window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
   function f3Call(msg) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res, rej }); f3().postMessage(Object.assign({ id }, msg)); }); }
+  async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
   async function saveLfcp(download) {

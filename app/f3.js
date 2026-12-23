@@ -3,7 +3,7 @@
 importScripts('../vendor/lfcp/2.0.0/lfc-pack.js'); //@@IMPORT_LFC3@@
 let ready = null; const init = () => ready || (ready = LfcPack.init());
 const enc = new TextEncoder();
-const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens. Open it in Workbench 2026.12.05.0930 or lfc-pack 1.8, save it again, and open the new file here.';
+const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens; open it with lfc-pack 1.8.9, save it again, and open the new file here.'
 function isLfcp(b) { return b.length >= 4 && b[0] === 0x4c && b[1] === 0x46 && b[2] === 0x43 && b[3] === 0x50; }   // "LFCP": format 2 and 3 tables start with it; format 1 files start with their header length
 // A format 3 table (or the first table of a file holding several) as CSV text in 4 MiB parts; the normal CSV import then types the columns again.
 function csvOf(cols, names) {
@@ -23,7 +23,8 @@ function q(v) { return /[",\r\n]/.test(v) || v !== v.trim() || v === '' ? '"' + 
 async function readTable(b) {
   const T = LfcPack.tables;
   if (T.isStream(b)) return { cols: T.readStream(b), note: '' };
-  const h = T.open(b); if (h.major != null && h.major < 3) throw new Error(OLD2);
+  let h; try { h = T.open(b); } catch (e) { if (/format 2/.test(e.message)) throw new Error(OLD2); throw e; }   // lfc-pack 2.0 refuses format 2 itself; show the Workbench's plain sentence
+  if (h.major != null && h.major < 3) throw new Error(OLD2);
   if (h.rows > 0 || !(h.parts || []).length) return { cols: await T.readAll(b), note: '' };
   const F = T.openFile(b), names = F.tables(); if (!names.length) throw new Error('This LFCP file holds no table.');
   return { cols: await T.readAll(F.table(names[0])), note: 'Read table "' + names[0] + '"' + (names.length > 1 ? ' (the file holds ' + names.length + ' tables).' : '.') };

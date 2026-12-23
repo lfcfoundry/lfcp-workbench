@@ -45,6 +45,7 @@ const h = (t) => "'sha256-" + createHash('sha256').update(t).digest('base64') + 
 let html = rd('app/index.html');
 html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${h(appFinal)} 'wasm-unsafe-eval'; style-src ${h(css)}; worker-src blob:; connect-src ${test ? 'http://127.0.0.1:*' : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'">`);
 html = html.replace('<link rel="stylesheet" href="app.css">', '<style>' + css + '</style>').replace('<script defer src="app.js"></script>', '');
-html = html.replace('</body>', '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script type="text/plain" id="f3src">' + f3Src + '</script>\n<script>' + appFinal + '</script>\n</body>');
+// a function replacement: the sources contain '$' sequences that a replacement string would expand
+html = html.replace('</body>', () => '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script type="text/plain" id="f3src">' + f3Src + '</script>\n<script>' + appFinal + '</script>\n</body>');
 writeFileSync(out, html);
 console.log('wrote ' + out + ' (' + (html.length / 1024).toFixed(0) + ' KB)' + (test ? ' [test build]' : ''));

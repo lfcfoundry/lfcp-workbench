@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-90jyrd1XUMvb2gr47BrqNbl4Be1THE9uDAD9CWfGJhY=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Qlfuxgp91NpXUhDtqo+wWMRvv480ReTwEQH66fshEIA=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench (import)</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -8069,7 +8069,7 @@ async function packBlockJob(m) {
     // Exact column types: the first 2000 lines can say "whole numbers" or "dates" for a column that later has decimals or other text. Each block is searched for a violation, and the importer combines the answers.
     let chk = null; if (m.chk && (m.chk.ints.length || m.chk.dates.length)) {
       const txt = new TextDecoder('latin1').decode(bytes); chk = { dec: [], bad: [] };
-      const esc = (x) => x.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\</body>');
+      const esc = (x) => x.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
       if (m.chk.ints.length) { const re = new RegExp('"(' + m.chk.ints.map(esc).join('|') + ')":-?\\d+(?:\\.\\d|[eE])', 'g'); const seen = new Set(); let mm; while (seen.size < m.chk.ints.length && (mm = re.exec(txt))) { seen.add(mm[1]); re.lastIndex = mm.index + mm[0].length; } chk.dec = [...seen]; }
       for (const nm of m.chk.dates) { if (new RegExp('"' + esc(nm) + '":"(?!\\d{4}-\\d\\d-\\d\\d(?:[ T]\\d\\d:\\d\\d(?::\\d\\d(?:\\.\\d+)?)?)?Z?")').test(txt)) chk.bad.push(nm); }
     }
@@ -10679,7 +10679,7 @@ async function exportView(m) {
       }
     }
     if (!m.noFast && view.columns.length && view.columns.every((c) => view.cols.has(c.name) || (byPos && byPos.has(c.name)))) {   // fast path: no row objects, no per-cell function calls
-      const srcs = view.columns.map((c) => ({ a: byPos && byPos.has(c.name) ? byPos.get(c.name) : view.cols.get(c.name), pos: !!(byPos && byPos.has(c.name)), dec: c.decimals || 0 })), pos = srcs.map((x) => x.pos), idx = view.filtered ? view.indices : null, quote = new RegExp('["\\r\\n' + (d === '\t' ? '\\t' : d.replace(/[\\\]^-]/g, '\\</body>')) + ']'), nc = srcs.length, arr = srcs.map((x) => x.a), dec = srcs.map((x) => x.dec), isT = arr.map((a) => ArrayBuffer.isView(a)), STEP = 20000;
+      const srcs = view.columns.map((c) => ({ a: byPos && byPos.has(c.name) ? byPos.get(c.name) : view.cols.get(c.name), pos: !!(byPos && byPos.has(c.name)), dec: c.decimals || 0 })), pos = srcs.map((x) => x.pos), idx = view.filtered ? view.indices : null, quote = new RegExp('["\\r\\n' + (d === '\t' ? '\\t' : d.replace(/[\\\]^-]/g, '\\$&')) + ']'), nc = srcs.length, arr = srcs.map((x) => x.a), dec = srcs.map((x) => x.dec), isT = arr.map((a) => ArrayBuffer.isView(a)), STEP = 20000;
       const tb0 = performance.now();
       for (let start = 0; start < count; start += STEP) {
         const end = Math.min(count, start + STEP); let text = '';
@@ -26049,16 +26049,10 @@ function v2Stream(C) {
 
   // ================================================================ JSON rows in format 3 (2.0)
   // A row array is split into columns: '$shape' holds each row's skeleton (keys, nesting, true/false/null, and a typed hole for
-  // each leaf: '#' number, '
-</html>
- text, 'j' JSON text kept whole), and each leaf path is one ordinary column (numbers or text), so
+  // each leaf: '#' number, '$' text, 'j' JSON text kept whole), and each leaf path is one ordinary column (numbers or text), so
   // nested rows get word lists, links and number encodings like any table. Rows come back as JSON.parse(JSON.stringify(row)).
-  // Column names are leaf paths: keys joined by '.', array places as [i]; '\' '.' '[' ']' '
-</html>
- '!' in keys are escaped with '\'.
-  // A path holding both numbers and text names its text column path + '
-</html>
-; whole-JSON leaves are path + '!'; a row that is a
+  // Column names are leaf paths: keys joined by '.', array places as [i]; '\' '.' '[' ']' '$' '!' in keys are escaped with '\'.
+  // A path holding both numbers and text names its text column path + '$'; whole-JSON leaves are path + '!'; a row that is a
   // single value is the column '[]'. Kept whole as JSON text: a nested array or object over 64 items (4,096 at the top), a part
   // deeper than 64, and text with a lone surrogate (format 3 text is UTF-8). A leaf path held by fewer than 1 row in 8 (or
   // past the 2,048 most-held) gets no column: such leaves go, in order, into the row's JSON list in '$rest' ('r' in the shape),
@@ -26066,7 +26060,7 @@ function v2Stream(C) {
   var SHAPE_COL = '$shape', REST_COL = '$rest', ROWS_RARE = 8, ROWS_MAXC = 2048, ROWS_WIDE = 64, ROWS_TOP = 4096, ROWS_DEEP = 64, OP = Object.prototype;
   var wellFormed = typeof ''.isWellFormed === 'function' ? function (s) { return s.isWellFormed(); }
     : function (s) { return !/[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/.test(s); };
-  function pathKey(k) { return k === '' ? '\\0' : k.replace(/[\\.\[\]$!]/g, '\\</body>'); }
+  function pathKey(k) { return k === '' ? '\\0' : k.replace(/[\\.\[\]$!]/g, '\\$&'); }
   function plainObj(v) { var p = Object.getPrototypeOf(v); return (p === OP || p === null) && typeof v.toJSON !== 'function'; }
   function jsonVal(v) { var t = JSON.stringify(v); return t === undefined ? undefined : JSON.parse(t); }   // toJSON, boxed values, Maps -> what JSON keeps
   function shredRows(rows) {
@@ -26075,11 +26069,7 @@ function v2Stream(C) {
       if (v === null) return 'n';
       switch (typeof v) {
         case 'number': if (v !== v || v === Infinity || v === -Infinity) return 'n'; vals.push('#', v === 0 ? 0 : v); return '#';   // -0 is 0, as in JSON text
-        case 'string': if (!wellFormed(v)) { vals.push('j', JSON.stringify(v)); return 'j'; } vals.push('
-</html>
-, v); return '
-</html>
-;
+        case 'string': if (!wellFormed(v)) { vals.push('j', JSON.stringify(v)); return 'j'; } vals.push('$', v); return '$';
         case 'boolean': return v ? 't' : 'f';
         case 'object': break;
         default: JSON.stringify(v); return 'n';   // bigint throws as JSON.stringify does
@@ -26108,9 +26098,7 @@ function v2Stream(C) {
       if (v === null) return sym(nd, 9);
       switch (typeof v) {
         case 'number': if (v !== v || v === Infinity || v === -Infinity) return sym(nd, 9); vals.push('#', v === 0 ? 0 : v); return sym(nd, 4);
-        case 'string': if (!wellFormed(v)) { vals.push('j', JSON.stringify(v)); return sym(nd, 6); } vals.push('
-</html>
-, v); return sym(nd, 5);
+        case 'string': if (!wellFormed(v)) { vals.push('j', JSON.stringify(v)); return sym(nd, 6); } vals.push('$', v); return sym(nd, 5);
         case 'boolean': return sym(nd, v ? 7 : 8);
         case 'object': break;
         default: JSON.stringify(v); return sym(nd, 9);
@@ -26185,9 +26173,7 @@ function v2Stream(C) {
       for (j = 0; j < it.length; j++) {
         v = V[o + 2 * j + 1];
         if (it[j] !== REST) { it[j][r] = v; continue; }
-        var ty = V[o + 2 * j], tx = ty === '#' ? '' + v : ty === '
-</html>
- ? JSON.stringify(v) : v;
+        var ty = V[o + 2 * j], tx = ty === '#' ? '' + v : ty === '$' ? JSON.stringify(v) : v;
         rs = rs === null ? '[' + tx : rs + ',' + tx;
       }
       if (rs !== null) restCol[r] = rs + ']';
@@ -26196,9 +26182,7 @@ function v2Stream(C) {
     cols.forEach(function (c) { setKey(out, colName(c.path, c.type, function (q) { return cols.has(q + '\u0000#'); }), c.v); });   // setKey: a top-level key named __proto__ stays a column
     return out;
   }
-  function colName(path, type, hasNum) { return type === '#' ? path : type === 'j' ? path + '!' : hasNum(path) ? path + '
-</html>
- : path; }
+  function colName(path, type, hasNum) { return type === '#' ? path : type === 'j' ? path + '!' : hasNum(path) ? path + '$' : path; }
   function keyEnd(s, p) { var i = p + 1; for (;;) { var c = s.charCodeAt(i); if (c === 92) i += 2; else if (c === 34) return i + 1; else i++; } }
   // rowBuilder(shape, colOf): a function (row index) -> the row, made once per shape; colOf(path, type) gives the column's values
   // a key as the engine's own property-name string: a string read from the file is not one, so every object store with it
@@ -26633,9 +26617,7 @@ function v2Stream(C) {
       else if (Array.isArray(q.anyOf)) { var set = new Set(q.anyOf); set.forEach(function (v) { if (!prim(v)) simple = false; }); test = function (v) { return set.has(v); }; }
       else { var want = q.value; simple = prim(want) && want === want; test = function (v) { return v === want; }; }
       var names = [];
-      if (js) { var pk = pathKey(key); [pk, pk + '
-</html>
-, pk + '!'].forEach(function (nm) { if (h.byName[nm] !== undefined) names.push(nm); }); }
+      if (js) { var pk = pathKey(key); [pk, pk + '$', pk + '!'].forEach(function (nm) { if (h.byName[nm] !== undefined) names.push(nm); }); }
       else if (h.byName[key] !== undefined) names.push(key);
       if (!names.length && !js) return { pos: new Uint32Array(0), h: h };
       if (!simple || !names.length) {   // values only the shapes hold (true, false, null) or a key kept with the rare fields: rows built and tested
@@ -26782,7 +26764,7 @@ function v2Stream(C) {
 
 let ready = null; const init = () => ready || (ready = LfcPack.init());
 const enc = new TextEncoder();
-const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens. Open it in Workbench 2026.12.05.0930 or lfc-pack 1.8, save it again, and open the new file here.';
+const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens; open it with lfc-pack 1.8.9, save it again, and open the new file here.'
 function isLfcp(b) { return b.length >= 4 && b[0] === 0x4c && b[1] === 0x46 && b[2] === 0x43 && b[3] === 0x50; }   // "LFCP": format 2 and 3 tables start with it; format 1 files start with their header length
 // A format 3 table (or the first table of a file holding several) as CSV text in 4 MiB parts; the normal CSV import then types the columns again.
 function csvOf(cols, names) {
@@ -26802,7 +26784,8 @@ function q(v) { return /[",\r\n]/.test(v) || v !== v.trim() || v === '' ? '"' + 
 async function readTable(b) {
   const T = LfcPack.tables;
   if (T.isStream(b)) return { cols: T.readStream(b), note: '' };
-  const h = T.open(b); if (h.major != null && h.major < 3) throw new Error(OLD2);
+  let h; try { h = T.open(b); } catch (e) { if (/format 2/.test(e.message)) throw new Error(OLD2); throw e; }   // lfc-pack 2.0 refuses format 2 itself; show the Workbench's plain sentence
+  if (h.major != null && h.major < 3) throw new Error(OLD2);
   if (h.rows > 0 || !(h.parts || []).length) return { cols: await T.readAll(b), note: '' };
   const F = T.openFile(b), names = F.tables(); if (!names.length) throw new Error('This LFCP file holds no table.');
   return { cols: await T.readAll(F.table(names[0])), note: 'Read table "' + names[0] + '"' + (names.length > 1 ? ' (the file holds ' + names.length + ' tables).' : '.') };
@@ -27881,7 +27864,8 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
     ecHide();     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id;
     let res = null;
-    if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
+    if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
+    else if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
       status('Reading the LFCP file…');
       try { const x = await f3Call({ type: 'open', file }); encNote = (x.note ? x.note + ' ' : '') + 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 3 file.'; if (!x.rows) throw new Error('This LFCP file has no rows.'); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
       catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
@@ -28000,6 +27984,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   let F3 = null, f3seq = 0; const f3wait = new Map();
   function f3() { if (F3) return F3; F3 = new Worker(window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
   function f3Call(msg) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res, rej }); f3().postMessage(Object.assign({ id }, msg)); }); }
+  async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
   async function saveLfcp(download) {
