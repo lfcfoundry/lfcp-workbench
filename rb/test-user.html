@@ -18,9 +18,9 @@ const SKIP = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 't
 function engine(url) {
   const w = new Worker(url); if (self.RbHost && url === rebuild) RbHost.attach(w, url); let seq = 0; const wait = new Map(); const errs = [];
   w.onerror = (e) => errs.push(e.message);
-  w.onmessage = (e) => { const m = e.data || {}; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'cancelled') return; wait.delete(m.id); g.r(m); };
+  const E = {}; w.onmessage = (e) => { const m = e.data || {}; if (m.type === 'stored') E.stored = m; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'cancelled') return; wait.delete(m.id); g.r(m); };
   const call = (m, ms = 120000) => new Promise((r) => { const id = 'u' + (++seq); const t = setTimeout(() => { wait.delete(id); r({ type: 'error', message: 'no answer in ' + ms / 1000 + ' s to ' + m.type }); }, ms); wait.set(id, { imp: m.type === 'import', r: (x) => { clearTimeout(t); r(x); } }); w.postMessage(Object.assign({ id }, m)); });
-  return { call, errs, end: () => w.terminate(), next: () => 'u' + (seq + 1), post: (m) => w.postMessage(m) };
+  return Object.assign(E, { call, errs, end: () => w.terminate(), next: () => 'u' + (seq + 1), post: (m) => w.postMessage(m) });
 }
 
 // The built-in file: the same messy CSV as the app's own self-test (blank lines, empty names and scores, quoted cells with line breaks and quote marks), plus a label column.
@@ -262,9 +262,11 @@ async function reloaded() {
   const N = 20000, rows = [], p2 = (x) => String(x).padStart(2, '0'), norm = (t) => t.replace(/\r\n/g, '\n').trim(), head = 'seq,lat,at', out = [];
   for (let i = 0; i < N; i++) { const k = (i * 7919) % N, v = k - N / 2, w = (i * 104729) % N; rows.push([String(i), (v < 0 ? '-' : '') + Math.floor(Math.abs(v) / 120) + '.' + p2(Math.abs(v) % 120 >> 1) + (v & 1 ? '7' : '3') + '4567890123456' + (1 + i % 9), (1930 + Math.floor(w / 250)) + '-' + p2(1 + Math.floor(w % 250 / 25)) + '-' + p2(1 + w % 25) + ' ' + p2(i % 24) + ':' + p2(i % 60) + ':00']); }
   const csvOf = (l) => [head, ...l.map((r) => r.join(','))].join('\n'), byLat = rows.slice().sort((x, y) => +x[1] - +y[1]), cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0), byAt = rows.slice().sort((x, y) => cmp(x[2], y[2]));
-  const A = engine(rebuild), i1 = await A.call({ type: 'import', file: new File([csvOf(rows) + '\n'], 'reloaded.csv', { type: 'text/csv' }), delimiter: ',' }); if (i1.type !== 'done') { A.end(); return [['the reload file is imported', false, i1.message || i1.type]]; }
-  const name = i1.dataset.name; await A.call({ type: 'open', name }); await A.call({ type: 'query', filters: {}, sort: null }); const sv = await A.call({ type: 'exportLfcp' }); if (!sv.blob) { A.end(); return [['the reload file is saved', false, sv.message || sv.type]]; }
-  let there = false; for (let k = 0; k < 40 && !there && navigator.storage && navigator.storage.getDirectory; k++) { await new Promise((r) => setTimeout(r, 250)); const C = engine(rebuild), l = await C.call({ type: 'list' }); there = (l.datasets || []).some((d) => d.name === name); C.end(); } A.end();
+  const A = engine(rebuild), i1 = await A.call({ type: 'import', file: new File([csvOf(rows) + '\n'], 'reloaded.csv', { type: 'text/csv' }), delimiter: ',', live: true }); if (i1.type !== 'done') { A.end(); return [['the reload file is imported', false, i1.message || i1.type]]; }
+  /* quiet until the browser has kept it (a call of any kind would count as a step); then a Save, for browsers that keep nothing between pages */
+  let t = performance.now(); while (!A.stored && performance.now() - t < 25000) await new Promise((r) => setTimeout(r, 100)); const there = !!A.stored && A.stored.where !== 'tab', name = there ? A.stored.name : i1.dataset.name;
+  if (!A.stored) { A.end(); return [['the reload file is kept', false, 'not kept after 25 quiet seconds']]; }
+  await A.call({ type: 'open', name }); await A.call({ type: 'query', filters: {}, sort: null }); const sv = await A.call({ type: 'exportLfcp' }); A.end(); if (!sv.blob) return [['the reload file is saved', false, sv.message || sv.type]];
   const start = async (blob) => { const F = engine(rebuild); if (!blob && there) { await F.call({ type: 'list' }); await F.call({ type: 'open', name }); } else { const p = await F.call({ type: 'import', file: new File([blob || sv.blob], 'reloaded.lfcp'), delimiter: 'auto' }); if (p.type === 'done') await F.call({ type: 'open', name: p.dataset.name }); } return F; };
   const cells = async (F) => { const x = await F.call({ type: 'export', delim: ',', bom: false }); return x.type === 'error' ? x.message : norm(await text(x)); }, how = there ? 'a kept table opened after a reload: ' : 'a saved file opened in a new page: ', say = (n, got, want) => out.push([how + n, got === want, got === want ? '' : firstDiff(want, String(got))]);
   for (const [col, want, n] of [['lat', byLat, 'long decimals'], ['at', byAt, 'date-times before 1970']]) {
