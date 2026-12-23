@@ -135,3 +135,8 @@ First summary, middle ms, before / after / DuckDB-Wasm 2.0.1 on one thread:
 - Test page: 176 files (row starts on splits, uneven rows, no last line break, stray quotes, cells up to 1,500,000 characters, line breaks in quotes, .gz and .zip copies), every cell compared.
 - Tried and dropped: spare helpers one at a time until the first Save. Reopen after 0.35 s pauses was quicker (shop 8 vs 14-28 ms), but the taxi sort at 2.5 s pauses was slower (32 vs 21, then 31 vs 28.5 ms). Kept on local branch l10u only.
 - Timing rule: pick the file 3 s after the page opens (`lst=1&prewait=3000`). A pick at 0.35 s falls just before the helpers are made ready and gives numbers no person sees; use it only to look for failures.
+
+## Lead 10, eighth part (Dec 23): kept tables, and the timing goes back
+- Bug in 0a5b003: `setIdle` told the helpers that the page is quiet only inside `heavy()`, after a look at `PKW`; those packers stay until the table is stored, and storing waits for that message. An imported table was never stored before a Save, and the next import waited for the whole store. The message now comes first.
+- Two new checks in `rb/test-user.html` (`kept`): an imported table opens later with every cell without a Save; a second file opens about as quickly as the first.
+- With storing working, the later timing (sixth part) is a win only for steps 0.35 s apart (Chromium whole job: e-commerce 455 vs 619 ms, taxi 979 vs 1194, collisions 411 vs 586) and a loss at 2 s (583 vs 421, 947 vs 746, 333 vs 316). `HEAVYQ`, `PREF` and `SVH` are off again; `#idle2=1200,prefilt=400,svh=3` = the later timing. The sixth part's 2 s and 4 s numbers were taken while storing never ran.
