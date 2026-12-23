@@ -16,7 +16,9 @@ cols={
 t=pa.table({k:v for k,v in cols.items()})
 t=t.set_column(t.schema.get_field_index('ts'),'ts',t['ts'].cast(pa.timestamp('ms')))
 comp={k:'zstd' for k in cols}; comp.update({'fp':'snappy','b':'snappy'})
-pq.write_table(t,sys.argv[1],compression=comp,use_dictionary=['id','fd','td','b','dt'],data_page_size=64*1024,write_statistics=False,compression_level={'ip':19,'tp':19,'ts':19,'id':19,'fd':19,'td':19,'dt':19})
+if os.environ.get('NOCOMP'): comp='none'   # (Dec 23 PM) practice file with no squeezed pages: no zstd or snappy memory in the helpers
+
+pq.write_table(t,sys.argv[1],compression=comp,use_dictionary=['id','fd','td','b','dt'],data_page_size=64*1024,write_statistics=False,compression_level=None if comp=='none' else {'ip':19,'tp':19,'ts':19,'id':19,'fd':19,'td':19,'dt':19})
 b=open(sys.argv[1],'rb').read(); print(len(b), len(base64.b64encode(b)))
 m=pq.ParquetFile(sys.argv[1]).metadata
 for c in range(m.row_group(0).num_columns): cc=m.row_group(0).column(c); print(cc.path_in_schema,cc.compression,cc.encodings,cc.total_compressed_size)
