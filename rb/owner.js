@@ -189,7 +189,7 @@ function topMerge(per, dir, T) {   /* the first T of several shards' first-T lis
   const sg = dir === 'desc' ? -1 : 1, K = [], S = [], R = []; let n = 0; for (const p of per.values()) { n = p.n; for (let i = 0; i < p.K.length; i++) { K.push(p.K[i]); S.push(p.S[i]); R.push(p.R[i]); } }
   const ix = Array.from(K, (_, i) => i).sort((a, b) => { const x = K[a], y = K[b], ex = x !== x, ey = y !== y; if (ex !== ey) return ex ? 1 : -1; if (!ex && x !== y) return sg > 0 ? x - y : y - x; return S[a] - S[b] || R[a] - R[b]; }).slice(0, T);
   return { K: Float64Array.from(ix, (i) => K[i]), S: Int32Array.from(ix, (i) => S[i]), R: Int32Array.from(ix, (i) => R[i]), text: null, top: T, n }; }
-const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find']);
+const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find', 'rules']);
 function pgCells(part, m) {   /* (Dec 17) the cells of this helper's first m.pg sorted rows, sent with the sorted list (the first page then needs no second ask); a row whose cells are not in memory yet is left out (null) and asked for as before */
   if (!m.pg || !part || !part.S || !headers) return; const k = Math.min(m.pg, part.S.length), ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length, out = new Array(k);
   for (let i = 0; i < k; i++) { const sh = shards.get(part.S[i]), r = part.R[i]; if (!sh || sh.cold) { out[i] = null; continue; } let ok = true;   /* a packed (cold) shard unpacks a whole column per cell read here: left to the rows ask */ if (sh.lz) for (let c = ca; c < cb && c < sh.plan.length; c++) if (sh.cols[c] === undefined) { ok = false; break; } if (!ok) { out[i] = null; continue; }
@@ -251,6 +251,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
+  if (m.op === 'rules') return m.s === 'codes' ? ensure(all, m.cols.filter((x) => !x.skip).map((x) => x.c)) : undefined; if (m.op === 'merge') return ensure(all, [m.c]);
   if (m.op === 'pqwarm') return; if (m.op === 'find') return ensure(all, m.cols.filter((c) => !plan[c] || findCan(c, m.q)).concat(fc(m.filters))); if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
   if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
   if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
@@ -1586,6 +1587,9 @@ async function runOp(m) {
       part = { n: sh0.reduce((a, r) => a + r.n, 0), cols: sh0.length ? cols : null }; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'why') { part = whyPart(m); const tr = part.g && part.r ? [part.g.buffer, part.r.buffer] : []; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'find') part = findPart(m);
+    else if (m.op === 'rules') part = rulesPart(m);
+    else if (m.op === 'merge') part = mergePart(m);
+    else if (m.op === 'unmerge') part = unmergePart(m);
     else if (m.op === 'mem') part = memPart();   /* memory held by this owner, by kind, in bytes (each buffer counted once) */
     else if (m.op === 'sort') { SORTUQ = null; const fc = !m.top && FULLC && FULLC.col === m.col && FULLC.dir === m.dir ? FULLC.part : null; FULLC = null; FULLP = null; const tc = !fc && m.top && m.top <= 1024 && m.dir !== 'none' && TOPC.get(m.col + '|' + m.dir + '|' + topSig()); part = fc || (tc && noFilter() ? { K: tc.K.slice(0, m.top), S: tc.S.slice(0, m.top), R: tc.R.slice(0, m.top), text: null, top: m.top, n: tc.n } : null) || (m.top && m.dir !== 'none' && sortTopNum(m.col, m.dir, m.top)) || sortPart(m.col, m.dir); if (m.cap && part && !part.top && part.S.length > m.cap) { const n0 = part.S.length; part = { K: part.K.slice(0, m.cap), S: part.S.slice(0, m.cap), R: part.R.slice(0, m.cap), text: part.text ? part.text.slice(0, m.cap) : null, top: m.cap, n: n0 }; SORTUQ = null; }   /* (Dec 17) remembered first page: only the first rows of a whole sort */ if (m.top && part && part.top && !m.cap) fullPre(m.col, m.dir); if (fc) { pgCells(part, m); self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; } if (SORTUQ) { part.uq = SORTUQ; SORTUQ = null; } const tS = performance.now() - opT0; pgCells(part, m); part.dt = dtOf(m); part.dt.srt = Math.round(tS * 10) / 10; part.dt.n = part.S.length; self.postMessage({ t: 'part', qid: m.qid, part }, [part.K.buffer, part.S.buffer, part.R.buffer]); return; }
     else if (m.op === 'gather') { part = gatherPart(m.pos, m.S, m.R, m.kinds); self.postMessage({ t: 'part', qid: m.qid, part }, [part.pos.buffer].concat(part.cols.map((x) => (x.off ? x.bytes.buffer : x.buffer)))); return; }
@@ -1604,6 +1608,45 @@ async function runOp(m) {
   } catch (err) { self.postMessage({ t: 'part', qid: m.qid, error: String(err && err.message || err) }); } finally { busy--; lastOpMs = performance.now() - opT0; }
 }
 let lastOpMs = 0;
+/* Rows worth a look (rb/rules.js, read only when first asked for): this helper's columns as they are */
+let RUL = null; function rulesPart(m) {
+  if (!self.RbRules) importScripts('rules.js'); if (m.s === 'end') { if (RUL) RUL.run(m); RUL = null; return 0; }
+  if (m.s === 'codes') { RUL = RbRules.helper({ shards: () => [...shards.values()].sort((a, b) => a.id - b.id).map((s) => ({ id: s.id, n: s.n })), col: (id, c) => { shardEp(); const sh = shards.get(id), x = sh.cols[c], k = sh.kind[c]; if (k === 'whole') return { i: x.v, nb: x.nullBits || null }; if (k === 'dict') return { codes: x.codes, L: x.dict.off.length - 1, bytes: x.dict.bytes, off: x.dict.off }; return x.bytes ? { cells: x } : { f: x }; } }); }
+  if (!RUL) throw new Error('rules: start again'); return RUL.run(m);
+}
+/* One tap writes several spellings of a value as one. Only the column asked for changes, in memory: the cells get a new column beside the old one's numbers, and what was there is kept small (which rows, which spelling), so an undo gives back every cell exactly. */
+const bytesFind = (list) => { const at = new Map(); list.forEach((b, j) => { const k = b.length * 256 + (b.length ? b[0] : 0), l = at.get(k); l ? l.push([b, j]) : at.set(k, [[b, j]]); });
+  return (B, s, e) => { const l = at.get((e - s) * 256 + (e > s ? B[s] : 0)); if (l) next: for (const [b, j] of l) { for (let i = 1; i < b.length; i++) if (b[i] !== B[s + i]) continue next; return j; } return -1; }; };
+function putCol(sh, c, x) {   /* column c of this shard is x from now on: everything remembered about the old one goes */
+  const p = sh.plan[c], added = c >= sh.plan.length;
+  if (sh.cold) { const old = sh.cold.z[c], z = x.codes ? packInt(x.codes) : textZ(x, sh.n), size = (q) => abytes(q.u || q.raw) + abytes(q.nb) + abytes(q.tb) + abytes(q.len); let keep = {}; if (x.codes) { keep = Object.assign({}, x); delete keep.codes; keep = own(keep); }
+    sh.cold.z[c] = z; sh.cold.keep[c] = keep; sh.cold.bytes += size(z) - size(old); for (const k of [sh.id + ':' + c, 'q' + sh.id + ':' + c]) { const e = LRU.get(k); if (e) { LRU.delete(k); lruBytes -= e.b; } }
+    lazyCol(sh.cols, c, sh.id + ':' + c, () => coldCol(sh, c), sh.id); }
+  else Object.defineProperty(sh.cols, c, { value: x, writable: true, configurable: true, enumerable: true });
+  if (sh.q) { const q = sh.q; if (added || (p.kind === 'text' && !p.numText)) Object.defineProperty(q.cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else { sh.q = null; const nq = qview(sh); Object.defineProperty(q.cols, c, Object.getOwnPropertyDescriptor(nq.cols, c)); if (sh.cold) lazyCol(q.cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c), sh.id); sh.q = q; } }
+  sh.pc = null; packed.delete(sh.id); packErr.delete(sh.id); KD.delete(sh.id);
+}
+function mergedAway(c) { LAB.delete(c); CSVD.clear(); SORTUQ = null; FULLC = null; FULLP = null; if (typeof WHY !== 'undefined') WHY = null; if (typeof findForget === 'function') findForget(); }
+function mergePart(m) {   /* m: { c, id, from: [text], to: [text] }: every cell that is exactly from[j] becomes to[j] */
+  const enc = new TextEncoder(), c = m.c, F = m.from.map((t) => enc.encode(t)), T = m.to.map((t) => enc.encode(t)), hit = bytesFind(F); let rows = 0;
+  for (const sh of shards.values()) { shardEp(); const x = sh.cols[c], n = sh.n; if (!x || (!x.codes && !x.bytes)) throw new Error('Only text can be merged.');
+    if (x.codes) { /* a new column, never a copy of the old one: what other steps remember on it (its labels as text, as CSV) must go */ const B = x.dict.bytes, off = x.dict.off, L = off.length - 1, to = new Int32Array(L); let any = false; for (let k = 0; k < L; k++) { to[k] = hit(B, off[k], off[k + 1]); if (to[k] >= 0) any = true; } if (!any) continue;
+      const ids = new Map(), map = new Uint32Array(L), lab = [], inv = []; let nb = 0; for (let k = 0; k < L; k++) { const b = to[k] < 0 ? B.subarray(off[k], off[k + 1]) : T[to[k]], key = lat.decode(b); let g = ids.get(key); if (g === undefined) { ids.set(key, (g = lab.length)); lab.push(b); inv.push(-1); nb += b.length; } map[k] = g; if (to[k] < 0) inv[g] = k; }
+      const bytes = new Uint8Array(nb), o = new Int32Array(lab.length + 1); let at = 0; lab.forEach((b, i) => { bytes.set(b, at); at += b.length; o[i + 1] = at; }); let ch = 0; const old = x.codes, codes = new old.constructor(n); for (let r = 0; r < n; r++) { const k = old[r]; codes[r] = map[k]; if (to[k] >= 0) ch++; }
+      const at2 = new Int32Array(ch), was = new old.constructor(ch); for (let r = 0, i = 0; r < n; r++) if (to[old[r]] >= 0) { at2[i] = r; was[i++] = old[r]; }
+      const y = { codes, dict: { bytes, off: o } }; (sh.undo ||= []).push({ id: m.id, c, rows: at2, was, inv: Int32Array.from(inv), dict: { bytes: B.slice(), off: off.slice() } }); rows += ch; putCol(sh, c, y); }
+    else { const B = x.bytes, st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1), j = new Int32Array(n); let ch = 0, L = 0; for (let r = 0; r < n; r++) { const q = (j[r] = hit(B, st[r], en[r])); if (q >= 0) { ch++; L += T[q].length; } else L += en[r] - st[r]; } if (!ch) continue;
+      const at2 = new Int32Array(ch), was = new Int32Array(ch); for (let r = 0, i = 0; r < n; r++) if (j[r] >= 0) { at2[i] = r; was[i++] = j[r]; } (sh.undo ||= []).push({ id: m.id, c, rows: at2, was, from: F }); rows += ch; putCol(sh, c, textWith(x, n, L, (r) => (j[r] >= 0 ? T[j[r]] : null))); } }
+  mergedAway(c); return { rows };
+}
+function textWith(x, n, L, now) { const B = x.bytes, st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1), bytes = new Uint8Array(L), off = new Int32Array(n + 1); let at = 0;
+  for (let r = 0; r < n; r++) { const t = now(r); if (t) { bytes.set(t, at); at += t.length; } else { const e = en[r]; if (e - st[r] > 24) { bytes.set(B.subarray(st[r], e), at); at += e - st[r]; } else for (let i = st[r]; i < e; i++) bytes[at++] = B[i]; } off[r + 1] = at; } return { bytes, off, start: off.subarray(0, n), end: off.subarray(1) }; }
+function unmergePart(m) {   /* the newest merge (m.id) taken back */
+  let rows = 0, c = -1; for (const sh of shards.values()) { const u = sh.undo && sh.undo[sh.undo.length - 1]; if (!u || u.id !== m.id) continue; shardEp(); sh.undo.pop(); c = u.c; const x = sh.cols[c], n = sh.n; rows += u.rows.length;
+    if (x.codes) { const codes = new u.was.constructor(n), inv = u.inv, q = x.codes; for (let r = 0; r < n; r++) codes[r] = inv[q[r]]; for (let i = 0; i < u.rows.length; i++) codes[u.rows[i]] = u.was[i]; const y = { codes, dict: u.dict }; putCol(sh, c, y); }
+    else { const st = x.start || x.off.subarray(0, n), en = x.end || x.off.subarray(1), to = new Int32Array(n).fill(-1); let L = 0; for (let i = 0; i < u.rows.length; i++) to[u.rows[i]] = u.was[i]; for (let r = 0; r < n; r++) L += to[r] >= 0 ? u.from[to[r]].length : en[r] - st[r]; putCol(sh, c, textWith(x, n, L, (r) => (to[r] >= 0 ? u.from[to[r]] : null))); } }
+  if (c >= 0) mergedAway(c); return { rows };
+}
 /* One search over every column (rb/find.js, read only when a search is first asked for). The helper's columns are searched where they lie; what is remembered about them (repeated numbers and dates, numbered) goes with the table */
 let FND = null, fndKey = '', fndKeep = null; function finder() {
   if (FND) return FND; if (!self.RbFind) importScripts('find.js');

@@ -35,7 +35,7 @@ const worker = safe(inline(rd('app/worker.js').replace(/^importScripts\(.*$/m, '
 // helper is started by the page (the rebuild's rbHost route), so no worker needs an address next to itself (a double-clicked file has none).
 const have = (p) => existsSync(join(root, p));
 const LEAF = { 'lfc-pack-format1.js': 'vendor/lfcp/1.8.3/lfc-pack-format1.js', 'save.js': 'rb/save.js', 'parse.js': 'rb/parse.js', 'unpack.js': 'rb/unpack.js', 'pq.js': 'rb/pq.js', 'json.js': 'rb/json.js', 'sqlite.js': 'rb/sqlite.js', 'pqw.js': 'rb/pqw.js', 'zip-open.js': 'vendor/zip-open/1.24.0/zip-open.js' };
-for (const n of ['find.js', 'why.js']) if (have('rb/' + n)) LEAF[n] = 'rb/' + n;   // read on the first search, or the first question about a filtered group
+for (const n of ['find.js', 'why.js', 'rules.js']) if (have('rb/' + n)) LEAF[n] = 'rb/' + n;   // read on the first search, or the first question about a filtered group
 if (have('rb/memcap.js')) LEAF['memcap.js'] = 'rb/memcap.js';   // small memory maximums on Android
 const CHILD = { 'owner.js': 'rb/owner.js', 'packer.js': 'rb/packer.js', 'jsonw.js': 'rb/jsonw.js', 'sqlitew.js': 'rb/sqlitew.js', 'worker.js': 'rb/worker.js' };
 function rbSrc(file) {
@@ -49,14 +49,14 @@ function rbSrc(file) {
   return safe(c);
 }
 // A double-clicked file's workers may not load another script, so each worker's source carries every script it can load, in this order (memcap first: it must run before any memory is made)
-const NEEDS = { 'owner.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'pqw.js', 'zip-open.js', 'find.js', 'why.js'], 'packer.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js'], 'jsonw.js': ['memcap.js'], 'sqlitew.js': ['memcap.js', 'lfc-pack-format1.js', 'sqlite.js'], 'worker.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'json.js', 'sqlite.js', 'pqw.js', 'zip-open.js', 'why.js'] };
+const NEEDS = { 'owner.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'pqw.js', 'zip-open.js', 'find.js', 'why.js', 'rules.js'], 'packer.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js'], 'jsonw.js': ['memcap.js'], 'sqlitew.js': ['memcap.js', 'lfc-pack-format1.js', 'sqlite.js'], 'worker.js': ['memcap.js', 'lfc-pack-format1.js', 'save.js', 'parse.js', 'unpack.js', 'pq.js', 'json.js', 'sqlite.js', 'pqw.js', 'zip-open.js', 'why.js', 'rules.js'] };
 const ANDROID = `((/Android/.test((self.navigator||{}).userAgent||'')||/[#,&]wmax/.test(self.location.hash))&&!/nowmax/.test(self.location.hash))`;
 const RB = {}; for (const [n, f] of Object.entries(CHILD)) { RB['rb-' + n] = NEEDS[n].filter((k) => LEAF[k]).map((k) => (k === 'memcap.js' ? 'if' + ANDROID + '{\n' + rbSrc(LEAF[k]) + '\n}' : rbSrc(LEAF[k]))).join('\n;\n') + '\n;\n' + rbSrc(f); }
 const WASM = {}; for (const f of readdirSync(join(root, 'rb'))) if (f.endsWith('.wasm')) WASM[f.slice(0, -5)] = readFileSync(join(root, 'rb', f)).toString('base64');
 const PRE = `self.__ONE=1;self.__wasm=(n)=>Promise.resolve(new Response(Uint8Array.from(atob(self.__W[n]),(c)=>c.charCodeAt(0)),{headers:{'Content-Type':'application/wasm'}}));self.importScripts=()=>{};self.addEventListener('message',(e)=>{const k=e.data&&e.data.__kids;if(!k)return;e.stopImmediatePropagation();self.__kids={};for(const n in k)if(n!=='worker.js')self.__kids[n]=URL.createObjectURL(k[n]);});`;   // every script is already in the source
 // helpers without their own port switch get one (owner.js and sqlitew.js have it)
 const PORT = `{let port=null;const pm=self.postMessage.bind(self);self.postMessage=(m,t)=>port?port.postMessage(m,t):pm(m,t);self.addEventListener('message',(e)=>{if(!port&&e.data&&e.data.t==='__rbport'){e.stopImmediatePropagation();port=e.ports[0];port.onmessage=(x)=>self.onmessage&&self.onmessage(x);}});}`;
-const appSrc = ['find-ui.js', 'why-ui.js'].filter((n) => have('app/' + n)).map((n) => safe(rd('app/' + n)) + '\n;\n').join('') + safe(inline(rd('app/app.js'), 'app'));
+const appSrc = ['find-ui.js', 'why-ui.js', 'look-ui.js'].filter((n) => have('app/' + n)).map((n) => safe(rd('app/' + n)) + '\n;\n').join('') + safe(inline(rd('app/app.js'), 'app'));
 const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nreturn __M;\n})()');
 const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + safe(rd('rb/find.js')) + '\n;\n' + safe(rd('rb/findold.js')) + '\n;\n' + worker;

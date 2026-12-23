@@ -160,14 +160,14 @@
   }
   function previewOpen(m) {
     Object.assign(G, { preview: true, cols: m.columns, filters: {}, sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
-    fillTools(); findReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
+    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
   function previewGrow(m) {
     const was = scaled(); G.count = G.total = m.total; $('gridspace').style.height = spaceHeight() + 'px'; gridInfo();
     if (G.rows.length < WINDOW || scaled() !== was) { G.start = -1; loadWindow(); }
   }
   async function finishPreview(m) {   // the file is read: the same grid, now with all rows, sort and filter; the place in the list is kept
-    G.preview = false; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 }); $('findq').disabled = false;
+    G.preview = false; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 }); $('lookgo').disabled = false; $('findq').disabled = false;
     fillTools(); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; gridInfo(); status('Ready to use. Storing a copy in this browser…'); await loadWindow();
   }
   function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); }
@@ -199,7 +199,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); setTimeout(() => { try { f3Once({ type: 'warm' }).catch(() => {}); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); lookReset(); setTimeout(() => { try { f3Once({ type: 'warm' }).catch(() => {}); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -254,6 +254,15 @@
   let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const go = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); if (self.FindPanel) return go(); const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = go; s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
   $('findq').addEventListener('focus', () => findUi().then((u) => u.focus()).catch((e) => status(e.message, true))); $('findq').addEventListener('input', () => findUi().then((u) => u.input()).catch(() => {}));
   const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
+  // Rows worth a look (rebuild engine only: rb/rules.js; the panel is app/look-ui.js, read on the first tap)
+  let lookJs = null; function lookReset() { $('lookbox').hidden = !REB; $('lookgo').disabled = !!G.preview; $('look').hidden = true; $('look').innerHTML = ''; $('lookmsg').textContent = ''; }
+  async function lookRun() {
+    const b = $('lookgo'), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('lookmsg').textContent = 'Checking every row\u2026'; }, 150);
+    try { lookJs = lookJs || new Promise((ok, no) => { if (self.LookPanel) return ok(); const s = document.createElement('script'); s.src = 'look-ui.js'; s.onload = ok; s.onerror = () => { lookJs = null; no(new Error('The panel could not be read. Reload the page and try again.')); }; document.head.appendChild(s); });
+      const [r] = await Promise.all([call({ type: 'rules' }), lookJs]); if (r.type === 'error') { status(r.message, true); return r; } LookPanel.draw($('look'), r, { G, call, applyQuery, buildHead, status, again: lookRun }); clearTimeout(slow); $('lookmsg').textContent = ''; return r;
+    } catch (e) { status(e.message, true); } finally { clearTimeout(slow); b.disabled = false; if (/^Checking/.test($('lookmsg').textContent)) $('lookmsg').textContent = ''; }
+  }
+  $('lookgo').addEventListener('click', lookRun);
   async function addColumn(src, fn, name) {
     const r = await call({ type: 'derive', source: src, fn, name });
     if (r.type === 'error') { status(r.message, true); return r; }
@@ -310,7 +319,7 @@
     if (!window.__PAGE) await pageScript('pagekit.js');
     window.__PAGE.open({ call, name: String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/(-view)?-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]*$/, ''), count: G.count, total: G.total });
   });
-  window.__wb = { whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
+  window.__wb = { lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
   $('closegrid').addEventListener('click', () => { $('gridbox').hidden = true; });
 
   // Self-test: messy generated CSV, imported in the worker, read back, compared row by row.
