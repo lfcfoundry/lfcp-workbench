@@ -2,7 +2,7 @@
 
 First page built on the new ingestion core in `../src/ingest/`, as a classic Worker plus a plain page (no build step). It is separate from `experiments/lfcp-first-spike/`, which stays frozen on LFC-pack 0.4.19.
 
-**What it does:** imports a local CSV or TSV (any size the browser can slice), skips blank lines, names the line of any error, suggests a type for each column without converting values, writes LFCP with LFC-pack 0.5.0, checks the end marker and the footer row count, and only then lists the dataset as saved. It can be cancelled, which removes the partial file.
+**What it does:** imports a local data file (CSV and TSV of any size the browser can slice; also text, JSON, GeoJSON, NDJSON, XML, Excel and OpenDocument sheets, Feather and Arrow, dBase, Stata, SQLite, Parquet, gzip and zip; the page's file picker lists every type), skips blank lines, names the line of any error, suggests a type for each column without converting values, writes LFCP (LFC-pack 1.4.1 inside the page; LFCP format 3 Open and Save through LFC-pack 2.0.0), checks the end marker and the footer row count, and only then lists the dataset as saved. It can be cancelled, which removes the partial file.
 
 **Where data lives:** OPFS when the browser has it (Firefox 158, Chromium 155). WebKitGTK 2.52.6 has no `navigator.storage`, so there the page keeps datasets in memory for the tab and says so on screen.
 
@@ -10,7 +10,7 @@ First page built on the new ingestion core in `../src/ingest/`, as a classic Wor
 
 **Buttons:** Import, Cancel, Run self-test (generates a messy 20,000-row CSV, imports it, reads every value back and compares), Copy results (plain-text report, no screenshots needed).
 
-**Limits today:** CSV and TSV only; browsing holds only the footer and one block; filter and sort decode only the columns they use (up to 20,000,000 rows; tested at 18.2 million rows (800 MB), read one block at a time; other files fall back to decoding every row, up to 1,000,000 rows); blank-line skipping means a file with only one column cannot hold an empty value on its own line.
+**Limits today:** Format 2 files are not opened (the page says to open them with lfc-pack 1.8.9, save again, and open the new file here); browsing holds only the footer and one block; filter and sort decode only the columns they use (up to 20,000,000 rows; tested at 18.2 million rows (800 MB), read one block at a time; other files fall back to decoding every row, up to 1,000,000 rows); blank-line skipping means a file with only one column cannot hold an empty value on its own line.
 
 **Run it:** `python3 -m http.server 8080` from the repo root, then open `http://localhost:8080/app/index.html`. Browser checks: `python3 tests/browser-run.py firefox|chromium|webkit` (pass/fail, one browser at a time; see `docs/DEVELOPMENT.md`).
 
@@ -37,6 +37,13 @@ Imported data is stored in blocks of about 2 MB of row text (it was 256 KB at fi
 
 ## Date filters on seconds
 A date column keeps its values as epoch seconds (read from the kept bytes, after the import is done). A date filter (`>`, `>=`, `<`, `<=` with a bound such as `2024-01-15` or `2024-01-15 10:30:00`) is rewritten into a number filter on those seconds, using the same clock as the stored seconds (UTC), so a date-only filter no longer shifts with the browser time zone. On the 1.5 million row taxi file a date filter went from 300-400 ms to 20-50 ms. It is skipped for the sort column and for streamed views. Code: `tsFilters` and `useTsFilters` in `app/worker.js`.
+
+## LFCP format 3 (open and Save)
+The download from "Save as LFCP" is an LFCP format 3 file (lfc-pack 2.0): smaller than before (e-commerce 1.77 MB against 3.67 MB) and read the same way by the JavaScript, Python and Go readers. Decimal columns are written as real numbers (the format 1 files of earlier builds kept them as whole numbers scaled by 10^decimals, with the scale only in this browser's list, so outside readers saw 125 for 1.25).
+- **Save made ahead:** once an open table has sat still for 2 seconds, the page builds the view's Save in memory (format 1, for this browser's list) and the format 3 helper packs it (for the download). A Save tapped after that keeps both as they are, so it packs nothing. A Save tapped while they are being made waits for them. Any filter, sort, added column or new table drops them; a Save tapped right after such a step packs as it goes, which takes about twice as long as before (it packs both formats).
+- **Open:** a format 3 file (or the first table of a file holding several) chosen in Import is read by the format 3 helper and imported like a CSV. Format 2 files are refused with one plain sentence: format 2 is retired.
+- **Kept in this browser:** the copy in this browser's saved list stays in format 1, which the grid browses, so filters, sorts and summaries run as before, and tables saved by earlier builds (2026.11.14.0941 and 2026.12.05.0930) keep opening.
+- The helper is `f3.js`, with `../vendor/lfcp/2.0.0/` (see its PROVENANCE.md). It starts 1.5 s after a table opens, never at page load. The page's security policy adds `worker-src blob:` for lfc-pack 2.0's helper threads.
 
 ## Save to LFCP
 Save packs the current view into an LFCP file. It borrows the import's idle pack workers while the table is live, gathers the rows and writes with synchronous file handles, and a failed Save reports the error instead of hanging. On pages that are cross-origin isolated with 6 or more threads, Save packs in parallel through shared memory (spare helpers: a quarter of the threads, 2 below 8 threads, up to 4). Tables over 5 million rows skip the shared copies and spare helpers: on the 15.3 million row Wikimedia file they cost memory and Firefox ran out of it, and its Save is one batch anyway. Test options: `noSaveHelpers`, `forceShared`.

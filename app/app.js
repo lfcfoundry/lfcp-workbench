@@ -15,7 +15,21 @@
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
   const FR = self.FieldReport ? FieldReport.start({ name: 'lfcp-workbench', version: ($('ver') && $('ver').textContent) || '' }) : null;   /* hidden speed report and error log: five quick taps in the top-left corner (no network) */
-  const call = (msg) => new Promise((resolve) => { const id = 'j' + (++seq), t0 = performance.now(); waiters.set(id, FR ? (r) => { if (r && r.type !== 'error') FR.time(msg.type, performance.now() - t0); resolve(r); } : resolve); worker.postMessage(Object.assign({ id }, msg)); });
+  const call = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq), t0 = performance.now(); waiters.set(id, FR ? (r) => { if (r && r.type !== 'error') FR.time(msg.type, performance.now() - t0); resolve(r); } : resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
+  // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
+  // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
+  // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
+  // imported or setting the same filter again keeps it, and every real change (filter, sort, new column, delete, import) leaves it unused.
+  const VIEWMSG = new Set(['open', 'query', 'derive', 'delete', 'gen', 'genclean', 'import']);
+  let viewGen = 0, pre = null, preT = 0, preBusy = null, dataGen = 0, openName = null, qState = '', saveBusy = 0;   // preBusy: the Save made ahead now running ({ g, p })
+  const qKey = (m) => { const f = {}; for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
+  const viewSig = () => dataGen + '|' + openName + '|' + qState;
+  function schedulePre() { clearTimeout(preT); if (/[?&](noprepack=1|engine=rebuild)/.test(location.search)) return;   /* the rebuild does not answer a dry Save (it would keep a file every time); it has its own Save made ahead */ preT = setTimeout(prePack, 2000); }
+  async function prePack() {
+    if (preBusy || saveBusy || (pre && pre.g === viewSig()) || !G.cols.length || active) return; const g = viewSig(); let done, doneW; preBusy = { g, p: new Promise((r) => (done = r)), w: new Promise((r) => (doneW = r)) };
+    try { const r = await call({ type: 'exportLfcp', dry: true }); doneW(); window.__preLast = { type: r.type, g, viewGen, ep: r.ep, epNow: r.epNow, ms: r.ms, msg: r.message }; if (r.type !== 'exportedLfcp' || g !== viewSig() || !r.dryId) return; /* dryId: the worker kept it (no step changed the rows while it was built) */ const b3 = await toFormat3(r); if (g === viewSig()) pre = { g, b3, rows: r.rows, dryId: r.dryId }; }
+    catch { /* a Save made ahead is only a head start: the Save itself still works */ } finally { preBusy = null; doneW(); done(); }
+  }
   const table = (rows, keys) => rows.length ? '<div class="wrap"><table><thead><tr>' + keys.map((k) => '<th>' + esc(k) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + keys.map((k) => '<td title="' + esc(r[k]) + '">' + esc(r[k]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p>No rows.</p>';
 
   worker.onmessage = (e) => {
@@ -25,7 +39,7 @@
     if (m.type === 'notice') { encNote = m.text || ''; if (m.widths) fwGuess = m.widths; return; }
     if (m.type === 'earlyChart') { if (m.off) ecHide(); else if (!ecFinal) ecDraw(m.key, m.bars, m.rows, false); return; }
     if (m.type === 'previewGrow') { if (G.preview) previewGrow(m); return; }
-    if (m.type === 'live') ecLive();
+    if (m.type === 'live') { ecLive(); openName = m.name; qState = qKey({}); dataGen++; }   // the imported table is the view now, with no filter or sort
     if (m.type === 'live' && G.preview && !liveHook) { liveSeen = performance.now(); liveDone = finishPreview(m); return; }
     if (m.type === 'live') { liveSeen = performance.now(); liveDone = (liveHook || ((x) => { status('Ready to use. Storing a copy in this browser…'); return openGrid(x.name); }))(m); return; }   // the worker has parsed the file and keeps the columns: the grid can open before the save ends
     if (m.type === 'liveclosed') { G.preview = false; $('gridbox').hidden = true; return; }
@@ -96,8 +110,16 @@
   async function runImport(file, inline, opts) {
     ecHide();     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id;
-    const res = await new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });
+    let res = null;
+    if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
+    else if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
+      status('Reading the LFCP file…');
+      try { const x = await f3Call({ type: 'open', file }); encNote = (x.note ? x.note + ' ' : '') + 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 3 file.'; if (!x.rows) throw new Error('This LFCP file has no rows.'); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
+      catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
+    }
+    if (!res) res = await new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('selftest').disabled = false; $('go').disabled = !$('file').files.length;
+    if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '')); encNote = ''; if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
     else status((res.type === 'cancelled' ? 'Cancelled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'cancelled');
     return res;
@@ -170,11 +192,12 @@
       G.filters[G.cols[+inp.dataset.filter].name] = inp.value; clearTimeout(G.timer); G.timer = setTimeout(typedRun, 200);
     }));
   }
+  // openGrid also starts the format 3 helper 1.5 s after a table opens, so the first Save does not wait for it to load.
   async function openGrid(name) {
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); setTimeout(() => { try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -239,11 +262,27 @@
     $('gres').innerHTML = '<table><tr>' + r.headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>' + r.rows.slice(0, 200).map((x) => '<tr>' + x.map((v) => '<td>' + esc(v) + '</td>').join('') + '</tr>').join('') + '</table>';
     $('gmsg').textContent = r.groups.toLocaleString() + ' groups from ' + r.rowsUsed.toLocaleString() + ' rows in ' + r.ms + ' ms'; G.lastGroup = r; $('gsave').disabled = false; return r;
   }
-  async function saveLfcp(download) {
-    askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); const r = await call({ type: 'exportLfcp' });
+  // Format 3 helper (app/f3.js, lfc-pack 2.0): started at the first Save and kept for the next one.
+  let F3 = null, f3seq = 0; const f3wait = new Map();
+  function f3() { if (F3) return F3; F3 = new Worker(window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
+  function f3Call(msg) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res, rej }); f3().postMessage(Object.assign({ id }, msg)); }); }
+  async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
+  async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
+  function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
+  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await saveLfcpRun(download); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  async function saveLfcpRun(download) {
+    askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
+    const ready = download && pre && pre.g === viewSig() ? pre : null;
+    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
-    if (download) { const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(2) + ' MB.'); const k = KEPT.get(r.stored || r.name); if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
+    let out = r.blob, bytes = r.bytes, f3ms = 0;
+    if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
+      status('Writing the LFCP format 3 file…'); const t3 = performance.now();
+      try { const b3 = r.pre ? r.pre : await toFormat3(r); out = new Blob([b3]); bytes = b3.byteLength; f3ms = Math.round(performance.now() - t3); r.f3ms = f3ms; r.f3bytes = bytes; }
+      catch (e) { status('Saved in this browser, but the format 3 file could not be written: ' + (e && e.message || e), true); return Object.assign(r, { type: 'error', message: String(e && e.message || e) }); }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format 3' : '') + ' (also kept in this browser).'); const k = KEPT.get(r.stored || r.name); if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
   }
   $('dgo').addEventListener('click', () => addColumn($('dsrc').value, $('dfn').value, $('dname').value || $('dfn').value));
   $('ggo').addEventListener('click', () => summarize($('gkey').value, $('gfn').value, $('gcol').value, $('geq').value, $('gkey2').value));
@@ -549,7 +588,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.04.2107 (LFC-pack 1.4.1)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1602 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

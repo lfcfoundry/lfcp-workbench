@@ -288,6 +288,7 @@ let PICKF = null;   /* the .lfcp file picked from the computer that is open now 
 async function lfcImport(m, src) {   /* a saved file: date columns that cannot be kept as dates in every block are read again as text, the rest stays as it is */
   for (;;) try { return await doImport(m, src); } catch (e) { const bad = e && e.bad, cols = src.pq.cols; if (!bad || !bad.length || !cols.some((c) => c.type === 'date' && bad.includes(c.name))) throw e;
     const text = (c) => (bad.includes(c.name) ? { name: c.name, type: 'string', nullable: c.nullable } : c); src = { pq: Object.assign({}, src.pq, { cols: cols.map(text), entryColumns: src.pq.entryColumns.map(text) }) }; m = Object.assign({}, m, { eager: true, quiet: m.quiet || earlySent }); } }
+let SAVEDCOLS = null;
 async function openSaved(m) {
   const p0 = performance.now(); const got = await findSaved(m.name); if (!got) throw new Error('not here'); PH = { find: performance.now() - p0 };
   const sp = !got.pre && SAVEPRE && SAVEPRE.name === m.name && got.file && got.file.size === SAVEPRE.size ? SAVEPRE.pre : null; if (sp) SAVEPRE = null;
@@ -297,6 +298,7 @@ async function openSaved(m) {
   await LfcPack.init(); R = await LfcPack.open(rdc); } PH.foot = performance.now() - p0; PH.t0 = p0;
   if (!R.blocks.length || R.blocks.some((b) => b.kind !== 'f' || b.table)) throw new Error('not flat');
   const cols = got.entry.columns.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0, fmt: c.fmt || 0 }));
+  SAVEDCOLS = { name: m.name, cols: got.entry.columns };   /* an unfiltered Save hands this stored file back, which may hold decimals as scaled whole numbers */
   const file = got.file instanceof File && got.file.name === m.name ? got.file : new File([got.file], m.name);
   await lfcImport({ id: m.id, type: 'import', file, eager: m.eager, quiet: m.quiet }, { pq: { lfc: true, R, b0p, foot: seen, cols, entryColumns: got.entry.columns, groups: R.blocks.map((b, i) => ({ blk: i, rows: b.rows, off: b.offset, len: b.length })) } });
   PICKF = null; OPF = { gen: importGen, file, cols, bytes: got.bytes || null }; if (!/opidle/.test(location.hash)) opPrefetch();   // wide files: the file read starts at once (off this thread); #opidle = wait for a quiet moment   // one place: this saved file can be summarized here from the file itself (see onePlace)
@@ -361,7 +363,7 @@ async function doRecover(m) {
   } catch (err) { send('error', m.id, { message: 'Could not recover ' + m.name + ': ' + String(err && err.message || err) }); } }
 function saved(id, r) { savedOnce = true; if (SVH > 1) setTimeout(() => { if (headers) fillSpare(); }, 0);
   r.name = r.stored || String(srcName || 'dataset').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
-  if (r.rows == null) r.rows = filtered || order ? viewCount : totalRows(); send('exportedLfcp', id, r); fpcBuild(r.name); ncBuild(r.name); if (r.stored) return;
+  if (r.rows == null) r.rows = filtered || order ? viewCount : totalRows(); if (!r.cols3 && SAVEDCOLS && r.stored === SAVEDCOLS.name) r.cols3 = SAVEDCOLS.cols; if (!r.cols3 && headers) r.cols3 = catColumns();   /* column types for the page's format 3 writer */ send('exportedLfcp', id, r); fpcBuild(r.name); ncBuild(r.name); if (r.stored) return;
   const entry = { name: r.name, source: srcName, rows: r.rows, bytes: r.bytes, columns: catColumns(), created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' };
   (async () => { try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }), w = await (await dir.getFileHandle(r.name, { create: true })).createWritable(); await w.write(r.blob); await w.close();
     await catAdd(dir, entry); keepNote(r.name, 'browser'); spareFoot(r.name, r.blob); } catch (e) { memKeep(r.name, r.blob, entry); keepNote(r.name, 'tab', whyNot(e)); } })();   // no browser storage: kept in this tab (the download still works)
