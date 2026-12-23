@@ -237,9 +237,11 @@
     const opts = (f) => G.cols.filter(f || (() => true)).map((c) => '<option>' + esc(c.name) + '</option>').join('');
     $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option>' + f + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
   };
+  // A page script read on first use: a file beside the page, or in the one-file page its own text carried inside (allowed by its hash)
+  const pageScript = (name) => new Promise((res, rej) => { const s = document.createElement('script'), own = document.getElementById('ui-' + name); if (own) { s.textContent = own.textContent; document.head.appendChild(s); res(); } else { s.src = name; s.onload = res; s.onerror = rej; document.head.appendChild(s); } });
   // What sets the filtered rows apart from all others (rebuild engine only: rb/why.js; the panel is app/why-ui.js, read on the first tap)
   const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => (k === '\u0001find') ? (G.filters[k].col == null ? 'any column' : G.filters[k].col) + ' has \u201c' + G.filters[k].q + '\u201d' : k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
-  function whyShow() { const on = /[?&]engine=rebuild/.test(location.search) && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
+  function whyShow() { const on = REB && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
   let whyJs = null; async function whyRun() {
     const b = $('whygo'), t = whyText(), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('whymsg').textContent = 'Comparing…'; }, 150);
     try { whyJs = whyJs || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'why-ui.js'; s.onload = res; s.onerror = () => rej(new Error('The panel could not be read')); document.head.appendChild(s); });
@@ -251,7 +253,7 @@
   // One search over every column (rebuild engine: rb/find.js; the list under the box is app/find-ui.js, read when the box is first tapped)
   let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
   $('findq').addEventListener('focus', () => findUi().then((u) => u.focus()).catch((e) => status(e.message, true))); $('findq').addEventListener('input', () => findUi().then((u) => u.input()).catch(() => {}));
-  const findReset = () => { G.mark = null; $('find').hidden = !/[?&]engine=rebuild/.test(location.search); $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
+  const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
   async function addColumn(src, fn, name) {
     const r = await call({ type: 'derive', source: src, fn, name });
     if (r.type === 'error') { status(r.message, true); return r; }
@@ -300,7 +302,7 @@
   $('exportpage').addEventListener('click', async () => {
     if (G.preview) { status('The file is still being read; try again when the rows are all in.', true); return; }
     const w = settled(); if (w) await w;
-    if (!window.__PAGE) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'pagekit.js'; s.onload = res; s.onerror = rej; document.body.appendChild(s); });
+    if (!window.__PAGE) await pageScript('pagekit.js');
     window.__PAGE.open({ call, name: String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/(-view)?-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]*$/, ''), count: G.count, total: G.total });
   });
   window.__wb = { whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
