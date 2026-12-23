@@ -1,6 +1,7 @@
 // LFCP Workbench rebuild: coordinator worker. Keeps only shard metadata; owners keep the rows.
 const PWS = !/nopwshare/.test(location.hash);   /* page-load warm-up of the count module, shared with the helpers (WebKitGTK grants count 34.5 -> 23 ms, Arrow 27) */
 'use strict';
+if ((/Android/.test((self.navigator || {}).userAgent || '') || /[#,&]wmax/.test(location.hash)) && !/nowmax/.test(location.hash)) importScripts(new URL('memcap.js', self.location.href).href);   // Android: small memory maximums, see memcap.js
 /* Firefox 158 can freeze a worker for good inside new Worker() when that worker starts its own helpers (about 1 load in 40-60 here; a 10-line page with no Workbench code does it too). A page that loads rb/host.js (RbHost.attach) starts the helpers itself and hands this worker a port to each: mkW gives back a Worker-like object over that port. Other browsers, or no host page, or #nohost: plain nested workers as before. */
 const FFX = /Firefox\//.test((self.navigator || {}).userAgent || '') && !/nohost/.test(location.hash); let HOST = false, HOST2 = false, hostId = 0;
 self.addEventListener('message', (e) => { if (e.data && e.data.type === 'rbHost') { HOST = true; HOST2 = e.data.v >= 2; e.stopImmediatePropagation(); } else if (e.data && e.data.type === 'rbDead') { const f = HDEAD.get(e.data.hid); if (f) f(); e.stopImmediatePropagation(); } });
