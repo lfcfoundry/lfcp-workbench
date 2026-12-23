@@ -4,6 +4,11 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## December 23
+
+- Files the Workbench cannot read (DuckDB databases, .zst, .tar and similar) are now refused with a plain message instead of opening as garbage rows.
+- Arrow and Feather files open again, and Excel files open in WebKitGTK.
+
 ## December 17
 - Rebuild tester page (2026.12.17.0852): faster reopen of a saved table and the WebAssembly filter. The live app is unchanged.
 - Rebuild tester page (2026.12.17.0407 and 2026.12.17.0109): now checks that every side gives the same answers, saves Arrow files compressed, and reopens in a fresh DuckDB.
