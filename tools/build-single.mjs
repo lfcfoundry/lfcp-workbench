@@ -34,8 +34,10 @@ const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nretu
 const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + worker;
 for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--|import\(\s*['"]\.|\bimportScripts\(['"]/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
+const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
+if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
 const css = rd('app/app.css').trim();
-const app = 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\n' + appSrc
+const app = 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\nwindow.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src").textContent], { type: "text/javascript" }));\n' + appSrc
 // --autobig=N: the page runs the N MB big-file test by itself when it opens (a phone cannot add ?bigtest=N to a downloaded file)
 const autoBig = (process.argv.find((a) => a.startsWith('--autobig=')) || '').slice(10);
 const appFinal = autoBig ? app.replace('const bt = /[?&]bigtest=(\\d+)/.exec(location.search);', 'const bt = /[?&]bigtest=(\\d+)/.exec(location.search) || [0, ' + Number(autoBig) + '];') : app;
@@ -43,6 +45,7 @@ const h = (t) => "'sha256-" + createHash('sha256').update(t).digest('base64') + 
 let html = rd('app/index.html');
 html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${h(appFinal)} 'wasm-unsafe-eval'; style-src ${h(css)}; worker-src blob:; connect-src ${test ? 'http://127.0.0.1:*' : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'">`);
 html = html.replace('<link rel="stylesheet" href="app.css">', '<style>' + css + '</style>').replace('<script defer src="app.js"></script>', '');
-html = html.replace('</body>', '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script>' + appFinal + '</script>\n</body>');
+// a function replacement: the sources contain '$' sequences that a replacement string would expand
+html = html.replace('</body>', () => '<script type="text/plain" id="wsrc">' + workerSrc + '</script>\n<script type="text/plain" id="f3src">' + f3Src + '</script>\n<script>' + appFinal + '</script>\n</body>');
 writeFileSync(out, html);
 console.log('wrote ' + out + ' (' + (html.length / 1024).toFixed(0) + ' KB)' + (test ? ' [test build]' : ''));

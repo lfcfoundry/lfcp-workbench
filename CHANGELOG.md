@@ -5,7 +5,9 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
 ## December 23
-
+- Live app: JSON lines files keep values inside nested objects (like "http":{"status":200}) and keys that first appear late in the file; before, those cells came out empty or were lost.
+- Live app: SQLite tables whose key is written on its own line (like the Chinook sample) now load their ID columns instead of empty ones.
+- Live app (2026.12.23.1039): opens LFCP format 3 files, and Save downloads format 3 (smaller, and decimals now read right in other programs). Format 2 files are refused with a plain message.
 - The public Workbench page is now the current app: it opens Excel, Parquet, Arrow, SQLite, JSON and zipped files, not only CSV.
 - Files the Workbench cannot read (DuckDB databases, .zst, .tar and similar) are now refused with a plain message instead of opening as garbage rows.
 - Arrow and Feather files open again, and Excel files open in WebKitGTK.
