@@ -241,7 +241,7 @@ const RbSave = (() => {
   function narrow8(ids) { const v = NA(Uint8Array, ids.length); for (let i = 0; i < ids.length; i++) v[i] = ids[i]; recycle(ids.buffer); return v; }
   function narrow16(ids) { const v = NA(Uint16Array, ids.length); for (let i = 0; i < ids.length; i++) v[i] = ids[i]; recycle(ids.buffer); return v; }
   function assemble(L, names, kinds, ts) { let n = 0; for (const p of L) n += p.P.length; const o = {}, ZP = /zprof/.test(self.location.hash), at = [];
-    for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c]; if (q0 && q0.lay) { const v = NA(Float64Array, n); for (const p of L) sF64(v, p.cols[c].v, p.P); o[names[c]] = { kind: 'ts', unit: 'ms', fmt: q0.lay, values: v }; continue; }
+    for (let c = 0; c < names.length; c++) { if (ZP) at.push(Math.round(performance.now())); const k = kinds[c], q0 = L[0].cols[c]; if (q0 && q0.lay) { const v = NA(Float64Array, n); for (const p of L) sF64(v, p.cols[c].v, p.P); o[names[c]] = ts && ts[c] && ts[c].text ? tsTextCol(v, ts[c].pfmt) : { kind: 'ts', unit: 'ms', fmt: q0.lay, values: v }; continue; }
       if (q0 instanceof Int32Array && asmOn(n)) { const v = asmNumW(L, c, n, Int32Array, SX.sct32); if (v) { o[names[c]] = v; continue; } }
       if (q0 instanceof Int32Array) { const v = NA(Int32Array, n); for (const p of L) sI32(v, p.cols[c], p.P); o[names[c]] = v; continue; }
       if (q0 && q0.dict && n >= WJ && !WOFF && wLabels(L, c) >= WL && wGet()) { const w = joinW(L, c, n); if (w) { o[names[c]] = w; continue; } }

@@ -256,6 +256,25 @@ async function kept() {
   const ok = i1.type === 'done' && o.type === 'opened' && got === norm(want), fast = i2.type === 'done' && t2 <= 2 * t1 + 500;
   return [[ok, ok ? '' : o.type + ' ' + (o.message || '') + firstDiff(want, got)], [fast, fast ? '' : `second file ${Math.round(t2)} ms, first ${Math.round(t1)} ms`], took, st.where];
 }
+/* Dec 23: a kept table opened in a page started afterwards (what a reload does) sorts and saves right. Long decimals are kept as exact text and were sorted as text (-0.003 before -90), and a sorted Save with date-times
+   before 1970 failed. Where the browser keeps nothing between pages, the saved file is picked instead. The true cells are made here. */
+async function reloaded() {
+  const N = 20000, rows = [], p2 = (x) => String(x).padStart(2, '0'), norm = (t) => t.replace(/\r\n/g, '\n').trim(), head = 'seq,lat,at', out = [];
+  for (let i = 0; i < N; i++) { const k = (i * 7919) % N, v = k - N / 2, w = (i * 104729) % N; rows.push([String(i), (v < 0 ? '-' : '') + Math.floor(Math.abs(v) / 120) + '.' + p2(Math.abs(v) % 120 >> 1) + (v & 1 ? '7' : '3') + '4567890123456' + (1 + i % 9), (1930 + Math.floor(w / 250)) + '-' + p2(1 + Math.floor(w % 250 / 25)) + '-' + p2(1 + w % 25) + ' ' + p2(i % 24) + ':' + p2(i % 60) + ':00']); }
+  const csvOf = (l) => [head, ...l.map((r) => r.join(','))].join('\n'), byLat = rows.slice().sort((x, y) => +x[1] - +y[1]), cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0), byAt = rows.slice().sort((x, y) => cmp(x[2], y[2]));
+  const A = engine(rebuild), i1 = await A.call({ type: 'import', file: new File([csvOf(rows) + '\n'], 'reloaded.csv', { type: 'text/csv' }), delimiter: ',' }); if (i1.type !== 'done') { A.end(); return [['the reload file is imported', false, i1.message || i1.type]]; }
+  const name = i1.dataset.name; await A.call({ type: 'open', name }); await A.call({ type: 'query', filters: {}, sort: null }); const sv = await A.call({ type: 'exportLfcp' }); if (!sv.blob) { A.end(); return [['the reload file is saved', false, sv.message || sv.type]]; }
+  let there = false; for (let k = 0; k < 40 && !there && navigator.storage && navigator.storage.getDirectory; k++) { await new Promise((r) => setTimeout(r, 250)); const C = engine(rebuild), l = await C.call({ type: 'list' }); there = (l.datasets || []).some((d) => d.name === name); C.end(); } A.end();
+  const start = async (blob) => { const F = engine(rebuild); if (!blob && there) { await F.call({ type: 'list' }); await F.call({ type: 'open', name }); } else { const p = await F.call({ type: 'import', file: new File([blob || sv.blob], 'reloaded.lfcp'), delimiter: 'auto' }); if (p.type === 'done') await F.call({ type: 'open', name: p.dataset.name }); } return F; };
+  const cells = async (F) => { const x = await F.call({ type: 'export', delim: ',', bom: false }); return x.type === 'error' ? x.message : norm(await text(x)); }, how = there ? 'a kept table opened after a reload: ' : 'a saved file opened in a new page: ', say = (n, got, want) => out.push([how + n, got === want, got === want ? '' : firstDiff(want, String(got))]);
+  for (const [col, want, n] of [['lat', byLat, 'long decimals'], ['at', byAt, 'date-times before 1970']]) {
+    const F = await start(), s = await F.call({ type: 'query', filters: {}, sort: { col, dir: 'asc' } }); say('a sort by ' + n, s.type === 'error' ? s.message : await cells(F), csvOf(want));
+    const s2 = await F.call({ type: 'exportLfcp' }); if (!s2.blob) say('a Save sorted by ' + n, s2.message || s2.type, 'a file'); else { const G = await start(s2.blob); await G.call({ type: 'query', filters: {}, sort: null }); say('a Save sorted by ' + n + ', opened again', await cells(G), csvOf(want)); G.end(); }
+    if (col === 'lat') { const q = await F.call({ type: 'query', filters: { lat: '>=60' }, sort: null }); say('a filter by value on long decimals', q.type === 'error' ? q.message : await cells(F), csvOf(rows.filter((r) => +r[1] >= 60))); }
+    F.end(); }
+  if (there) { const D = engine(rebuild); await D.call({ type: 'delete', name }); D.end(); }
+  return out;
+}
 /* Dec 23: whole numbers too long for a browser number (17 to 19 digits, negative, blank) and IDs with a leading zero must come out of a filtered, a sorted and a filtered-and-sorted Save exactly as they went in.
    The true cells are made here, not taken from either engine. The sort and the filter are on a small counting column, so the order is certain. */
 async function longNums() {
@@ -292,6 +311,7 @@ async function mixedDates() {
   return out;
 }
 for (const [name, ok, why] of await mixedDates()) out.push({ name, ok, why });
+for (const [name, ok, why] of await reloaded()) out.push({ name, ok, why });
 for (const [name, ok, why] of await longNums()) out.push({ name, ok, why });
 for (const [name, ok, why] of await longFilters()) out.push({ name, ok, why });
 /* Dec 23: filters on a column kept as exact text that looks like numbers: long whole numbers, all different, and 12.50 next to 12.5. =, != and a list answer from the text, >, <, >=, <= by value

@@ -155,6 +155,7 @@ function lfcCols(b, cols, want) {
     else { let len = 0; for (let i = 0; i < n; i++) { const L = v.end[i] - v.start[i]; if (!L) nulls++; len += L; off[i + 1] = len; } bytes = new Uint8Array(len); for (let i = 0; i < n; i++) bytes.set(v.bytes.subarray(v.start[i], v.end[i]), off[i]); }
     const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); out.push(x); meta.push({ nulls });
   }
+  for (let c = 0; c < pl.length; c++) if ((cols[c].type === 'number' || cols[c].type === 'integer') && (pl[c].kind === 'text' || pl[c].kind === 'dict')) pl[c].numText = 1;   /* a saved number column kept as exact text (long decimals) still sorts and filters by value */
   return { out, pl, meta };
 }
 /* Lazy open of a saved file (#lazyopen): a shard holds only its row count and the fixed plan; each column is read from the file (one block, only the keys asked) the first time a step needs it.
