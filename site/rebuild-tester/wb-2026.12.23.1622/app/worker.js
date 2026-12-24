@@ -7,7 +7,7 @@ let msgEpoch = 0;
 function idleRun(f) { if (self.__noIdleWarm || !isChromium) return setTimeout(f, 0); let e = msgEpoch; const tick = () => { if (msgEpoch === e && !opBusy) f(); else { e = msgEpoch; setTimeout(tick, 15); } }; setTimeout(tick, 15); }   // a warm-up runs only after 15 ms with no new message (it was landing right in front of the first summarize); Chromium only: Firefox totals read about 7% slower with it, WebKitGTK's e-commerce import 70-85 ms slower   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save   // counts every message the page sends (except list); the idle repack runs only when nothing at all came in since the Save
 const NOTRIAL = { numberTrial: false };   // lfc-pack 1.4.1: the internal import copy and Save are packed without the number-format trial (about 14% of pack time; files are bigger there); a repack when idle can use the default. Ignored by the older library.
 
-const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
+const DIR = 'lt-workbench-test', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
 const enc = new TextEncoder(), jobs = new Map();
 let core = null;
 let NOQ = false;   // this import reads a space-separated list whose quote marks are ordinary characters (see spaceNoQuote)

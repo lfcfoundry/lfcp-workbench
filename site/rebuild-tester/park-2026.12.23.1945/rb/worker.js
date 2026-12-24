@@ -135,7 +135,7 @@ async function doImport(m, src, qs) { tsNeg = null; B0 = null; B0tok++; IMP0 = t
 }
 // Storing: at idle the owners' pre-packed pieces are written, in file order, to browser storage as an ordinary stored dataset (the same folder and catalog as the current engine),
 // so the saved-datasets list and reopening work as before. A later Save of the whole table (no derived columns) hands over the stored file: nothing is packed twice.
-const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json'; let storeP = null, stored = null;
+const DIR = 'lt-workbench-test', CATALOG = 'catalog.json'; let storeP = null, stored = null;
 // Saved files kept in this tab when the browser has no storage (WebKitGTK here): name -> { file, entry }. They join the saved-datasets list and open like stored ones.
 const MEMF = new Map();
 function memKeep(name, blob, entry) {   /* a save kept in this tab (no browser storage, as in WebKitGTK): a moment later, while nothing else runs, its footer and first block are read, so opening it later shows rows at once (#nopreopen turns this off) */

@@ -218,7 +218,7 @@ const panel = () => {
   setBar(ST.jobs.length ? ST.results.length / ST.jobs.length : 0);
 };
 setInterval(() => { if (ST && ST.running) panel(); }, 500);
-async function wipe() { try { const d = await navigator.storage.getDirectory(); await d.removeEntry('lfcfoundry-workbench', { recursive: true }).catch(() => {}); await d.removeEntry('lt-unzip.csv').catch(() => {}); } catch (e) { /* none */ } }
+async function wipe() { try { const d = await navigator.storage.getDirectory(); await d.removeEntry('lt-workbench-test', { recursive: true }).catch(() => {}); await d.removeEntry('lt-unzip.csv').catch(() => {}); } catch (e) { /* none */ } }
 // ---- test files: downloaded from this site (the public Wikimedia and NASA servers do not allow downloads from other sites), unpacked in the browser, kept in browser storage ----
 async function hosted(name, parts, header, label, plain) {
   if (MEM) { if (MEMF[name]) return MEMF[name]; const chunks = []; if (header) chunks.push(new TextEncoder().encode(header)); dl.on = true; dl.label = label; dl.t = performance.now(); panel(); try { for (const pt of parts) { const r = await fetch(pt); if (!r.ok) throw new Error(pt + ' answered ' + r.status); const counted = r.body.pipeThrough(new TransformStream({ transform(c, ctl) { dl.got += c.length; ctl.enqueue(c); } })), rd = (plain ? counted : counted.pipeThrough(new DecompressionStream('gzip'))).getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); } } } finally { dl.on = false; } return (MEMF[name] = new File(chunks, name)); }
