@@ -51,12 +51,33 @@ function sameDecimals(a) { let d = -1; for (let i = 0; i < a.length; i++) { cons
 function byRows(b, meta) { const rows = LfcPack.unpackRows(b), o = Object.create(null); for (const c of meta) { const k = c.name, a = rows.map((r) => (Object.prototype.hasOwnProperty.call(r, k) && r[k] != null ? r[k] : null)); o[k] = a.every((x) => x === null || typeof x === 'number') && a.some((x) => x !== null) ? Float64Array.from(a, (x) => (x === null ? NaN : x)) : a; } return o; }
 /* lfc-pack 2.0.0 to 2.0.3 takes a plain list's kind from its first value: in a list that mixes numbers, words and true/false (JSON files), words after a first number were lost (found Dec 24). Such a list is handed over as text. */
 function oneKind(a) { let t = ''; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null) continue; const k = typeof x; if (!t) t = k; else if (k !== t) return a.map((v) => (v == null ? null : typeof v === 'string' ? v : typeof v === 'object' ? JSON.stringify(v) : String(v))); } return a; }
-let warmed = null;
+let warmed = null, busy = 0;
+/* Chromium: the practice run waits while the page answers a step (hold / go from app/app.js). lfc-pack hands its practice jobs (low) to its helpers one column at a time; the ones not yet handed over are kept here.
+   A real Save answers them with nothing, as lfc-pack does with its own queued practice jobs. Without this a summary tapped 1 s after opening took 0.1 s longer. */
+let held = false, HELD = [], goOn = [];
+if (V8F3) { const W0 = self.Worker; self.Worker = class extends W0 { postMessage(m, t) { if (held && m && m.low) HELD.push([this, m, t]); else super.postMessage(m, t); } }; }
+function hold(on) { held = on; if (on) return; const h = HELD, g = goOn; HELD = []; goOn = []; for (const [w, m, t] of h) w.postMessage(m, t); for (const f of g) f(); }
+function dropHeld() { held = false; const h = HELD, g = goOn; HELD = []; goOn = []; for (const [w, m] of h) if (w.onmessage) w.onmessage({ data: { id: m.id, r: null } }); for (const f of g) f(); }
+/* Chromium: the practice run (type warm) only wrote; the reading half of a first Save (the kept bytes back to columns) ran in slow first-run code.
+   Two made-up blocks are packed as the Workbench packs them and read a few times, one short task each; a real job stops it. #nof3read = off */
+async function warmRead() {
+  const turn = () => new Promise((r) => setTimeout(() => (held ? goOn.push(r) : r()), 0)), n = 16384, P = { level: 3, blockBytes: 2097152, share: false, numberTrial: false }; let r = 12345; const rnd = () => (r = (Math.imul(r, 1103515245) + 12345) | 0, (r >>> 8) / 16777216);
+  const S = LfcPack.packStream(Object.assign({}, P, { meta: {} })), parts = [];
+  for (let b = 0; b < 2; b++) {
+    const a = new Float64Array(n), i1 = new Float64Array(n), c = new Array(n), d = new Array(n), t = new Array(n), z = new Array(n);
+    for (let i = 0; i < n; i++) { const k = (rnd() * 300) | 0; a[i] = Math.round(rnd() * 1e4); i1[i] = i * 3 + (k & 3); c[i] = 'label ' + k; d[i] = 'id-' + ((rnd() * 1e9) | 0); t[i] = '2026-' + (10 + (i >> 12) % 3) + '-' + (10 + (i >> 9) % 18) + ' ' + (10 + (i >> 5) % 14) + ':' + (10 + i % 50) + ':00'; z[i] = k % 7 ? k : null; }
+    if (busy) return; parts.push(...S.pushPacked(await LfcPack.packBlock({ a, i1, c, d, t, z }, P))); await turn();
+  }
+  parts.push(...S.finish()); const f = new Uint8Array(await new Blob(parts).arrayBuffer());
+  for (let k = 0; k < 6; k++) { if (busy) return; await turn(); if (busy) return; await LfcPack.unpackColumnsParallel(f, { nulls: 'NaN', workers: -1 }); }
+}
 self.onmessage = async (e) => {
   const m = e.data || {};
+  if (m.type === 'hold') { if (!busy) hold(m.on); return; }
+  if (m.type === 'save') { busy++; dropHeld(); }
   try {
     await init();
-    if (m.type === 'warm') { warmed = warmed || Promise.resolve(LfcPack.tables.warm && LfcPack.tables.warm(V8F3 ? { workers: F3W } : undefined)).catch(() => {}); await warmed; self.postMessage({ id: m.id, ok: true }); return; }
+    if (m.type === 'warm') { warmed = warmed || Promise.resolve(LfcPack.tables.warm && LfcPack.tables.warm(V8F3 ? { workers: F3W } : undefined)).then(() => { if (V8F3 && !m.noread && !busy) return warmRead(); }).catch((e) => { if (self.__F3DBG) throw e; }); await warmed; self.postMessage({ id: m.id, ok: true }); return; }
     if (m.type === 'open') {   // a format 3 file -> CSV parts for the import
       const t0 = performance.now(), b = new Uint8Array(await m.file.arrayBuffer());
       if (!isLfcp(b)) throw new Error('This is not an LFCP table file.');

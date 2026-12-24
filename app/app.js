@@ -22,7 +22,8 @@
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
   const FR = self.FieldReport ? FieldReport.start({ name: 'lfcp-workbench', version: ($('ver') && $('ver').textContent) || '' }) : null;   /* hidden speed report and error log: five quick taps in the top-left corner (no network) */
-  const call = (msg) => { if (F3Q && f3T && msg.type !== 'page' && msg.type !== 'list') f3Later(500); if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq), t0 = performance.now(); waiters.set(id, FR ? (r) => { if (r && r.type !== 'error') FR.time(msg.type, performance.now() - t0); resolve(r); } : resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
+  const call = (msg) => { if (F3Q && msg.type !== 'page' && msg.type !== 'list') { if (f3T) f3Later(1500); else if (f3W) { f3Hold(1); const p0 = call0(msg); p0.then(() => f3Hold(-1), () => f3Hold(-1)); return p0; } } return call0(msg); };
+  const call0 = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq), t0 = performance.now(); waiters.set(id, FR ? (r) => { if (r && r.type !== 'error') FR.time(msg.type, performance.now() - t0); resolve(r); } : resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -115,7 +116,9 @@
       el.className = low ? 'bad' : '';
     } catch { el.textContent = ''; } }
   async function runImport(file, inline, opts) {
-    ecHide();     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
+    ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
+    const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
+    $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id;
     let res = null;
     if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
@@ -125,6 +128,7 @@
       catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
     }
     if (!res) res = await new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });
+    if (h0) f3Hold(-1);
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('selftest').disabled = false; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '')); encNote = ''; if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
@@ -204,7 +208,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); f3Later(REB && f3Soon ? 50 : F3Q ? 500 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -282,9 +286,13 @@
   }
   // Format 3 helper (app/f3.js, lfc-pack 2.0): started at the first Save and kept for the next one.
   let F3 = null, f3seq = 0; const f3wait = new Map();
-  /* Dec 24: the Save helper practises once after a file opened. Chromium: 0.5 s after the last step (at most 3 s after opening), so it is done before a first sort at 1.5 s and never starts between two early taps. #f3late = 1.5 s after opening, as before */
-  const F3Q = REB && /Chrome\/|Chromium\//.test(navigator.userAgent) && !/f3late/.test(location.hash); let f3T = 0, f3At = 0;
-  const f3Later = (ms, first) => { if (first) f3At = performance.now(); else if (!f3T || performance.now() - f3At > 2500) return; clearTimeout(f3T); f3T = setTimeout(() => { f3T = 0; try { f3Once({ type: 'warm' }).catch(() => {}); } catch {} }, ms); };
+  /* Dec 24: the Save helper practises once. Chromium: 1.2 s after the page starts, before a file is picked, so the practice is out of the way of the first steps (started 0.5 s after a file opened, it made a first sort or summary
+     tapped about 1 s after opening take 0.05 to 0.14 s longer). A file picked before that: 1.5 s after the table opened or after the last step (at most 4 s after opening). #f3late = never before a file is open */
+  const F3Q = REB && /Chrome\/|Chromium\//.test(navigator.userAgent); let f3T = 0, f3At = 0, f3Pre = false, f3In = 0;
+  if (F3Q && !/f3late/.test(location.hash)) setTimeout(() => { if (f3In || f3At || F3 || document.visibilityState === 'hidden') return; f3Pre = true; f3Later(0, 1); }, 1200);
+  const f3Later = (ms, first) => { if (first) f3At = performance.now(); else if (!f3T || performance.now() - f3At > 2500) return; clearTimeout(f3T); f3T = setTimeout(() => { f3T = 0; try { f3W = F3Q && !/nof3hold/.test(location.hash); f3Once({ type: 'warm', noread: /nof3read/.test(location.hash) }).catch(() => {}).then(() => { f3W = false; }); } catch {} }, ms); };
+  /* while the practice run goes on (f3W), a step stops it, and it goes on 0.15 s after the answer */
+  let f3W = false, f3H = 0, f3G = 0; const f3Hold = (d) => { f3H += d; clearTimeout(f3G); if (!F3) return; if (d > 0) { if (f3H === 1) F3.postMessage({ type: 'hold', on: true }); } else if (!f3H) f3G = setTimeout(() => { if (F3) F3.postMessage({ type: 'hold', on: false }); }, 150); };
   function f3() { if (F3) return F3; F3 = new Worker(window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
   /* A helper that never answers must not leave a Save or an open waiting: past the time limit (or after an error) it is ended, and a fresh one tries once more on its own, with no helpers of its own. If that fails too, the caller shows the message. */
   /* WebKit compiles the format 3 helper slowly (over 1.5 s), so there it starts 50 ms after a table opens, not 1.5 s: the first filtered Save on the shop table took 1.3 s before, 0.7 s with this and with app/f3.js reading that first small Save on its own thread. Starting it when the page opens made the shop file open 0.8 s later. #nof3soon = as before */
@@ -623,7 +631,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0851 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1040 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
