@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:">
+<link rel="icon" href="data:,"><title>Big table opening tester</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1b2433;--muted:#566277;--soft:#f1f4f9;--line:#dde3ee;--hero:#0f2a47;--hero-fg:#f3f7fc;--hero-muted:#a9bdd6;--accent:#1f7ae0;--us:#1f6fb5;--us-pale:#b9d3ea;--dot:#0b2e52;--rival:#7b8494;--bad:#c62828;--good:#1b7f4b;--font:'Segoe UI',system-ui,sans-serif;--mono:ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1522;--fg:#e4ebf5;--muted:#9db0c8;--soft:#13233a;--line:#25364f;--hero:#08111d;--accent:#4c9bf5;--us:#4c9bf5;--us-pale:#23466e;--dot:#d7e8fb;--rival:#8f9bb0;--bad:#ff7b72;--good:#56d08e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 var(--font)}
+header{background:var(--hero);color:var(--hero-fg);padding:22px 16px 20px}
+.in{max-width:1080px;margin:0 auto}
+header .tag{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--hero-muted)}
+h1{font-size:clamp(24px,5vw,34px);font-weight:800;letter-spacing:-.01em;line-height:1.15;margin:6px 0 6px}
+header p{margin:0;color:var(--hero-muted);max-width:46rem}
+main{padding:16px 16px 40px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px}.bar button{flex:1 1 130px;max-width:220px}
+button{font:inherit;font-weight:600;min-height:48px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button small{display:block;font-weight:400;font-size:12px;opacity:.85}
+.card{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 14px;background:var(--bg)}
+.prog{height:12px;border-radius:6px;background:var(--soft);overflow:hidden;margin:10px 0 8px}
+.prog i{display:block;height:100%;width:0;background:var(--accent);border-radius:6px;transition:width .25s}
+#st{font-weight:600}
+#sub{color:var(--muted);font-size:14px;min-height:1.5em}
+.score{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
+.score div{border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.score b{display:block;font-size:28px;line-height:1.1;font-weight:800;letter-spacing:-.01em}
+.score span{color:var(--muted);font-size:13px}
+h2{font-size:20px;margin:0 0 2px;line-height:1.2}
+.note{color:var(--muted);font-size:13px;margin:0 0 10px}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}.panels>div{max-width:460px}
+.panels h3{font-size:15px;margin:0 0 2px}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:var(--font)}
+details{margin:0 0 14px}
+summary{cursor:pointer;font-weight:600;padding:6px 0}
+pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono);padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--soft);margin:8px 0 0;max-height:60vh;overflow:auto}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted);margin:0 0 8px}
+.key i{display:inline-block;width:22px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.float{position:sticky;top:0;z-index:20;background:var(--bg);margin:0 -16px 14px;padding:8px 16px 2px;border-bottom:1px solid var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.55)}
+.float .card{padding:8px 12px;margin:0 0 8px}.float .prog{height:8px;margin:6px 0 4px}.float #sub{font-size:13px;min-height:0}
+.float .score{grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 8px}.float .score div{padding:6px 10px;border-radius:10px}.float .score b{font-size:22px}.float .score span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11.5px;line-height:1.25}
+@media(max-width:640px){.float{margin:0 -12px 10px;padding:4px 12px 0}.float .card{padding:5px 10px;margin:0 0 5px}.float #st{font-size:14px;line-height:1.25}.float .prog{height:6px;margin:4px 0 2px}.float #sub{font-size:12px;line-height:1.3;min-height:1.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.float .score{gap:4px;margin:0 0 5px}.float .score div{padding:4px 6px;border-radius:8px}.float .score b{font-size:16px}.float .score span{font-size:9.5px;line-height:1.2;-webkit-line-clamp:3}}
+.devline{font-size:13px;color:var(--muted);margin:0 0 10px}.devline #plan,.devline #prev{display:inline;margin:0}
+
+.bar button{max-width:none}
+.t{border-top:1px solid var(--line);padding:10px 0}.t:first-child{border-top:0}.t h3{font-size:15px;margin:0 0 4px}.t .r{display:grid;grid-template-columns:86px 1fr 74px;gap:8px;align-items:center;font-size:13px;margin:3px 0}.t .b{height:14px;border-radius:3px;min-width:2px;transition:width .3s}.t .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}.t p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+</style></head>
+<body>
+<header><div class="in"><div class="tag">LFC Foundry tester</div><h1>Do smaller files open slower?</h1>
+<p>Opens the same tables from two saved files: a plain one and a smaller one. Measure only; nothing is sent anywhere.</p></div></header>
+<main><div class="in">
+<div class="bar"><button id="go" class="primary">Start<small>1 to 2 minutes, runs by itself</small></button><button id="stop" disabled>Stop<small>keeps results</small></button><button id="copy" disabled>Copy results<small>as text</small></button></div>
+<div class="devline" id="dev"></div>
+<div class="float"><div class="card"><div id="st">Ready. Tap Start once and leave this page open.</div><div class="prog"><i id="pb"></i></div><div id="sub"></div></div>
+<div class="score"><div><b id="s1">-</b><span>tables done</span></div><div><b id="s2">-</b><span>longest added wait</span></div><div><b id="s3">-</b><span>less to download, all tables</span></div><div><b id="s4">-</b><span>wrong cells</span></div></div></div>
+<div class="card"><h2 id="head">Time to open each table</h2><p class="note">Shorter is better. Middle of several rounds; the two files take turns.</p>
+<div class="key"><span><i style="background:var(--rival)"></i>plain file</span><span><i style="background:var(--us)"></i>smaller file</span></div><div id="rows"></div></div>
+<details><summary>What is measured</summary><p class="note">Each table is real public data, saved twice in the trial version of LFCP format 4. The smaller file stores some columns in another row order and works some columns out from others. Both files hold the same cells. The clock runs from handing over the downloaded file until the whole table is ready; the download is not in the time. On the tables marked "cells compared", every cell of both files is compared. Tables that need more room than this device has are reported and skipped.</p><p class="note">Data: <a href="https://github.com/owid/energy-data">energy</a> and <a href="https://github.com/owid/co2-data">CO2</a> from Our World in Data (CC BY 4.0); NFL plays from <a href="https://github.com/nflverse/nflverse-data">nflverse</a> (CC BY 4.0); Covid counts from <a href="https://github.com/nytimes/covid-19-data">The New York Times</a>, based on reports from state and local health agencies; taxi rides from the <a href="https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page">New York City Taxi and Limousine Commission</a>. Saved in another file form, values unchanged. The data keeps its own license (the Covid counts are for non-commercial use); the code here is MIT, Copyright (c) 2026 LFC Foundry.</p></details>
+<details id="rawd"><summary>Results as text</summary><pre id="out">Nothing yet.</pre></details>
+</div></main>
+<script src="app/guess.js?v=2026.12.24.0843"></script><script src="app/f4.js?v=2026.12.24.0843"></script>
+<script>
+'use strict';
+const VER='2026.12.24.0843',$=id=>document.getElementById(id),TABLES=[{"id": "energy", "name": "World energy", "check": 1, "MB": [1.89, 1.27]}, {"id": "co2", "name": "World CO2", "check": 1, "MB": [2.81, 1.82]}, {"id": "nfl", "name": "NFL plays, one season", "check": 0, "MB": [14.5, 11.26]}, {"id": "covid", "name": "Covid counts by county", "check": 0, "MB": [2.12, 1.5]}, {"id": "taxi3", "name": "Taxi rides, full month", "check": 0, "MB": [32.32, 25.77]}],now=()=>performance.now(),wait=ms=>new Promise(r=>setTimeout(r,ms)),md=a=>[...a].sort((x,y)=>x-y)[a.length>>1],f1=x=>x<100?x.toFixed(1):String(Math.round(x)),num=n=>n.toLocaleString('en-US');
+let stopped=false,running=false,f4=null,lock=null,hidden=0,res=[],t0=0,note='',DL=0;const TOTAL=TABLES.reduce((a,t)=>a+t.MB[0]+t.MB[1],0);
+const ua=navigator.userAgent,m=/(Firefox|Chrome|Version)\/([\d]+)/.exec(ua)||[],BR=(m[1]==='Version'?'Safari or WebKit':m[1]||'browser')+' '+(m[2]||'?')+(/Android/.test(ua)?' on Android':''),DEV=BR+', '+(navigator.hardwareConcurrency||'?')+' threads, memory reported '+(navigator.deviceMemory?navigator.deviceMemory+' GB':'not given');
+$('dev').textContent=DEV+'. Downloads '+Math.round(TOTAL)+' MB; use Wi-Fi.';
+addEventListener('visibilitychange',()=>{if(document.hidden&&running)hidden++;else if(running)keep()});
+async function keep(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+function bar(x){$('pb').style.width=Math.min(100,100*x).toFixed(1)+'%'}
+function say(a,b){$('st').textContent=a;$('sub').textContent=b||''}
+async function get(t,k,step){const r=await fetch('data/'+t.id+'-'+k+'.f4d?v='+VER);if(!r.ok)throw Error('download failed ('+r.status+')');const rd=r.body.getReader(),p=[];let n=0;for(;;){const{done,value}=await rd.read();if(done)break;p.push(value);n+=value.length;$('sub').textContent='Downloading '+(k==='n'?'plain':'smaller')+' file: '+(n/1e6).toFixed(1)+' of '+t.MB[k==='n'?0:1].toFixed(1)+' MB';step(n/1e6/(t.MB[0]+t.MB[1]));if(stopped){rd.cancel();throw Error('stopped')}}return new Blob(p)}
+function draw(){let h='',mx=1;for(const r of res)if(r.n)mx=Math.max(mx,r.n,r.k);for(const r of res){h+='<div class="t"><h3>'+r.name+'</h3>';if(r.err)h+='<p>Did not finish: '+r.err.replace(/[<&]/g,' ')+'</p>';else for(const[k,c,l]of[['n','--rival','plain'],['k','--us','smaller']])h+='<div class="r"><span>'+l+'</span><span class="b" style="background:var('+c+');width:'+(100*r[k]/mx).toFixed(1)+'%"></span><span class="v">'+f1(r[k])+' ms</span></div>';if(!r.err)h+='<p>'+(r.k-r.n>0?f1(r.k-r.n)+' ms more':f1(r.n-r.k)+' ms less')+' with the smaller file; '+num(r.rows)+' rows, '+r.cols+' columns; '+r.MB[0].toFixed(1)+' to '+r.MB[1].toFixed(1)+' MB; '+r.runs+' rounds.</p>';h+='</div>'}$('rows').innerHTML=h;
+ const ok=res.filter(r=>!r.err&&r.runs);$('s1').textContent=ok.length+' of '+TABLES.length;if(!ok.length)return;const w=Math.max(...ok.map(r=>r.k-r.n));$('s2').textContent=w<=0?'none':f1(w)+' ms';$('s2').style.color=w>=100?'var(--bad)':'var(--good)';const a=ok.reduce((x,r)=>x+r.MB[0],0),b=ok.reduce((x,r)=>x+r.MB[1],0);$('s3').textContent=Math.round(100*(1-b/a))+'%';const c=ok.filter(r=>r.wrong!==undefined);if(c.length){const q=c.reduce((x,r)=>x+r.wrong,0);$('s4').textContent=num(q);$('s4').style.color=q?'var(--bad)':'var(--good)'}
+ text()}
+function text(){const L=['Big table opening tester '+VER+' (LFCP format 4 trial)',DEV,'Helpers: 4. Whole-table opening, middle (quickest) in ms, plain file | smaller file'];for(const r of res)L.push(r.err?r.name+': DID NOT FINISH, '+r.err:r.name+' ('+num(r.rows)+' x '+r.cols+'): '+f1(r.n)+' ('+f1(r.nl)+') | '+f1(r.k)+' ('+f1(r.kl)+'), '+(r.k>=r.n?'+':'')+f1(r.k-r.n)+' ms ('+(100*(r.k/r.n-1)).toFixed(0)+'%), '+r.MB.map(x=>x.toFixed(2)).join(' | ')+' MB, first open '+f1(r.n1)+' | '+f1(r.k1)+', helper memory '+r.mem.join(' | ')+' MB, '+r.runs+' rounds'+(r.wrong===undefined?'':', cells compared '+num(r.cells)+', wrong '+r.wrong));
+ const ok=res.filter(r=>!r.err&&r.runs);if(ok.length)L.push('SUMMARY: '+ok.length+' of '+TABLES.length+' tables, longest added wait '+f1(Math.max(...ok.map(r=>r.k-r.n)))+' ms, wrong cells '+ok.reduce((x,r)=>x+(r.wrong||0),0)+', page hidden '+hidden+' times, '+Math.round((now()-t0)/1000)+' s'+(note?', '+note:''));$('out').textContent=L.join('\n')}
+async function run(){running=true;stopped=false;res=[];hidden=0;note='';t0=now();$('go').disabled=true;$('copy').disabled=true;$('stop').disabled=false;say('Starting...','Getting the helpers ready');bar(.01);keep();
+ try{f4=f4||await F4.start({helpers:4,base:'app/'});if(f4.warming)await f4.warming;
+ for(let i=0;i<TABLES.length&&!stopped;i++){const t=TABLES[i],r={name:t.name,MB:t.MB,runs:0,cols:0,rows:0},A={n:[],k:[]},lead='Table '+(i+1)+' of '+TABLES.length+': '+t.name,part=j=>bar((i+j)/TABLES.length);say(lead,'');part(.02);
+  try{const F={n:await get(t,'n',x=>part(.02+.38*x)),k:await get(t,'k',x=>part(.02+.38*(x+t.MB[0]/(t.MB[0]+t.MB[1]))))};part(.4);await wait(500);const mem={},one=async k=>{const a=now(),T=await f4.load(F[k]);return[now()-a,T]};let T;for(const k of['n','k']){$('sub').textContent='First open, '+(k==='n'?'plain':'smaller')+' file';[r[k+'1'],T]=await one(k);if(t.check){if(k==='n'){r.e=await f4.exportPieces();r.T=T}else{const m=await f4.compareColumns(r.T,r.e,T,await f4.exportPieces());r.wrong=m.wrong;r.cells=m.cells;r.e=r.T=null}}mem[k]=Math.round((await f4.memory()).reduce((x,y)=>x+y.wasm,0)/1048576);await wait(30)}
+   r.rows=T.rows;r.cols=(T.names||T.cols||[]).length;r.mem=[mem.n,mem.k];await wait(1200);const s=now(),N=9;for(let j=0;j<N&&!stopped&&(j<3||now()-s<16000);j++){for(const k of j%2?['k','n']:['n','k']){const v=await one(k);A[k].push(v[0]);await wait(20)}r.n=md(A.n);r.k=md(A.k);r.nl=Math.min(...A.n);r.kl=Math.min(...A.k);r.runs=j+1;$('sub').textContent='Round '+(j+1)+' of up to '+N+': '+f1(r.n)+' ms plain, '+f1(r.k)+' ms smaller';part(.45+.55*(j+1)/N);if(!j)res.push(r);draw()}}
+  catch(e){if(stopped)break;r.err=String(e&&e.message||e).slice(0,160);if(!res.includes(r))res.push(r);draw();try{for(const w of f4.ws)w.terminate()}catch(_){}f4=await F4.start({helpers:4,base:'app/'})}}
+ }catch(e){note='stopped by an error: '+String(e&&e.message||e).slice(0,160)}
+ running=false;try{lock&&lock.release()}catch(e){}text();bar(1);say(note?'The run ended early. Tap Copy results.':stopped?'Stopped. Tap Copy results.':'Done. Tap Copy results.',note);$('go').disabled=false;$('stop').disabled=true;$('copy').disabled=false;$('copy').className='primary';$('go').className='';document.documentElement.dataset.done='1'}
+$('go').onclick=run;$('stop').onclick=()=>{stopped=true;say('Stopping after this round...')};
+$('copy').onclick=async()=>{const t=$('out').textContent;let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();try{ok=document.execCommand('copy')}catch(_){}a.remove()}$('st').textContent=ok?'Copied. Paste it into the chat.':'Copy was refused. Open "Results as text" and copy it by hand.';if(!ok)$('rawd').open=true};
+if(new URLSearchParams(location.search).get('auto')==='quick')run();
+</script></body></html>
