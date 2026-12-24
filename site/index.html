@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cnLT1DwCymH+5M25KoVDbzYVeN7B7uOBhOISLcueQvU=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2y/WKVsIpnf+55RC1RgU6TWEelSEUe1Wnnw5TuDsWA0=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench (import)</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -34,7 +34,7 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}th,td{border-bottom:1p
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.23.1915</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.23.2001</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -424,7 +424,7 @@ function sortKey(type, dec) {
 // columns: [{name, type}]; filters: {columnName: text}; sort: {col, dir:'asc'|'desc'} | null
 // Returns {indices: Uint32Array of matching row numbers in display order, errors: {columnName: message}}.
 function runQuery(rows, columns, { filters = {}, sort = null } = {}) {
-  const errors = {}, active = [];
+  const errors = Object.create(null), active = [];
   for (const c of columns) {
     const text = filters[c.name]; if (!text) continue;
     const { filter, error } = parseFilter(text, c.type);
@@ -581,7 +581,7 @@ function codesFirst(ids, ok, n) {
 // which distinct values of a dictionary column pass a filter (1 or 0 per id)
 function codeTable(c, filter, decimals) { const ok = new Uint8Array(c.dict.length); for (let q = 0; q < ok.length; q++) ok[q] = matches(filter, c.dict[q], decimals) ? 1 : 0; return { ids: c.ids, ok }; }
 function runColumnQuery(cols, n, columns, { filters = {}, sort = null, top = 0 } = {}, opts = {}) {
-  const errors = {}, active = [];
+  const errors = Object.create(null), active = [];
   for (const c of columns) {
     const text = filters[c.name]; if (!text) continue;
     const { filter, error } = parseFilter(text, c.type);
@@ -921,7 +921,7 @@ function groupBy(cols, n, rows, { key, aggs }) {
 
 // Group by a dictionary-coded column: ids[i] is the index into dict (the distinct texts), no text is read per row. Same result shape as groupBy.
 // Other aggregates read the same cols as groupBy; a dictionary column used as the 'rate' column is compared by id (equals is looked up once).
-function groupByCodes(ids, dict, cols, n, rows, { aggs, codeCols = {} }) {
+function groupByCodes(ids, dict, cols, n, rows, { aggs, codeCols = Object.create(null) }) {
   const m = rows ? rows.length : n, G = dict.length, counts = new Float64Array(G);
   if (rows) for (let i = 0; i < m; i++) counts[ids[rows[i]]]++; else for (let i = 0; i < m; i++) counts[ids[i]]++;
   const values = [];
@@ -2252,7 +2252,7 @@ return __M;
     function build(p) {
       var t = p.t, c, i;
       if (t === 7) {
-        var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, o = {}, v;
+        var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, o = Object.create(null), v;
         for (i = 0; i < n; i++) {
           switch (kind[i]) { case 1: v = STRS[TI++]; break; case 8: c = cc[i]; v = c.a[c.i++]; break; case 2: c = cc[i]; v = c.a[c.i++]; break; case 3: c = cc[i]; v = c.a[c.i++] === 1; break; case 4: v = null; break; default: v = build(subs[i]); }
           if (p.proto && keys[i] === '__proto__') Object.defineProperty(o, keys[i], { value: v, enumerable: true, writable: true, configurable: true }); else o[keys[i]] = v;
@@ -2286,7 +2286,7 @@ return __M;
         var mask = new Uint8Array(p.n); for (var q = 0; q < wi.length; q++) mask[wi[q]] = 1;
         p.wi = wi; p.wm = mask; p.wk = want;
       }
-      var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, mask = p.wm, i, c, v, vals = [], o = {};
+      var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, mask = p.wm, i, c, v, vals = [], o = Object.create(null);
       for (i = 0; i < n; i++) {
         if (mask[i] === 0) { switch (kind[i]) { case 1: TI++; break; case 8: case 2: case 3: cc[i].i++; break; case 4: break; default: skipP(subs[i]); } continue; }
         switch (kind[i]) { case 1: v = STRS[TI++]; break; case 8: c = cc[i]; v = c.a[c.i++]; break; case 2: c = cc[i]; v = c.a[c.i++]; break; case 3: c = cc[i]; v = c.a[c.i++] === 1; break; case 4: v = null; break; default: v = build(subs[i]); }
@@ -3405,7 +3405,7 @@ return __M;
   }
   function eqRegion(eqf) {   // the filters of all blocks, stored after the blocks (not in the footer, which every open reads): u32 index length, index JSON, filter bits
     var idx = [], parts = [], at = 0, i, k, e, o;
-    for (i = 0; i < eqf.length; i++) { if (!eqf[i]) { idx.push(0); continue; } o = {}; for (k in eqf[i]) { e = eqf[i][k]; o[k] = [at, e[0].length, e[1], e[2], e[3]]; parts.push(e[0]); at += e[0].length; } idx.push(o); }
+    for (i = 0; i < eqf.length; i++) { if (!eqf[i]) { idx.push(0); continue; } o = Object.create(null); for (k in eqf[i]) { e = eqf[i][k]; o[k] = [at, e[0].length, e[1], e[2], e[3]]; parts.push(e[0]); at += e[0].length; } idx.push(o); }
     var ij = te.encode(JSON.stringify(idx)); return concat([u32le(ij.length), ij].concat(parts));
   }
   function eqRegionRead(r) {   // -> per block {key: [bits, k, type, has null]}
@@ -4008,7 +4008,7 @@ return __M;
     var id = keys.join('\u0000') + '\u0001' + keys.length, f = genCache[id], j, src;
     if (f !== undefined) return f;
     if (genRefused) return null;
-    try { src = 'var o={};'; for (j = 0; j < keys.length; j++) src += 'o[' + JSON.stringify(keys[j]) + ']=c[' + j + '][i];'; f = genCache[id] = new Function('c', 'i', src + 'return o;'); }
+    try { src = 'var o=Object.create(null);'; for (j = 0; j < keys.length; j++) src += 'o[' + JSON.stringify(keys[j]) + ']=c[' + j + '][i];'; f = genCache[id] = new Function('c', 'i', src + 'return o;'); }
     catch (e) { genRefused = true; return null; }
     return f;
   }
@@ -4023,7 +4023,7 @@ return __M;
     var K = keys.length, j;
     function R(i) { this[ROWI] = i; }
     for (j = 0; j < K; j++) (function (arr, key) { Object.defineProperty(R.prototype, key, { get: function () { return arr[this[ROWI]]; }, enumerable: true, configurable: true }); })(vals[j], keys[j]);
-    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = {}, k; for (k = 0; k < K; k++) o[keys[k]] = vals[k][this[ROWI]]; return o; }, enumerable: false });
+    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = Object.create(null), k; for (k = 0; k < K; k++) o[keys[k]] = vals[k][this[ROWI]]; return o; }, enumerable: false });
     var out = new Array(n), i; for (i = 0; i < n; i++) out[i] = new R(i);
     return out;
   }
@@ -4031,7 +4031,7 @@ return __M;
     var cols = new Array(K), j;
     function R(i) { this[ROWI] = i; }
     for (j = 0; j < K; j++) (function (j, key) { Object.defineProperty(R.prototype, key, { get: function () { var a = cols[j]; if (a === undefined) a = cols[j] = decodeAt(j); return a[this[ROWI]]; }, enumerable: true, configurable: true }); })(j, keys[j]);
-    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = {}, k; for (k = 0; k < K; k++) o[keys[k]] = this[keys[k]]; return o; }, enumerable: false });
+    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = Object.create(null), k; for (k = 0; k < K; k++) o[keys[k]] = this[keys[k]]; return o; }, enumerable: false });
     var out = new Array(n), i; for (i = 0; i < n; i++) out[i] = new R(i);
     return out;
   }
@@ -4059,7 +4059,7 @@ return __M;
         }
       }
       for (j = 0; j < K; j++) vals[j] = F.cols[j] === null ? null : F.cols[j].pre ? F.cols[j].pre : decodeColumn(meta.cols[j], zs, F.cols[j].fr);
-      if (ordList) { for (i = 0; i < n; i++) { var sq2 = ordList[ordIds[i]], m2 = sq2.length; o = {}; for (j = 0; j < m2; j++) { var kk = sq2[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i] = o; } return out; }
+      if (ordList) { for (i = 0; i < n; i++) { var sq2 = ordList[ordIds[i]], m2 = sq2.length; o = Object.create(null); for (j = 0; j < m2; j++) { var kk = sq2[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i] = o; } return out; }
       // column by column (the row-object rule): every row object is made first, then each key is assigned down its column, so the objects share one shape history
       // dense block (every key in every row): cloning one object that already has all the keys lays each row out once. Whether that is faster depends on the engine, so it is timed once against the plain way on the first dense block and the answer is kept per number of keys
       var dense = !hasProto && K > 0 && K <= 250, tpl, ts;
@@ -4078,7 +4078,7 @@ return __M;
         for (i = 0; i < n; i++) { var by = i >> 3, bt = i & 7, all = true;
           for (j = 0; j < ns && all; j++) all = ((pl[sj[j] + by] >> bt) & 1) === 1;
           if (all) { o = { ...tp2 }; for (j = 0; j < nb; j++) o[RK[j]] = full[j] ? RV[j][i] : RV[j][pt[j]++]; out[i] = o; continue; }
-          o = {}; if (toHash) { o.__h = 0; delete o.__h; }
+          o = Object.create(null); if (toHash) { o.__h = 0; delete o.__h; }
           for (j = 0; j < nb; j++) { if (full[j]) o[RK[j]] = RV[j][i]; else if ((pl[RB[j] + by] >> bt) & 1) o[RK[j]] = RV[j][pt[j]++]; }
           out[i] = o; }
         return out;
@@ -4106,7 +4106,7 @@ return __M;
       if (F.ordList) {
         var ordList = F.ordList, ordIds = F.ordIds, sq, kk;
         for (i = 0; i < lo; i++) { sq = ordList[ordIds[i]]; for (j = 0; j < sq.length; j++) ptr[sq[j]]++; }
-        for (i = lo; i < hi; i++) { sq = ordList[ordIds[i]]; o = {}; for (j = 0; j < sq.length; j++) { kk = sq[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i - lo] = o; }
+        for (i = lo; i < hi; i++) { sq = ordList[ordIds[i]]; o = Object.create(null); for (j = 0; j < sq.length; j++) { kk = sq[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i - lo] = o; }
         return out;
       }
       if (!hasProto && m) { var sr = new Int32Array(m); for (i = 0; i < m; i++) sr[i] = lo + i; if (sparseV8(F, K, n, sr, m)) return selRows(F, vals, sr, m); }
@@ -4326,7 +4326,7 @@ return __M;
       var tp = JSON.parse(ts + '}'), toHash = nb >= 24;
       for (i = 0; i < m; i++) { all = true; for (j = 0; j < ns && all; j++) all = SG[j][i] !== undefined;
         if (all) { o = { ...tp }; for (j = 0; j < nb; j++) o[RK[j]] = RG[j][i]; out[i] = o; continue; }
-        o = {}; if (toHash) { o.__h = 0; delete o.__h; }
+        o = Object.create(null); if (toHash) { o.__h = 0; delete o.__h; }
         for (j = 0; j < nb; j++) { x = RG[j][i]; if (x !== undefined) o[RK[j]] = x; }
         out[i] = o; }
       return out;
@@ -4361,7 +4361,7 @@ return __M;
     readEq = guard(readEq);
     // typed-columns read (no row objects): { n, keys, cols: { key: values }, present: { key: Uint8Array bit plane or null when every row has it } }; a key missing from some rows has values only for the rows that carry it, in row order
     function columns(F, want, nan, into, off) {
-      var meta = F.meta, n = F.n, K = meta.keys.length, pl = F.pl, pb = (n + 7) >> 3, cols = {}, present = {}, j, v;
+      var meta = F.meta, n = F.n, K = meta.keys.length, pl = F.pl, pb = (n + 7) >> 3, cols = Object.create(null), present = Object.create(null), j, v;
       if (F.ordList) throw new Error('LfcPack: columns read needs a block without key-order lists');
       for (j = 0; j < K; j++) {
         if (want && !want[meta.keys[j]]) continue;
@@ -4949,7 +4949,7 @@ return __M;
     };
   }
   function pyrRead(s, key) {   // typed arrays over one aligned copy of the section
-    var hl, hd, buf, bins, h0, cb, per, out = {}, i, o, c;
+    var hl, hd, buf, bins, h0, cb, per, out = Object.create(null), i, o, c;
     if (!s) return null;
     buf = new Uint8Array(s.length); buf.set(s); buf = buf.buffer; hl = rd32(s, 0); hd = JSON.parse(tdr.decode(s.subarray(4, 4 + hl))); bins = hd.bins; h0 = (4 + hl + 7) & ~7; cb = (bins * 4 + 7) & ~7; per = bins * 16 + cb;
     for (i = 0; i < hd.cols.length; i++) { c = hd.cols[i]; o = h0 + per * i;
@@ -5190,7 +5190,7 @@ return __M;
   function sortTable(obj, so) {
     if (so.key !== null && !Object.prototype.hasOwnProperty.call(obj, so.key)) throw new Error('LfcPack: sortBy column "' + so.key + '" is not in the table');
     if (so.keep && Object.prototype.hasOwnProperty.call(obj, SORT_ROW)) throw new Error('LfcPack: keepOrder adds the column ' + SORT_ROW + ', which the table already has');
-    var k0 = so.key !== null ? so.key : Object.keys(obj)[0], c = obj[k0], n = c === undefined ? 0 : colLen(c), P = so.key === null ? scramblePerm(n, so.scr) : sortPermCol(c, n, so.desc), out = {}, k, i, r;
+    var k0 = so.key !== null ? so.key : Object.keys(obj)[0], c = obj[k0], n = c === undefined ? 0 : colLen(c), P = so.key === null ? scramblePerm(n, so.scr) : sortPermCol(c, n, so.desc), out = Object.create(null), k, i, r;
     for (k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) out[k] = permCol(obj[k], P);
     if (so.keep) { r = n < 2147483648 ? new Int32Array(n) : new Float64Array(n); for (i = 0; i < n; i++) r[i] = P[i]; out[SORT_ROW] = r; }
     return { obj: out, P: P };
@@ -5202,7 +5202,7 @@ return __M;
       r = rows[P[i]];
       if (so.keep) { if (r === null || typeof r !== 'object' || Array.isArray(r)) throw new Error('LfcPack: keepOrder needs every row to be an object (row ' + P[i] + ')');
         if (Object.prototype.hasOwnProperty.call(r, SORT_ROW)) throw new Error('LfcPack: keepOrder adds the key ' + SORT_ROW + ', which row ' + P[i] + ' already has');
-        o = {}; for (k in r) { o[k] = r[k]; if (!seen.has(k)) seen.add(k); } o[SORT_ROW] = P[i]; r = o; }
+        o = Object.create(null); for (k in r) { o[k] = r[k]; if (!seen.has(k)) seen.add(k); } o[SORT_ROW] = P[i]; r = o; }
       out[i] = r;
     }
     return { rows: out, keys: seen ? Array.from(seen) : null };
@@ -5269,7 +5269,7 @@ return __M;
     if (g.pack) return graphPacked(g, N, E, m, dir, W, rev, out, rev ? csr(T, F, false) : null);
     if (W) parts.push(['weights', out[2]]);
     if (rev) { var r = csr(T, F, false); parts.push(['rOffsets', r[0]], ['rTargets', r[1]]); if (W) parts.push(['rWeights', r[2]]); }
-    var size = 0, k, at = {}; for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][1].length]; size += (parts[k][1].byteLength + 7) & ~7; }
+    var size = 0, k, at = Object.create(null); for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][1].length]; size += (parts[k][1].byteLength + 7) & ~7; }
     var region = new Uint8Array(size); for (k = 0; k < parts.length; k++) region.set(new Uint8Array(parts[k][1].buffer, 0, parts[k][1].byteLength), at[parts[k][0]][0]);
     var hd = { v: 1, nodes: N, edges: E, pairs: m, directed: dir, weights: W ? 'f32' : null, reverse: rev, labels: typeof g.labels === 'string' ? g.labels : null, nodeIds: typeof g.nodeIds === 'string' ? g.nodeIds : null, parts: at };
     return { header: hd, region: region };
@@ -5309,7 +5309,7 @@ return __M;
       if (wt) { if (tab) add(pre ? 'rWeights' : 'weights', 'id', ids); else add(pre ? 'rWeights' : 'weights', 'f32', wt); }
     }
     side(false, out, idsOf[0]); if (rout) side(true, rout, idsOf[1]); if (tab) add('wTable', 'tab', tab);
-    var size = 0, at = {}; for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][2].length, parts[k][1]]; size += (parts[k][2].length + 7) & ~7; }
+    var size = 0, at = Object.create(null); for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][2].length, parts[k][1]]; size += (parts[k][2].length + 7) & ~7; }
     var region = new Uint8Array(size); for (k = 0; k < parts.length; k++) region.set(parts[k][2], at[parts[k][0]][0]);
     var hd = { v: 1, pack: 1, nodes: N, edges: E, pairs: m, directed: dir, weights: W ? 'f32' : null, reverse: rev, sorted: true, labels: typeof g.labels === 'string' ? g.labels : null, nodeIds: typeof g.nodeIds === 'string' ? g.nodeIds : null, parts: at }; if (tab) hd.wCount = tab.length;
     return { header: hd, region: region };
@@ -5632,7 +5632,7 @@ return __M;
   // B18b gate (Chromium 156 sweep on 0.9.3, 15 files): the row path wins when the rows would make more than 16 MB of text (the text path then leaves the wasm scanner), or when fewer than 40% of the cells are strings; string-heavy tables under 16 MB pack faster through the wasm text scanner (1.1 to 1.5 times slower otherwise)
   function b18Pays(rows) { var n = rows.length, k = Math.min(1024, n), est = JSON.stringify(rows.slice(0, k)).length / k * n, i, r, c = 0, st = 0;
     if (est > 16 * 1048576) return true;
-    var seen = {}, v, sk, all = 0;   // P13i: what slows the row path is many different strings (the wasm text scanner makes those faster; logs with long unique strings were 1.29-1.38x on laptop Chrome 157 and Firefox 160); repeated labels are quicker on the row path in all three engines, so the share counted is of strings seen for the first time under their key
+    var seen = Object.create(null), v, sk, all = 0;   // P13i: what slows the row path is many different strings (the wasm text scanner makes those faster; logs with long unique strings were 1.29-1.38x on laptop Chrome 157 and Firefox 160); repeated labels are quicker on the row path in all three engines, so the share counted is of strings seen for the first time under their key
     for (i = 0; i < Math.min(256, n); i++) { r = rows[i]; for (var q in r) { c++; v = r[q]; if (typeof v === 'string') { all++; sk = seen[q] || (seen[q] = new Map()); if (!sk.has(v)) { sk.set(v, 1); st++; } } } }
     return all >= c * 0.4 ? 2 : true; }   // B71 (part 6): the row path (with the B22 head block when the strings are mostly new) for every table that passes flatScalars; the text-path pick predates the row-loop speedups (B59-B68)
   // B18b: true when every row is a plain object whose values are strings, booleans, null or finite numbers other than -0 (so JSON.stringify would write each value as is and keep every key)
@@ -5665,7 +5665,7 @@ return __M;
   // pack() and packParallel() both pick this way before any block is made, so they write the same bytes with no second try
   var PATHS_RULE = true, PATHS_SAMPLE = 0;   // off: a 128 KB sample picked wrong on some data (see PATHS-PICK.md); the trial decides
   function samplePick(b, opts) {
-    var e = b.length > PATHS_SAMPLE ? b.indexOf(10, PATHS_SAMPLE) : -1, sb = e < 0 ? b : b.subarray(0, e + 1), o = {}, k;
+    var e = b.length > PATHS_SAMPLE ? b.indexOf(10, PATHS_SAMPLE) : -1, sb = e < 0 ? b : b.subarray(0, e + 1), o = Object.create(null), k;
     for (k in opts) if (k !== 'share' && k !== '_st' && k !== 'timing' && k !== 'workers') o[k] = opts[k];
     o._pick = 1; o.paths = 'only'; var a1 = packManyNow([{ name: null, bytes: sb }], o).length;
     o.paths = false; var a0 = packManyNow([{ name: null, bytes: sb }], o).length;
@@ -5778,7 +5778,7 @@ return __M;
     return { id: SEC_SPELL, flags: 1, payload: te.encode(JSON.stringify(sp)) };
   }
   function excSection(exc) {
-    var idx = {}, parts = [], k;
+    var idx = Object.create(null), parts = [], k;
     for (k in exc) { idx[k] = exc[k].map(function (x) { parts.push(x[1]); return [x[0], x[1].length]; }); }
     var hb = te.encode(JSON.stringify(idx));
     return { id: SEC_RAW, flags: 1, payload: concat([u32le(hb.length), hb].concat(parts)) };
@@ -5803,13 +5803,13 @@ return __M;
   }
   function readSpell(b) {   // -> { blockIndex: { row: spells } }
     if (!b) return {};
-    var raw = JSON.parse(tdr.decode(b)), out = {}, k, i;
+    var raw = JSON.parse(tdr.decode(b)), out = Object.create(null), k, i;
     for (k in raw) { out[k] = {}; for (i = 0; i < raw[k].length; i++) out[k][raw[k][i][0]] = raw[k][i][1]; }
     return out;
   }
   function readExc(b) {
     if (!b) return {};
-    var hl = rd32(b, 0), idx = JSON.parse(tdr.decode(b.subarray(4, 4 + hl))), p = 4 + hl, out = {}, k, i;
+    var hl = rd32(b, 0), idx = JSON.parse(tdr.decode(b.subarray(4, 4 + hl))), p = 4 + hl, out = Object.create(null), k, i;
     for (k in idx) { out[k] = {}; for (i = 0; i < idx[k].length; i++) { out[k][idx[k][i][0]] = b.subarray(p, p + idx[k][i][1]); p += idx[k][i][1]; } }
     return out;
   }
@@ -5847,7 +5847,7 @@ return __M;
   }
   // B39: unpackColumns on a raw block builds the same column form a flat block gives: Int32Array or Float64Array for number-only keys, a plain array otherwise, and a presence bitmap when some rows lack the key
   function b39Cols(rows, want) {
-    var keys = [], seen = {}, i, k, j, n = rows.length, cols = {}, present = {};
+    var keys = [], seen = Object.create(null), i, k, j, n = rows.length, cols = Object.create(null), present = Object.create(null);
     for (i = 0; i < n; i++) for (k in rows[i]) if (!seen[k] && (!want || want[k])) { seen[k] = 1; keys.push(k); }
     for (j = 0; j < keys.length; j++) { k = keys[j]; var v = [], pr = new Uint8Array((n + 7) >> 3), all = true, num = true, int = true, x;
       for (i = 0; i < n; i++) { if (Object.prototype.hasOwnProperty.call(rows[i], k)) { x = rows[i][k]; pr[i >> 3] |= 1 << (i & 7); v.push(x); if (typeof x !== 'number') num = false; else if (!(x === (x | 0)) || Object.is(x, -0)) int = false; } else all = false; }
@@ -5889,7 +5889,7 @@ return __M;
     opts = opts || {};
     if (opts.access === undefined || opts.access === 'whole') return opts;
     if (opts.access !== 'random') throw new Error('LfcPack: access must be \'random\' or \'whole\'');
-    var o = {}, k; for (k in opts) o[k] = opts[k];
+    var o = Object.create(null), k; for (k in opts) o[k] = opts[k];
     if (o.blockBytes === undefined) o.blockBytes = 262144;
     if (o.share === undefined) o.share = true;
     return o;
@@ -5939,7 +5939,7 @@ return __M;
     return out;
   }
   function projectRows(rows, want) {
-    var out = new Array(rows.length), i, k, o; for (i = 0; i < rows.length; i++) { o = {}; for (k in want) if (Object.prototype.hasOwnProperty.call(rows[i], k)) setKey(o, k, rows[i][k]); out[i] = o; }
+    var out = new Array(rows.length), i, k, o; for (i = 0; i < rows.length; i++) { o = Object.create(null); for (k in want) if (Object.prototype.hasOwnProperty.call(rows[i], k)) setKey(o, k, rows[i][k]); out[i] = o; }
     return out;
   }
   // ---- frame arena (main-thread reads): a block's decompressed frames go into one kept buffer, used again by the next block and the next call, instead of a fresh copy per frame.
@@ -5989,7 +5989,7 @@ return __M;
     };
     return z;
   }
-  function keepKeys(r, want) { if (!r || typeof r !== 'object') return r; var o = {}, k; for (k in r) if (Object.prototype.hasOwnProperty.call(r, k) && Object.prototype.hasOwnProperty.call(want, k)) o[k] = r[k]; return o; }   // block(i, { rows, keys }) on raw and nested blocks
+  function keepKeys(r, want) { if (!r || typeof r !== 'object') return r; var o = Object.create(null), k; for (k in r) if (Object.prototype.hasOwnProperty.call(r, k) && Object.prototype.hasOwnProperty.call(want, k)) o[k] = r[k]; return o; }   // block(i, { rows, keys }) on raw and nested blocks
   function arenaReader(rd, small) {   // each block starts at the front of the buffer again
     if (WA_ON && small) {
       var w = Object.create(rd), zs = S.zdec;
@@ -6251,7 +6251,7 @@ return __M;
     return unpackTablesPlain(bytes, opts);
   }
   function unpackTablesPlain(bytes, opts) {
-    var file = openFile(bytes), t = (file.header && file.header.tables) || [['', 'rows']], out = {}, i, r;
+    var file = openFile(bytes), t = (file.header && file.header.tables) || [['', 'rows']], out = Object.create(null), i, r;
     for (i = 0; i < t.length; i++) { r = unpackSome(file.bytes, Object.assign({}, opts || {}, { table: i })); out[t[i][0]] = t[i][1] === 'value' ? (r.length ? r[0].v : null) : r; }
     return out;
   }
@@ -6397,7 +6397,7 @@ return __M;
         var flen = rd32(t, 0); if (flen > size - 16) throw new Error('footer length out of range');
         return read(size - 16 - flen, flen + 16);
       }).then(function (tail) {
-        var f = readFooter(S.zdec, tail), blocks = jsonSec(f.sec[SEC_BLOCKS]), i, raw = false, starts = {}, at = {};
+        var f = readFooter(S.zdec, tail), blocks = jsonSec(f.sec[SEC_BLOCKS]), i, raw = false, starts = {}, at = Object.create(null);
         if (!blocks) throw new Error('damaged file: block table missing');
         f.bodyEnd = size - tail.length;
         var file = { bytes: null, footer: f, blocks: blocks, header: jsonSec(f.sec[SEC_HEADER]), zone: jsonSec(f.sec[SEC_ZONE]), meta: jsonSec(f.sec[SEC_META]) };
@@ -6413,7 +6413,7 @@ return __M;
           });
         };
         var rn = null, rf = null, cf = null, readers = function () { if (!rf) { rn = arenaReader(makeNestedReader(arenaZs(S.zdec, true), sharedOf(file)), true); rf = arenaReader(makeFlatReader(arenaZs(S.zdec, true)), true); } };   // W-arena: open() block reads only (small reads); whole-file and equality reads keep the arena
-        var seen = {}, tail = Promise.resolve(), ahead = Promise.resolve();
+        var seen = Object.create(null), tail = Promise.resolve(), ahead = Promise.resolve();
         var decode = function (i, x, lo, hi) { seen[i] = 1; readers(); var b = blocks[i], r; if (b[4] === 'f') return rf.readRange(x, lo, hi); if (lo > 0 || hi < b[3]) return rn.readRange(x, lo, Math.min(hi, b[3])); return rn.readBlock(x); };   // P13f: a part of a nested block makes only those rows
         var R = {
           size: size, blocks: blocks.map(function (b, k) { return { offset: b[0], length: b[1], rows: b[3], kind: b[4], table: b[5] || 0, first: at[k] }; }),
@@ -6462,7 +6462,7 @@ return __M;
               var bi = list[k++];
               return me.columns(bi, { keys: want || undefined, nulls: 'NaN' }).then(function (b) {
                 var X = b.cols[hd.x], Y = b.cols[hd.y], names = ks || Object.keys(b.cols).filter(function (q) { return q !== hd.key; }), j, q, r, xv, yv;
-                for (j = 0; j < b.n; j++) { xv = X[j]; yv = Y[j]; if (!(xv >= x0 && xv <= x1 && yv >= y0 && yv <= y1)) continue; r = {}; for (q = 0; q < names.length; q++) { var c = b.cols[names[q]]; r[names[q]] = c ? (c[j] !== c[j] && typeof c[j] === 'number' ? null : c[j]) : undefined; } out.push(r); }
+                for (j = 0; j < b.n; j++) { xv = X[j]; yv = Y[j]; if (!(xv >= x0 && xv <= x1 && yv >= y0 && yv <= y1)) continue; r = Object.create(null); for (q = 0; q < names.length; q++) { var c = b.cols[names[q]]; r[names[q]] = c ? (c[j] !== c[j] && typeof c[j] === 'number' ? null : c[j]) : undefined; } out.push(r); }
                 return step();
               });
             };
@@ -6676,7 +6676,7 @@ return __M;
   function deltaInfo(file) { var s = file.footer.sec[SEC_DELTA]; return s ? JSON.parse(tdr.decode(s)) : null; }
   // the tables a delta stands for: the base's rows with the patch applied
   function unpackDelta(bytes, opts) {
-    var file = openFile(bytes), info = deltaInfo(file), P, base, bt, out = {}, i, j, m, a, ins, res, ai, ii, o;
+    var file = openFile(bytes), info = deltaInfo(file), P, base, bt, out = Object.create(null), i, j, m, a, ins, res, ai, ii, o;
     if (!opts || !opts.base) throw new Error('LfcPack: this file is a delta: pass { base } (the full save it was made against)');
     base = bytesOf(opts.base);
     if (info.v !== DELTA_VERSION) throw new Error('LfcPack: unknown delta version ' + info.v);
@@ -6929,7 +6929,7 @@ return __M;
     return t.length === n ? t : t.subarray(0, n);
   }
   function b35Join(blocks, n, nan, into) {
-    var keys = [], seen = {}, i, j, k, out = {}, b, v, T, off, a;
+    var keys = [], seen = Object.create(null), i, j, k, out = Object.create(null), b, v, T, off, a;
     for (i = 0; i < blocks.length; i++) for (j = 0; j < blocks[i].keys.length; j++) { k = blocks[i].keys[j]; if (!seen[k]) { seen[k] = 1; keys.push(k); } }
     for (j = 0; j < keys.length; j++) { k = keys[j]; T = undefined;
       for (i = 0; i < blocks.length; i++) { b = blocks[i]; v = b.cols[k]; if (!v || b.present[k] || Array.isArray(v)) { T = Array; break; } var C = Array.isArray(v) ? Array : v.constructor; if (T === undefined) T = C; else if (T !== C) T = (T === Array || C === Array) ? Array : Float64Array; }
@@ -6995,7 +6995,7 @@ return __M;
   var B38_WK = !V8 && typeof navigator === 'object' && navigator !== null && /AppleWebKit/.test(navigator.userAgent);
   function unpackRowsParallel(bytes, opts) {
     opts = opts || {};
-    if (B38_WK && !opts._b38) return init({ readOnly: true }).then(function () { var r = {}, k, o = false; for (k in opts) if (k !== 'workers') { r[k] = opts[k]; o = true; } return unpackRows(bytes, o ? r : undefined); });
+    if (B38_WK && !opts._b38) return init({ readOnly: true }).then(function () { var r = Object.create(null), k, o = false; for (k in opts) if (k !== 'workers') { r[k] = opts[k]; o = true; } return unpackRows(bytes, o ? r : undefined); });
     return init({ readOnly: true }).then(function () {
       var rest = {}, k, other = false; for (k in opts) if (k !== 'workers') { rest[k] = opts[k]; other = true; }
       var file = openFile(bytes), nb = file.blocks.length, n = 0, i, flat = true, hc = planHelpers(0), w = Math.min(opts.workers || planHelpers(1), 4);
@@ -7028,7 +7028,7 @@ return __M;
       var len = isTsCol(a) ? a.values.length : isDictCol(a) ? a.ids.length : isByteCol(a) ? a.start.length : a.length;
       if (n < 0) n = len; else if (len !== n) return new Error('LfcPack: ' + who + ' columns must all have the same length'); A.push(a); }
     if (n < 0) n = 0;
-    function rowsOf(i0, i1) { var out = new Array(Math.max(0, i1 - i0)), i, r, q; for (i = i0; i < i1; i++) { r = {}; for (q = 0; q < keys.length; q++) r[keys[q]] = G[q] ? G[q](i) : A[q][i]; out[i - i0] = r; } return out; }
+    function rowsOf(i0, i1) { var out = new Array(Math.max(0, i1 - i0)), i, r, q; for (i = i0; i < i1; i++) { r = Object.create(null); for (q = 0; q < keys.length; q++) r[keys[q]] = G[q] ? G[q](i) : A[q][i]; out[i - i0] = r; } return out; }
     var CT = { __ct: { keys: keys, A: A }, length: n, slice: function (s0, s1) { if (s0 < 0) s0 = Math.max(0, n + s0); if (s1 == null || s1 > n) s1 = n; return rowsOf(s0, s1); } }, z;
     var anyTs = false; for (z = 0; z < A.length; z++) if (isTsCol(A[z])) anyTs = true;
     if (anyTs) { try { for (z = 0; z < Math.min(256, n); z++) CT[z] = rowsOf(z, z + 1)[0]; } catch (e8) { return e8 instanceof Error ? e8 : new Error(String(e8)); } }   // a timestamp column value that does not fit its fmt is refused here
@@ -7054,7 +7054,7 @@ return __M;
       var bs = te.encode(lab.join('\0')), st = new Int32Array(lab.length), en = new Int32Array(lab.length), q = 0, z;   // one encode, the labels are split at their 0 bytes
       for (z = 0; z < bs.length; z++) if (bs[z] === 0) { en[q++] = z; st[q] = z + 1; }
       en[q] = bs.length; if (q !== lab.length - 1) continue;
-      if (!out) { out = {}; for (k in obj) out[k] = obj[k]; }
+      if (!out) { out = Object.create(null); for (k in obj) out[k] = obj[k]; }
       out[keys[j]] = { kind: 'dict', labels: { bytes: bs, start: st, end: en }, ids: ids }; any = true; }
     return any ? out : obj;
   }
@@ -7344,7 +7344,7 @@ return __M;
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.1915 */
+/* build 2026.12.23.2001 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -7410,9 +7410,12 @@ let dateWait = null;   // the date columns of a live import still being made, ea
 const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const names = m.type === 'derive' ? [m.source] : m.type === 'query' ? [...Object.keys(m.filters || {}), ...(m.sort && m.sort.col != null ? [m.sort.col] : [])] : [...dateWait.keys()]; const ps = names.map((n) => dateWait.get(n)).filter(Boolean); if (ps.length) dateHurry = true; return ps.length ? Promise.all(ps) : null; };
 let dateHurry = false;   // an op waits for a date column: the column being made is finished without turns for other messages
 // A Save made ahead (dry) is not a user step: idle work keeps waiting for the user, not for it, so it does not count in msgEpoch.
+// Maps keyed by names from the user's file have no prototype: a column called "constructor", "toString" or "__proto__" is an ordinary entry.
+const byName = () => Object.create(null);
+delete Object.prototype.__proto__;   // in this worker "__proto__" is then an ordinary name in plain objects too (lfc-pack's row objects)
 self.onmessage = async (e) => {
   if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
-  const m = e.data || {}; if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
+  const m = e.data || {}; if (m.filters) m.filters = Object.assign(byName(), m.filters); if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
   if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
@@ -7849,7 +7852,7 @@ async function packColsJob(m) {
   try {
     await LfcPack.init();
     const ch = m.chunks, n = m.headers.length; let rows = 0; for (const c of ch) rows += c.n;
-    const cols = {}, dk = {};   // dk: the dictionary columns of this block (ids and distinct values), sent back so the page can group by id later
+    const cols = byName(), dk = byName();   // dk: the dictionary columns of this block (ids and distinct values), sent back so the page can group by id later
     for (let k = 0; k < n; k++) {
       if (ch.every((c) => c.cols[k].codes)) {   // dictionary column in every chunk: merge the distinct values (codes renumbered) and hand LFC-pack { kind: 'dict', labels, ids }
         const map = new Map(), lat = new TextDecoder('latin1'), ids = new Uint16Array(rows); let tb = 0; const parts = [], st = [], en = [];
@@ -9882,7 +9885,7 @@ async function importOnce(m) {
             pvKind = colHeaders.map((_, k) => !!(plan && (plan[k] === true || plan[k] === 'f' || (typeof plan[k] === 'number' && plan[k] > 0))));
             const columns = colHeaders.map((h, k) => Object.assign({ name: h, type: !pvKind[k] ? 'string' : plan[k] === true ? 'integer' : 'number', nullable: true }, pvKind[k] && typeof plan[k] === 'number' ? { decimals: plan[k] } : {}));
             const chunks = liveChunks, hs = colHeaders, kind = pvKind, find = (r) => { let lo = 0, hi = pvStarts.length - 2; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (pvStarts[mid] <= r) lo = mid; else hi = mid - 1; } return lo; };
-            const pv = { row(r) { const o = {}, c = find(r), i = r - pvStarts[c], ch = chunks[c]; for (let k = 0; k < hs.length; k++) { const x = ch.cols[k]; if (kind[k]) { const v = x[i]; o[hs[k]] = v !== v ? null : v; } else if (x.codes) { const q = x.codes[i], lb = x.lb; o[hs[k]] = pvDec.decode(lb.bytes.subarray(lb.start[q], lb.end[q])); } else o[hs[k]] = pvDec.decode(x.bytes.subarray(x.start[i], x.end[i])); } return o; } };
+            const pv = { row(r) { const o = byName(), c = find(r), i = r - pvStarts[c], ch = chunks[c]; for (let k = 0; k < hs.length; k++) { const x = ch.cols[k]; if (kind[k]) { const v = x[i]; o[hs[k]] = v !== v ? null : v; } else if (x.codes) { const q = x.codes[i], lb = x.lb; o[hs[k]] = pvDec.decode(lb.bytes.subarray(lb.start[q], lb.end[q])); } else o[hs[k]] = pvDec.decode(x.bytes.subarray(x.start[i], x.end[i])); } return o; } };
             view = { name, preview: true, pv, total, columns, R: null, f: null, rows: null, indices: null, filtered: false, cols: new Map(), flat: true, cache: new Map() };
             send('preview', m.id, { name, total, columns }); pvSent = now; return;
           }
@@ -10174,7 +10177,7 @@ function saveSetupJob(m) { SAVE_SETUP.clear(); SAVE_SETUP.set(m.sid, m); }
 async function saveJob(m) {   // a Save helper: the batch's cells straight from shared memory, packed here; the same values, column order and shapes as exportLfcp gathers on its own thread
   try {
     const S = SAVE_SETUP.get(m.sid); if (!S) throw new Error('Save helper was not set up.');
-    const n = m.end - m.start, fx = m.fx, starts = S.starts, out = {}; let ci = null, li = null;
+    const n = m.end - m.start, fx = m.fx, starts = S.starts, out = byName(); let ci = null, li = null;
     const loc = () => { if (ci) return; ci = new Uint32Array(n); li = new Uint32Array(n); const nc = starts.length - 1, find = (r) => { let lo = 0, hi = nc - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= r) lo = mid; else hi = mid - 1; } return lo; }; if (fx) { for (let i = 0; i < n; i++) { const c = find(fx[i]); ci[i] = c; li[i] = fx[i] - starts[c]; } } else { let c = find(m.start); for (let i = 0; i < n; i++) { const r = m.start + i; while (r >= starts[c + 1]) c++; ci[i] = c; li[i] = r - starts[c]; } } };
     for (const sp of S.spec) {
       if (sp.k === 'm') { out[sp.name] = m.main[sp.name]; continue; }
@@ -10284,7 +10287,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
   for (let k = 0; k < n; k++) if (kindOf[k]) { const a = f64(rows); for (let i = 0; i < chunks.length; i++) a.set(chunks[i].cols[k], starts[i]); nums.set(headers[k], a); }
   const find = (r) => { let lo = 0, hi = chunks.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= r) lo = mid; else hi = mid - 1; } return lo; };
   const L = {
-    row(r) { const o = {}, c = find(r), i = r - starts[c]; for (let k = 0; k < n; k++) { if (kindOf[k]) { const x = nums.get(headers[k])[r]; o[headers[k]] = x !== x ? null : x; } else { const x = chunks[c].cols[k]; if (x.codes) { const q = x.codes[i], lb = x.lb; o[headers[k]] = dec.decode(lb.bytes.subarray(lb.start[q], lb.end[q])); } else o[headers[k]] = dec.decode(x.bytes.subarray(x.start[i], x.end[i])); } } return o; },
+    row(r) { const o = byName(), c = find(r), i = r - starts[c]; for (let k = 0; k < n; k++) { if (kindOf[k]) { const x = nums.get(headers[k])[r]; o[headers[k]] = x !== x ? null : x; } else { const x = chunks[c].cols[k]; if (x.codes) { const q = x.codes[i], lb = x.lb; o[headers[k]] = dec.decode(lb.bytes.subarray(lb.start[q], lb.end[q])); } else o[headers[k]] = dec.decode(x.bytes.subarray(x.start[i], x.end[i])); } } return o; },
     *columnGen(nm) {   // a text column (or a number column that stayed text) as an array of strings, made the first time a filter or sort needs it
       const k = headers.indexOf(nm), out = new Array(rows); let at = 0, I = makeInterner();
       const mk = (b, a, e) => dec.decode(b.subarray(a, e));
@@ -10454,7 +10457,7 @@ async function warmColumn(n) {
 // A date filter (> >= < <=) on a date column held as epoch seconds (tsColumn) compares the seconds as numbers: no date text and no Date.parse per row (1.5M rows: 0.3 to 0.4 s becomes 0.02 to 0.06 s,
 // same kept rows). The bound is read as the same clock as the stored seconds, so a date-only filter no longer shifts with the browser's time zone. Anything else (= != contains, a derived or unready column) keeps the old path.
 function tsFilters(filters, active, skip) {
-  const tsF = {}; if (!view || !view.tsCache) return tsF;
+  const tsF = byName(); if (!view || !view.tsCache) return tsF;
   for (const nm of active) {
     if (nm === skip) continue; const c = view.columns.find((x) => x.name === nm), ts = c && c.type === 'date' && !c.derived && view.tsCache.get(nm); if (!ts || !ts.fmt || ts.length !== view.total) continue;
     const mm = /^(>=|<=|>|<)\s*(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d))?)?$/.exec(String(filters[nm]).trim()); if (!mm) continue;
@@ -10465,7 +10468,7 @@ function tsFilters(filters, active, skip) {
 function useTsFilters(tsF, cols, qcols, filters) {   // the seconds stand in for the text; the filter becomes a number filter on them
   if (!Object.keys(tsF).length) return { qcols, filters };
   for (const nm in tsF) cols[nm] = tsF[nm].ts;
-  return { qcols: qcols.map((c) => (tsF[c.name] ? Object.assign({}, c, { type: 'number' }) : c)), filters: Object.assign({}, filters, ...Object.keys(tsF).map((nm) => ({ [nm]: tsF[nm].text }))) };
+  return { qcols: qcols.map((c) => (tsF[c.name] ? Object.assign({}, c, { type: 'number' }) : c)), filters: Object.assign(byName(), filters, ...Object.keys(tsF).map((nm) => ({ [nm]: tsF[nm].text }))) };
 }
 async function dateKeys(n) {
   const v = view, c = v.columns.find((x) => x.name === n); if (!c || c.type !== 'date' || !LfcPack.unpackColumnsParallel) return null;
@@ -10478,7 +10481,7 @@ async function dateKeys(n) {
 // a date column held only as epoch seconds (tsColumn) gets its text back from them, exactly as read (tsText), when a sort, filter or warm asks for it
 function tsFill(v, n) { const c = v.columns.find((x) => x.name === n), ts = v.tsCache && v.tsCache.get(n); if (!c || c.type !== 'date' || !ts || !ts.fmt || v.cols.has(n) || ts.length !== v.total) return false; v.cols.set(n, tsText(ts, null, v.total, new Array(v.total))); return true; }
 async function loadColumns(names, stream, plain) {
-  if (view.live) { for (const n of names) if (!view.cols.has(n)) view.cols.set(n, view.live.column(n)); const out = {}; for (const n of names) out[n] = view.cols.get(n); return out; }
+  if (view.live) { for (const n of names) if (!view.cols.has(n)) view.cols.set(n, view.live.column(n)); const out = byName(); for (const n of names) out[n] = view.cols.get(n); return out; }
   if (view.liveL) for (const n of names) { if (view.cols.has(n)) continue; const c = view.columns.find((x) => x.name === n); if (c && c.type === "string" && view.liveL.isText(n)) view.cols.set(n, view.liveL.column(n)); }   // wide table: the kept chunks answer for text columns (no decode of the saved file)
   for (const n of names) tsFill(view, n);
   let want = names.filter((n) => !view.cols.has(n));
@@ -10497,13 +10500,13 @@ async function loadColumns(names, stream, plain) {
     want.forEach((n, k) => { if (!bad[k]) { view.cols.set(n, out[k]); if (isNum[k] && colMod && colMod.primeTopN) colMod.primeTopN(out[k]); } });
     if (again.length) await loadColumns(again, stream, true);
   }
-  const cols = {}; for (const n of names) cols[n] = view.cols.get(n); return cols;
+  const cols = byName(); for (const n of names) cols[n] = view.cols.get(n); return cols;
 }
 // A number filter that every row of every block provably satisfies (the footer's range holds for all rows of the block, no empty cells) changes nothing, so it is dropped before
 // any column is decoded: no per-row test, and the filter column is not read at all unless the sort needs it.
 async function dropFullMatch(filters, active) {
   if (view.live) return null;
-  const keep = {}; let dropped = 0;
+  const keep = byName(); let dropped = 0;
   for (const name of active) {
     const col = view.columns.find((c) => c.name === name), parsed = col && !col.derived && col.type === 'integer' ? queryMod.parseFilter(filters[name], col.type) : null, f = parsed && parsed.filter;
     let all = !!f && f.kind === 'num' && f.op !== 'ne' && view.R.blocks.length > 0;
@@ -10547,7 +10550,7 @@ async function zonePlan(filters, active) {
   return { blocks, n, rowOf };
 }
 async function loadBlocks(zp, names) {
-  const out = {}; for (const nm of names) out[nm] = new Array(zp.n);
+  const out = byName(); for (const nm of names) out[nm] = new Array(zp.n);
   let at = 0;
   for (const b of zp.blocks) { const e = await view.R.columns(b, { keys: names }); for (const nm of names) { const src = e.cols[nm], dst = out[nm]; for (let i = 0; i < e.n; i++) dst[at + i] = src ? src[i] : ''; } at += e.n; }
   return out;
@@ -10562,7 +10565,7 @@ async function rowsAtBase(idx, from, to) {
   if (view.rows) { const o = []; for (let i = from; i < to; i++) o.push(view.rows[idx[i]]); return o; }
   if (view.columns.length && view.columns.every((c) => view.cols.has(c.name))) {   // every column is already warmed: read the visible rows from them, not 28 whole blocks (223 to 57 ms for a score sort of 7M rows)
     const o = [];
-    for (let i = from; i < to; i++) { const r = idx[i], row = {}; for (const c of view.columns) { const x = view.cols.get(c.name)[r]; row[c.name] = x !== x ? null : x; } o.push(row); }
+    for (let i = from; i < to; i++) { const r = idx[i], row = byName(); for (const c of view.columns) { const x = view.cols.get(c.name)[r]; row[c.name] = x !== x ? null : x; } o.push(row); }
     return o;
   }
   const R = view.R, firsts = R.blocks.map((b) => b.first), out = new Array(to - from), byBlock = new Map();
@@ -10618,7 +10621,7 @@ async function queryView(m) {
       return send('queried', m.id, { count: out.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, zoneBlocks: zp.blocks.length, blocks: view.R.blocks.length });
     }
     // a filter on a column kept as dictionary ids is answered from the ids (one test per distinct value): its text is not made for every row. A sort that follows with the same filters reuses the rows the filter kept.
-    const dcAll = m.noCodes || m.stream ? null : view.dictCols || null, codes = {}; for (const nm of active) { if (m.sort && m.sort.col === nm) continue; const c = view.columns.find((x) => x.name === nm); if (!c || c.type !== 'string' || c.derived || view.cols.has(nm)) continue; const d = dcAll ? dcAll[nm] : view.live && view.live.dictOf ? view.live.dictOf(nm) : null; if (d && d.ids.length === view.total) codes[nm] = d; }
+    const dcAll = m.noCodes || m.stream ? null : view.dictCols || null, codes = byName(); for (const nm of active) { if (m.sort && m.sort.col === nm) continue; const c = view.columns.find((x) => x.name === nm); if (!c || c.type !== 'string' || c.derived || view.cols.has(nm)) continue; const d = dcAll ? dcAll[nm] : view.live && view.live.dictOf ? view.live.dictOf(nm) : null; if (d && d.ids.length === view.total) codes[nm] = d; }
     const selKey = JSON.stringify(active.map((k) => [k, m.filters[k]])), base = !m.noCodes && m.sort && view.sel && view.sel.key === selKey ? view.sel.idx : null;
     const tsSort = m.sort && !m.filters[m.sort.col] && !m.stream && view.tsCache && view.tsCache.get(m.sort.col) && view.tsCache.get(m.sort.col).fmt && !view.cols.has(m.sort.col) ? m.sort.col : null;   // a date sort held as seconds needs no date text (dateKeys reads the seconds)
     const tsF = m.stream ? {} : tsFilters(m.filters, active, m.sort && m.sort.col);
@@ -10673,7 +10676,7 @@ async function exportView(m) {
     const count = view.filtered ? view.indices.length : view.total, parts = [...(m.bom ? ['\uFEFF'] : []), csvHeader(view.columns, d)];
     // Text kept as bytes from the import (see keepText) and dictionary columns: only the exported rows' cells are made into strings, in row order, so the fast path below runs without decoding
     // the saved file block by block (real Wikimedia file, 3,769 of 15M rows: 0.5 s to 0.02 s, same CSV).
-    let byPos = null; const LT = view.liveT && view.liveT.L && !view.live ? view.liveT : null, dcx = view.dictCols || {};
+    let byPos = null; const LT = view.liveT && view.liveT.L && !view.live ? view.liveT : null, dcx = view.dictCols || byName();
     const tsOk = (c) => c.type === 'date' && !!(view.tsCache && view.tsCache.get(c.name) && view.tsCache.get(c.name).fmt);   // a date column held only as epoch seconds (see tsColumn): its text is written back from them
     if (!m.noFast && count <= 2000000 && view.columns.length) {
       const miss = view.columns.filter((c) => !view.cols.has(c.name)), dictOk = (c) => { const d = dcx[c.name]; return !!(d && d.ids.length === view.total && c.type === 'string'); };
@@ -10740,7 +10743,7 @@ let deriveMod = null, groupMod = null;
 // Dictionary columns kept from the import: a code per row (2 bytes) and the distinct texts, so a group-by on a low-variety text column needs no text decode (the file stores the text itself).
 const keptDict = new Map();
 function mergeDicts(blocks, rows) {
-  const order = [...blocks.keys()].sort((a, b) => a - b), names = Object.keys(blocks.get(order[0]) || {}), out = {}, dec = new TextDecoder(), lat = new TextDecoder('latin1');
+  const order = [...blocks.keys()].sort((a, b) => a - b), names = Object.keys(blocks.get(order[0]) || {}), out = byName(), dec = new TextDecoder(), lat = new TextDecoder('latin1');
   for (const nm of names) {
     if (!order.every((r) => blocks.get(r)[nm])) continue;
     const map = new Map(), dict = []; let total = 0; for (const r of order) total += blocks.get(r)[nm].ids.length;
@@ -10855,8 +10858,8 @@ async function groupView(m) {
     const t0 = performance.now(), aggs = m.aggs || [{ fn: 'count' }], names = [...new Set([m.key].concat(m.key2 ? [m.key2] : [], aggs.filter((a) => a.col).map((a) => a.col)))];
     const active = Object.keys(m.filters || {}).filter((k) => m.filters[k]);
     for (const n of names) if (!view.columns.some((c) => c.name === n)) throw new Error('No column named ' + n + '.');
-    let dcL = null; if (!m.noDict && !view.dictCols && view.live && view.live.dictOf) { dcL = {}; for (const n of names) { const d = view.live.dictOf(n) || (n === m.key && !m.key2 && !m.noTextIds && view.live.textIds && view.columns.some((c) => c.name === n && c.type === 'string' && !(view.derived && view.derived.has(n))) ? view.live.textIds(n) : null); if (d) dcL[n] = d; } }
-    const dc = (!m.noDict && (view.dictCols || dcL)) || {}, useIds = !m.key2 && !!dc[m.key], two = !!m.key2;
+    let dcL = null; if (!m.noDict && !view.dictCols && view.live && view.live.dictOf) { dcL = byName(); for (const n of names) { const d = view.live.dictOf(n) || (n === m.key && !m.key2 && !m.noTextIds && view.live.textIds && view.columns.some((c) => c.name === n && c.type === 'string' && !(view.derived && view.derived.has(n))) ? view.live.textIds(n) : null); if (d) dcL[n] = d; } }
+    const dc = (!m.noDict && (view.dictCols || dcL)) || byName(), useIds = !m.key2 && !!dc[m.key], two = !!m.key2;
     // a column kept as dictionary ids from the import is counted by id: no text is decoded for it (the key, or an equal-to column in a 'share equal to' aggregate)
     const tsF = tsFilters(m.filters, active, null); for (const n of names) delete tsF[n]; const need = Array.from(new Set(names.concat(active))).filter((n) => !((useIds || two) && dc[n] && !active.includes(n)) && !tsF[n]);   // a date filter on seconds needs no date text (tsFilters)
     if (!/AppleWebKit(?!.*Chrome)/.test(self.navigator.userAgent || '') && !m.noParallel) await warmSome(need);   // missing columns decoded on helper threads at once (not in WebKitGTK: slower there)
@@ -10864,7 +10867,7 @@ async function groupView(m) {
     // a number column that the import kept as text (a decimal with mixed digits after the point): sum, avg, min and max read it as numbers (NaN = empty), made once and kept
     for (const a of aggs) { const c = a.col && a.fn !== 'rate' && a.fn !== 'count' && view.columns.find((x) => x.name === a.col); if (c && (c.type === 'integer' || c.type === 'number') && !c.decimals && cols[a.col] && !ArrayBuffer.isView(cols[a.col])) { const nc = (view.numCache ||= new Map()); let f = nc.get(a.col); if (!f) { const t = cols[a.col]; f = new Float64Array(t.length); for (let i = 0; i < f.length; i++) { const x = t[i]; f[i] = x == null || x === '' ? NaN : +x; } nc.set(a.col, f); } cols[a.col] = f; } }
     let rows = null; if (active.length) { const tq = useTsFilters(tsF, cols, view.columns, m.filters); rows = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters }).indices; }
-    const codeCols = {}; for (const a of aggs) if (a.col && dc[a.col] && a.fn === 'rate' && !m.noDict) codeCols[a.col] = dc[a.col];
+    const codeCols = byName(); for (const a of aggs) if (a.col && dc[a.col] && a.fn === 'rate' && !m.noDict) codeCols[a.col] = dc[a.col];
     const g = two ? groupMod.groupBy2(cols, view.total, rows, { key: m.key, key2: m.key2, aggs, forceMap: !!m.forceMap, codeCols, cache: m.noKeyCache ? null : (view.keyCache ||= new Map()), ids1: dc[m.key] && dc[m.key].ids, dict1: dc[m.key] && dc[m.key].dict, ids2: dc[m.key2] && dc[m.key2].ids, dict2: dc[m.key2] && dc[m.key2].dict }) : useIds ? groupMod.groupByCodes(dc[m.key].ids, dc[m.key].dict, cols, view.total, rows, { aggs, codeCols }) : groupMod.groupBy(cols, view.total, rows, { key: m.key, aggs }), order = topGroups(g, two, 1000);
     { let v = 0; for (const a of aggs) { if (a.fn === 'count') continue; const c = a.fn !== 'rate' && view.columns.find((x) => x.name === a.col), arr = g.values[v++]; if (c && c.decimals && arr) { const k = 10 ** c.decimals; for (let i = 0; i < arr.length; i++) arr[i] /= k; } } }   // a column kept as whole numbers scaled by 10^decimals (infer.mjs): sum, average, lowest and highest are worked on the scaled numbers, so scale them back (they were 10x or 100x too big)
     const head = (two ? [m.key, m.key2] : [m.key]).concat(aggs.map((a) => (a.fn === 'count' ? 'count' : a.fn + '_' + a.col)));
@@ -10917,7 +10920,7 @@ async function exportSummary(m) {
   try {
     const lg = view && view.lastGroup; if (!lg) throw new Error('Run Summarize first.');
     await LfcPack.init(); const t0 = performance.now(), { g, two, aggs, head } = lg, order = topGroups(g, two, Infinity), n = order.length;
-    const cols = {}, types = [], numCols = [];
+    const cols = byName(), types = [], numCols = [];
     const nk = two ? 2 : 1; for (let k = 0; k < nk; k++) { const a = new Array(n); for (let i = 0; i < n; i++) a[i] = k ? g.keys2[order[i]] : g.keys[order[i]]; cols[head[k]] = a; types.push('string'); }
     let v = 0; aggs.forEach((a, j) => { const arr = new Array(n), src = a.fn === 'count' ? g.counts : g.values[v++]; for (let i = 0; i < n; i++) { const x = src[order[i]]; arr[i] = x !== x ? null : x; } cols[head[nk + j]] = arr; types.push(a.fn === 'count' || a.fn === 'min' || a.fn === 'max' || a.fn === 'sum' ? 'number' : 'number'); });
     const names = Object.keys(cols), colMeta = names.map((nm, i) => ({ id: 'field-' + (i + 1), name: nm.slice(0, 100), type: types[i] === 'string' ? 'string' : (names[i] === 'count' ? 'integer' : 'number'), nullable: true }));
@@ -11055,7 +11058,7 @@ async function exportLfcp(m) {
       if (m.repack && msgEpoch !== ep) throw new Error('repack stopped');   // the page did something: the repack stops and removes its file
       const end = Math.min(count, start + BATCH); let ts = performance.now();
       if (allWarm && LfcPack.packBlock) {   // every column is in memory: gather the batch column by column and pack it as columns (no row objects, no JSON text)
-        const wJ = par ? par.free() : null, out = {}, n = end - start, fx = view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
+        const wJ = par ? par.free() : null, out = byName(), n = end - start, fx = view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
         for (const c of cols) {
           if (wJ && par.skip.has(c.name)) continue;
           const src = view.cols.get(c.name);
@@ -11082,7 +11085,7 @@ async function exportLfcp(m) {
         if (wJ) { par.busy.set(wJ, 1); pending++; wJ.postMessage({ type: 'saveJob', sid: par.sid, rid: seq++, start, end, fx: fx ? fx.slice() : null, main: out, o: popts }); tm.rows += performance.now() - ts; await drain(); if (failed) throw failed; continue; }   // a free helper takes the whole batch
         tm.rows += performance.now() - ts; ts = performance.now();
         // Wide tables: the batch is gathered once and packed in pieces of 1,024 rows (LFC-pack skips its size estimate pass there, and the pieces pack side by side on the helper threads)
-        const pieces = []; if (PZ) { for (let q = 0, a = 0; a < n; a += PZ, q++) { const b = Math.min(n, a + PZ), o2 = {}; for (const c of cols) { const key = c.name, v = PP && outs[q][key] ? outs[q][key] : out[key]; if (PP && outs[q][key]) o2[key] = v; else if (ArrayBuffer.isView(v) || Array.isArray(v)) o2[key] = v.slice(a, b); else if (v.bytes) { const s0 = v.start[a], off = new Int32Array(b - a + 1); for (let i = a; i < b; i++) off[i - a] = v.start[i] - s0; off[b - a] = v.end[b - 1] - s0; o2[key] = { bytes: v.bytes.slice(s0, v.end[b - 1]), start: off.subarray(0, b - a), end: off.subarray(1, b - a + 1) }; } else if (v.kind === 'ts') o2[key] = { kind: 'ts', unit: v.unit, values: v.values.slice(a, b), fmt: v.fmt }; else throw new Error('Save: unexpected column shape'); } pieces.push(o2); } } else pieces.push(out);
+        const pieces = []; if (PZ) { for (let q = 0, a = 0; a < n; a += PZ, q++) { const b = Math.min(n, a + PZ), o2 = byName(); for (const c of cols) { const key = c.name, v = PP && outs[q][key] ? outs[q][key] : out[key]; if (PP && outs[q][key]) o2[key] = v; else if (ArrayBuffer.isView(v) || Array.isArray(v)) o2[key] = v.slice(a, b); else if (v.bytes) { const s0 = v.start[a], off = new Int32Array(b - a + 1); for (let i = a; i < b; i++) off[i - a] = v.start[i] - s0; off[b - a] = v.end[b - 1] - s0; o2[key] = { bytes: v.bytes.slice(s0, v.end[b - 1]), start: off.subarray(0, b - a), end: off.subarray(1, b - a + 1) }; } else if (v.kind === 'ts') o2[key] = { kind: 'ts', unit: v.unit, values: v.values.slice(a, b), fmt: v.fmt }; else throw new Error('Save: unexpected column shape'); } pieces.push(o2); } } else pieces.push(out);
         const cap = wideS ? Math.max(1, ((self.navigator && navigator.hardwareConcurrency) || 4) - 1) : 64;
         for (const pc of pieces) {
           if (pool && pool.length && !par) {
@@ -13205,7 +13208,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     function build(p) {
       var t = p.t, c, i;
       if (t === 7) {
-        var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, o = {}, v;
+        var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, o = Object.create(null), v;
         for (i = 0; i < n; i++) {
           switch (kind[i]) { case 1: v = STRS[TI++]; break; case 8: c = cc[i]; v = c.a[c.i++]; break; case 2: c = cc[i]; v = c.a[c.i++]; break; case 3: c = cc[i]; v = c.a[c.i++] === 1; break; case 4: v = null; break; default: v = build(subs[i]); }
           if (p.proto && keys[i] === '__proto__') Object.defineProperty(o, keys[i], { value: v, enumerable: true, writable: true, configurable: true }); else o[keys[i]] = v;
@@ -13239,7 +13242,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
         var mask = new Uint8Array(p.n); for (var q = 0; q < wi.length; q++) mask[wi[q]] = 1;
         p.wi = wi; p.wm = mask; p.wk = want;
       }
-      var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, mask = p.wm, i, c, v, vals = [], o = {};
+      var keys = p.keys, kind = p.kind, cc = p.cc, subs = p.subs, n = p.n, mask = p.wm, i, c, v, vals = [], o = Object.create(null);
       for (i = 0; i < n; i++) {
         if (mask[i] === 0) { switch (kind[i]) { case 1: TI++; break; case 8: case 2: case 3: cc[i].i++; break; case 4: break; default: skipP(subs[i]); } continue; }
         switch (kind[i]) { case 1: v = STRS[TI++]; break; case 8: c = cc[i]; v = c.a[c.i++]; break; case 2: c = cc[i]; v = c.a[c.i++]; break; case 3: c = cc[i]; v = c.a[c.i++] === 1; break; case 4: v = null; break; default: v = build(subs[i]); }
@@ -14428,7 +14431,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   }
   function eqRegion(eqf) {   // the filters of all blocks, stored after the blocks (not in the footer, which every open reads): u32 index length, index JSON, filter bits
     var idx = [], parts = [], at = 0, i, k, e, o;
-    for (i = 0; i < eqf.length; i++) { if (!eqf[i]) { idx.push(0); continue; } o = {}; for (k in eqf[i]) { e = eqf[i][k]; o[k] = [at, e[0].length, e[1], e[2], e[3]]; parts.push(e[0]); at += e[0].length; } idx.push(o); }
+    for (i = 0; i < eqf.length; i++) { if (!eqf[i]) { idx.push(0); continue; } o = Object.create(null); for (k in eqf[i]) { e = eqf[i][k]; o[k] = [at, e[0].length, e[1], e[2], e[3]]; parts.push(e[0]); at += e[0].length; } idx.push(o); }
     var ij = te.encode(JSON.stringify(idx)); return concat([u32le(ij.length), ij].concat(parts));
   }
   function eqRegionRead(r) {   // -> per block {key: [bits, k, type, has null]}
@@ -15393,7 +15396,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     var id = keys.join('\u0000') + '\u0001' + keys.length, f = genCache[id], j, src;
     if (f !== undefined) return f;
     if (genRefused) return null;
-    try { src = 'var o={};'; for (j = 0; j < keys.length; j++) src += 'o[' + JSON.stringify(keys[j]) + ']=c[' + j + '][i];'; f = genCache[id] = new Function('c', 'i', src + 'return o;'); }
+    try { src = 'var o=Object.create(null);'; for (j = 0; j < keys.length; j++) src += 'o[' + JSON.stringify(keys[j]) + ']=c[' + j + '][i];'; f = genCache[id] = new Function('c', 'i', src + 'return o;'); }
     catch (e) { genRefused = true; return null; }
     return f;
   }
@@ -15408,7 +15411,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     var K = keys.length, j;
     function R(i) { this[ROWI] = i; }
     for (j = 0; j < K; j++) (function (arr, key) { Object.defineProperty(R.prototype, key, { get: function () { return arr[this[ROWI]]; }, enumerable: true, configurable: true }); })(vals[j], keys[j]);
-    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = {}, k; for (k = 0; k < K; k++) o[keys[k]] = vals[k][this[ROWI]]; return o; }, enumerable: false });
+    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = Object.create(null), k; for (k = 0; k < K; k++) o[keys[k]] = vals[k][this[ROWI]]; return o; }, enumerable: false });
     var out = new Array(n), i; for (i = 0; i < n; i++) out[i] = new R(i);
     return out;
   }
@@ -15416,7 +15419,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     var cols = new Array(K), j;
     function R(i) { this[ROWI] = i; }
     for (j = 0; j < K; j++) (function (j, key) { Object.defineProperty(R.prototype, key, { get: function () { var a = cols[j]; if (a === undefined) a = cols[j] = decodeAt(j); return a[this[ROWI]]; }, enumerable: true, configurable: true }); })(j, keys[j]);
-    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = {}, k; for (k = 0; k < K; k++) o[keys[k]] = this[keys[k]]; return o; }, enumerable: false });
+    Object.defineProperty(R.prototype, 'toJSON', { value: function () { var o = Object.create(null), k; for (k = 0; k < K; k++) o[keys[k]] = this[keys[k]]; return o; }, enumerable: false });
     var out = new Array(n), i; for (i = 0; i < n; i++) out[i] = new R(i);
     return out;
   }
@@ -15444,7 +15447,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
         }
       }
       for (j = 0; j < K; j++) vals[j] = F.cols[j] === null ? null : F.cols[j].pre ? F.cols[j].pre : decodeColumn(meta.cols[j], zs, F.cols[j].fr);
-      if (ordList) { for (i = 0; i < n; i++) { var sq2 = ordList[ordIds[i]], m2 = sq2.length; o = {}; for (j = 0; j < m2; j++) { var kk = sq2[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i] = o; } return out; }
+      if (ordList) { for (i = 0; i < n; i++) { var sq2 = ordList[ordIds[i]], m2 = sq2.length; o = Object.create(null); for (j = 0; j < m2; j++) { var kk = sq2[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i] = o; } return out; }
       // column by column (the row-object rule): every row object is made first, then each key is assigned down its column, so the objects share one shape history
       // dense block (every key in every row): cloning one object that already has all the keys lays each row out once. Whether that is faster depends on the engine, so it is timed once against the plain way on the first dense block and the answer is kept per number of keys
       var dense = !hasProto && K > 0 && K <= 250, tpl, ts;
@@ -15463,7 +15466,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
         for (i = 0; i < n; i++) { var by = i >> 3, bt = i & 7, all = true;
           for (j = 0; j < ns && all; j++) all = ((pl[sj[j] + by] >> bt) & 1) === 1;
           if (all) { o = { ...tp2 }; for (j = 0; j < nb; j++) o[RK[j]] = full[j] ? RV[j][i] : RV[j][pt[j]++]; out[i] = o; continue; }
-          o = {}; if (toHash) { o.__h = 0; delete o.__h; }
+          o = Object.create(null); if (toHash) { o.__h = 0; delete o.__h; }
           for (j = 0; j < nb; j++) { if (full[j]) o[RK[j]] = RV[j][i]; else if ((pl[RB[j] + by] >> bt) & 1) o[RK[j]] = RV[j][pt[j]++]; }
           out[i] = o; }
         return out;
@@ -15491,7 +15494,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       if (F.ordList) {
         var ordList = F.ordList, ordIds = F.ordIds, sq, kk;
         for (i = 0; i < lo; i++) { sq = ordList[ordIds[i]]; for (j = 0; j < sq.length; j++) ptr[sq[j]]++; }
-        for (i = lo; i < hi; i++) { sq = ordList[ordIds[i]]; o = {}; for (j = 0; j < sq.length; j++) { kk = sq[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i - lo] = o; }
+        for (i = lo; i < hi; i++) { sq = ordList[ordIds[i]]; o = Object.create(null); for (j = 0; j < sq.length; j++) { kk = sq[j]; if (!vals[kk]) continue; if (hasProto) setKey(o, keys[kk], vals[kk][ptr[kk]++]); else o[keys[kk]] = vals[kk][ptr[kk]++]; } out[i - lo] = o; }
         return out;
       }
       if (!hasProto && m) { var sr = new Int32Array(m); for (i = 0; i < m; i++) sr[i] = lo + i; if (sparseV8(F, K, n, sr, m)) return selRows(F, vals, sr, m); }
@@ -15712,7 +15715,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       var tp = JSON.parse(ts + '}'), toHash = nb >= 24;
       for (i = 0; i < m; i++) { all = true; for (j = 0; j < ns && all; j++) all = SG[j][i] !== undefined;
         if (all) { o = { ...tp }; for (j = 0; j < nb; j++) o[RK[j]] = RG[j][i]; out[i] = o; continue; }
-        o = {}; if (toHash) { o.__h = 0; delete o.__h; }
+        o = Object.create(null); if (toHash) { o.__h = 0; delete o.__h; }
         for (j = 0; j < nb; j++) { x = RG[j][i]; if (x !== undefined) o[RK[j]] = x; }
         out[i] = o; }
       return out;
@@ -15747,7 +15750,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     readEq = guard(readEq);
     // typed-columns read (no row objects): { n, keys, cols: { key: values }, present: { key: Uint8Array bit plane or null when every row has it } }; a key missing from some rows has values only for the rows that carry it, in row order
     function columns(F, want, nan, into, off) {
-      var meta = F.meta, n = F.n, K = meta.keys.length, pl = F.pl, pb = (n + 7) >> 3, cols = {}, present = {}, j, v;
+      var meta = F.meta, n = F.n, K = meta.keys.length, pl = F.pl, pb = (n + 7) >> 3, cols = Object.create(null), present = Object.create(null), j, v;
       if (F.ordList) throw new Error('LfcPack: columns read needs a block without key-order lists');
       for (j = 0; j < K; j++) {
         if (want && !want[meta.keys[j]]) continue;
@@ -16335,7 +16338,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     };
   }
   function pyrRead(s, key) {   // typed arrays over one aligned copy of the section
-    var hl, hd, buf, bins, h0, cb, per, out = {}, i, o, c;
+    var hl, hd, buf, bins, h0, cb, per, out = Object.create(null), i, o, c;
     if (!s) return null;
     buf = new Uint8Array(s.length); buf.set(s); buf = buf.buffer; hl = rd32(s, 0); hd = JSON.parse(tdr.decode(s.subarray(4, 4 + hl))); bins = hd.bins; h0 = (4 + hl + 7) & ~7; cb = (bins * 4 + 7) & ~7; per = bins * 16 + cb;
     for (i = 0; i < hd.cols.length; i++) { c = hd.cols[i]; o = h0 + per * i;
@@ -16576,7 +16579,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   function sortTable(obj, so) {
     if (so.key !== null && !Object.prototype.hasOwnProperty.call(obj, so.key)) throw new Error('LfcPack: sortBy column "' + so.key + '" is not in the table');
     if (so.keep && Object.prototype.hasOwnProperty.call(obj, SORT_ROW)) throw new Error('LfcPack: keepOrder adds the column ' + SORT_ROW + ', which the table already has');
-    var k0 = so.key !== null ? so.key : Object.keys(obj)[0], c = obj[k0], n = c === undefined ? 0 : colLen(c), P = so.key === null ? scramblePerm(n, so.scr) : sortPermCol(c, n, so.desc), out = {}, k, i, r;
+    var k0 = so.key !== null ? so.key : Object.keys(obj)[0], c = obj[k0], n = c === undefined ? 0 : colLen(c), P = so.key === null ? scramblePerm(n, so.scr) : sortPermCol(c, n, so.desc), out = Object.create(null), k, i, r;
     for (k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) out[k] = permCol(obj[k], P);
     if (so.keep) { r = n < 2147483648 ? new Int32Array(n) : new Float64Array(n); for (i = 0; i < n; i++) r[i] = P[i]; out[SORT_ROW] = r; }
     return { obj: out, P: P };
@@ -16588,7 +16591,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       r = rows[P[i]];
       if (so.keep) { if (r === null || typeof r !== 'object' || Array.isArray(r)) throw new Error('LfcPack: keepOrder needs every row to be an object (row ' + P[i] + ')');
         if (Object.prototype.hasOwnProperty.call(r, SORT_ROW)) throw new Error('LfcPack: keepOrder adds the key ' + SORT_ROW + ', which row ' + P[i] + ' already has');
-        o = {}; for (k in r) { o[k] = r[k]; if (!seen.has(k)) seen.add(k); } o[SORT_ROW] = P[i]; r = o; }
+        o = Object.create(null); for (k in r) { o[k] = r[k]; if (!seen.has(k)) seen.add(k); } o[SORT_ROW] = P[i]; r = o; }
       out[i] = r;
     }
     return { rows: out, keys: seen ? Array.from(seen) : null };
@@ -16655,7 +16658,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     if (g.pack) return graphPacked(g, N, E, m, dir, W, rev, out, rev ? csr(T, F, false) : null);
     if (W) parts.push(['weights', out[2]]);
     if (rev) { var r = csr(T, F, false); parts.push(['rOffsets', r[0]], ['rTargets', r[1]]); if (W) parts.push(['rWeights', r[2]]); }
-    var size = 0, k, at = {}; for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][1].length]; size += (parts[k][1].byteLength + 7) & ~7; }
+    var size = 0, k, at = Object.create(null); for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][1].length]; size += (parts[k][1].byteLength + 7) & ~7; }
     var region = new Uint8Array(size); for (k = 0; k < parts.length; k++) region.set(new Uint8Array(parts[k][1].buffer, 0, parts[k][1].byteLength), at[parts[k][0]][0]);
     var hd = { v: 1, nodes: N, edges: E, pairs: m, directed: dir, weights: W ? 'f32' : null, reverse: rev, labels: typeof g.labels === 'string' ? g.labels : null, nodeIds: typeof g.nodeIds === 'string' ? g.nodeIds : null, parts: at };
     return { header: hd, region: region };
@@ -16695,7 +16698,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       if (wt) { if (tab) add(pre ? 'rWeights' : 'weights', 'id', ids); else add(pre ? 'rWeights' : 'weights', 'f32', wt); }
     }
     side(false, out, idsOf[0]); if (rout) side(true, rout, idsOf[1]); if (tab) add('wTable', 'tab', tab);
-    var size = 0, at = {}; for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][2].length, parts[k][1]]; size += (parts[k][2].length + 7) & ~7; }
+    var size = 0, at = Object.create(null); for (k = 0; k < parts.length; k++) { at[parts[k][0]] = [size, parts[k][2].length, parts[k][1]]; size += (parts[k][2].length + 7) & ~7; }
     var region = new Uint8Array(size); for (k = 0; k < parts.length; k++) region.set(parts[k][2], at[parts[k][0]][0]);
     var hd = { v: 1, pack: 1, nodes: N, edges: E, pairs: m, directed: dir, weights: W ? 'f32' : null, reverse: rev, sorted: true, labels: typeof g.labels === 'string' ? g.labels : null, nodeIds: typeof g.nodeIds === 'string' ? g.nodeIds : null, parts: at }; if (tab) hd.wCount = tab.length;
     return { header: hd, region: region };
@@ -16968,7 +16971,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       want[fk] = fk === 'FSB64' ? FSB64 : FSP64;
       for (k in want) if (!MODS[k] && want[k] && want[k].charAt(0) !== '/') ks.push(k);
       return Promise.all(ks.map(function (k) { return WebAssembly.compile(fromB64(want[k])).then(function (m) { if (!MODS[k]) MODS[k] = m; }, function () {}); })).then(function () {
-        var o = {}; for (k in MODS) if (MODS[k] instanceof WebAssembly.Module) o[k] = MODS[k]; return o; });
+        var o = Object.create(null); for (k in MODS) if (MODS[k] instanceof WebAssembly.Module) o[k] = MODS[k]; return o; });
     });
   }
   // trim(): gives back the WebAssembly memory that earlier jobs grew (memory only grows; a new instance of each compiled module starts small and the old memory goes with the old instance). Call it between jobs, never during one.
@@ -17030,7 +17033,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   // B18b gate (Chromium 156 sweep on 0.9.3, 15 files): the row path wins when the rows would make more than 16 MB of text (the text path then leaves the wasm scanner), or when fewer than 40% of the cells are strings; string-heavy tables under 16 MB pack faster through the wasm text scanner (1.1 to 1.5 times slower otherwise)
   function b18Pays(rows) { var n = rows.length, k = Math.min(1024, n), est = JSON.stringify(rows.slice(0, k)).length / k * n, i, r, c = 0, st = 0;
     if (est > 16 * 1048576) return true;
-    var seen = {}, v, sk, all = 0;   // P13i: what slows the row path is many different strings (the wasm text scanner makes those faster; logs with long unique strings were 1.29-1.38x on laptop Chrome 157 and Firefox 160); repeated labels are quicker on the row path in all three engines, so the share counted is of strings seen for the first time under their key
+    var seen = Object.create(null), v, sk, all = 0;   // P13i: what slows the row path is many different strings (the wasm text scanner makes those faster; logs with long unique strings were 1.29-1.38x on laptop Chrome 157 and Firefox 160); repeated labels are quicker on the row path in all three engines, so the share counted is of strings seen for the first time under their key
     for (i = 0; i < Math.min(256, n); i++) { r = rows[i]; for (var q in r) { c++; v = r[q]; if (typeof v === 'string') { all++; sk = seen[q] || (seen[q] = new Map()); if (!sk.has(v)) { sk.set(v, 1); st++; } } } }
     return all >= c * 0.4 ? 2 : true; }   // B71 (part 6): the row path (with the B22 head block when the strings are mostly new) for every table that passes flatScalars; the text-path pick predates the row-loop speedups (B59-B68)
   // B18b: true when every row is a plain object whose values are strings, booleans, null or finite numbers other than -0 (so JSON.stringify would write each value as is and keep every key)
@@ -17063,7 +17066,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   // pack() and packParallel() both pick this way before any block is made, so they write the same bytes with no second try
   var PATHS_RULE = true, PATHS_SAMPLE = 0;   // off: a 128 KB sample picked wrong on some data (see PATHS-PICK.md); the trial decides
   function samplePick(b, opts) {
-    var e = b.length > PATHS_SAMPLE ? b.indexOf(10, PATHS_SAMPLE) : -1, sb = e < 0 ? b : b.subarray(0, e + 1), o = {}, k;
+    var e = b.length > PATHS_SAMPLE ? b.indexOf(10, PATHS_SAMPLE) : -1, sb = e < 0 ? b : b.subarray(0, e + 1), o = Object.create(null), k;
     for (k in opts) if (k !== 'share' && k !== '_st' && k !== 'timing' && k !== 'workers') o[k] = opts[k];
     o._pick = 1; o.paths = 'only'; var a1 = packManyNow([{ name: null, bytes: sb }], o).length;
     o.paths = false; var a0 = packManyNow([{ name: null, bytes: sb }], o).length;
@@ -17176,7 +17179,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     return { id: SEC_SPELL, flags: 1, payload: te.encode(JSON.stringify(sp)) };
   }
   function excSection(exc) {
-    var idx = {}, parts = [], k;
+    var idx = Object.create(null), parts = [], k;
     for (k in exc) { idx[k] = exc[k].map(function (x) { parts.push(x[1]); return [x[0], x[1].length]; }); }
     var hb = te.encode(JSON.stringify(idx));
     return { id: SEC_RAW, flags: 1, payload: concat([u32le(hb.length), hb].concat(parts)) };
@@ -17201,13 +17204,13 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   }
   function readSpell(b) {   // -> { blockIndex: { row: spells } }
     if (!b) return {};
-    var raw = JSON.parse(tdr.decode(b)), out = {}, k, i;
+    var raw = JSON.parse(tdr.decode(b)), out = Object.create(null), k, i;
     for (k in raw) { out[k] = {}; for (i = 0; i < raw[k].length; i++) out[k][raw[k][i][0]] = raw[k][i][1]; }
     return out;
   }
   function readExc(b) {
     if (!b) return {};
-    var hl = rd32(b, 0), idx = JSON.parse(tdr.decode(b.subarray(4, 4 + hl))), p = 4 + hl, out = {}, k, i;
+    var hl = rd32(b, 0), idx = JSON.parse(tdr.decode(b.subarray(4, 4 + hl))), p = 4 + hl, out = Object.create(null), k, i;
     for (k in idx) { out[k] = {}; for (i = 0; i < idx[k].length; i++) { out[k][idx[k][i][0]] = b.subarray(p, p + idx[k][i][1]); p += idx[k][i][1]; } }
     return out;
   }
@@ -17245,7 +17248,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   }
   // B39: unpackColumns on a raw block builds the same column form a flat block gives: Int32Array or Float64Array for number-only keys, a plain array otherwise, and a presence bitmap when some rows lack the key
   function b39Cols(rows, want) {
-    var keys = [], seen = {}, i, k, j, n = rows.length, cols = {}, present = {};
+    var keys = [], seen = Object.create(null), i, k, j, n = rows.length, cols = Object.create(null), present = Object.create(null);
     for (i = 0; i < n; i++) for (k in rows[i]) if (!seen[k] && (!want || want[k])) { seen[k] = 1; keys.push(k); }
     for (j = 0; j < keys.length; j++) { k = keys[j]; var v = [], pr = new Uint8Array((n + 7) >> 3), all = true, num = true, int = true, x;
       for (i = 0; i < n; i++) { if (Object.prototype.hasOwnProperty.call(rows[i], k)) { x = rows[i][k]; pr[i >> 3] |= 1 << (i & 7); v.push(x); if (typeof x !== 'number') num = false; else if (!(x === (x | 0)) || Object.is(x, -0)) int = false; } else all = false; }
@@ -17287,7 +17290,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     opts = opts || {};
     if (opts.access === undefined || opts.access === 'whole') return opts;
     if (opts.access !== 'random') throw new Error('LfcPack: access must be \'random\' or \'whole\'');
-    var o = {}, k; for (k in opts) o[k] = opts[k];
+    var o = Object.create(null), k; for (k in opts) o[k] = opts[k];
     if (o.blockBytes === undefined) o.blockBytes = 262144;
     if (o.share === undefined) o.share = true;
     return o;
@@ -17337,7 +17340,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     return out;
   }
   function projectRows(rows, want) {
-    var out = new Array(rows.length), i, k, o; for (i = 0; i < rows.length; i++) { o = {}; for (k in want) if (Object.prototype.hasOwnProperty.call(rows[i], k)) setKey(o, k, rows[i][k]); out[i] = o; }
+    var out = new Array(rows.length), i, k, o; for (i = 0; i < rows.length; i++) { o = Object.create(null); for (k in want) if (Object.prototype.hasOwnProperty.call(rows[i], k)) setKey(o, k, rows[i][k]); out[i] = o; }
     return out;
   }
   // ---- frame arena (main-thread reads): a block's decompressed frames go into one kept buffer, used again by the next block and the next call, instead of a fresh copy per frame.
@@ -17387,7 +17390,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     };
     return z;
   }
-  function keepKeys(r, want) { if (!r || typeof r !== 'object') return r; var o = {}, k; for (k in r) if (Object.prototype.hasOwnProperty.call(r, k) && Object.prototype.hasOwnProperty.call(want, k)) o[k] = r[k]; return o; }   // block(i, { rows, keys }) on raw and nested blocks
+  function keepKeys(r, want) { if (!r || typeof r !== 'object') return r; var o = Object.create(null), k; for (k in r) if (Object.prototype.hasOwnProperty.call(r, k) && Object.prototype.hasOwnProperty.call(want, k)) o[k] = r[k]; return o; }   // block(i, { rows, keys }) on raw and nested blocks
   function arenaReader(rd, small) {   // each block starts at the front of the buffer again
     if (WA_ON && small) {
       var w = Object.create(rd), zs = S.zdec;
@@ -17649,7 +17652,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     return unpackTablesPlain(bytes, opts);
   }
   function unpackTablesPlain(bytes, opts) {
-    var file = openFile(bytes), t = (file.header && file.header.tables) || [['', 'rows']], out = {}, i, r;
+    var file = openFile(bytes), t = (file.header && file.header.tables) || [['', 'rows']], out = Object.create(null), i, r;
     for (i = 0; i < t.length; i++) { r = unpackSome(file.bytes, Object.assign({}, opts || {}, { table: i })); out[t[i][0]] = t[i][1] === 'value' ? (r.length ? r[0].v : null) : r; }
     return out;
   }
@@ -17799,7 +17802,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
         var flen = rd32(t, 0); if (flen > size - 16) throw new Error('footer length out of range');
         return read(size - 16 - flen, flen + 16);
       }).then(function (tail) {
-        var f = readFooter(S.zdec, tail), blocks = jsonSec(f.sec[SEC_BLOCKS]), i, raw = false, starts = {}, at = {};
+        var f = readFooter(S.zdec, tail), blocks = jsonSec(f.sec[SEC_BLOCKS]), i, raw = false, starts = {}, at = Object.create(null);
         if (!blocks) throw new Error('damaged file: block table missing');
         f.bodyEnd = size - tail.length;
         var file = { bytes: null, footer: f, blocks: blocks, header: jsonSec(f.sec[SEC_HEADER]), zone: jsonSec(f.sec[SEC_ZONE]), meta: jsonSec(f.sec[SEC_META]) };
@@ -17815,7 +17818,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
           });
         };
         var rn = null, rf = null, cf = null, readers = function () { if (!rf) { rn = arenaReader(makeNestedReader(arenaZs(S.zdec, true), sharedOf(file)), true); rf = arenaReader(makeFlatReader(arenaZs(S.zdec, true)), true); } };   // W-arena: open() block reads only (small reads); whole-file and equality reads keep the arena
-        var seen = {}, tail = Promise.resolve(), ahead = Promise.resolve();
+        var seen = Object.create(null), tail = Promise.resolve(), ahead = Promise.resolve();
         var decode = function (i, x, lo, hi) { seen[i] = 1; readers(); var b = blocks[i], r; if (b[4] === 'f') return rf.readRange(x, lo, hi); if (lo > 0 || hi < b[3]) return rn.readRange(x, lo, Math.min(hi, b[3])); return rn.readBlock(x); };   // P13f: a part of a nested block makes only those rows
         var R = {
           size: size, blocks: blocks.map(function (b, k) { return { offset: b[0], length: b[1], rows: b[3], kind: b[4], table: b[5] || 0, first: at[k] }; }),
@@ -17864,7 +17867,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
               var bi = list[k++];
               return me.columns(bi, { keys: want || undefined, nulls: 'NaN' }).then(function (b) {
                 var X = b.cols[hd.x], Y = b.cols[hd.y], names = ks || Object.keys(b.cols).filter(function (q) { return q !== hd.key; }), j, q, r, xv, yv;
-                for (j = 0; j < b.n; j++) { xv = X[j]; yv = Y[j]; if (!(xv >= x0 && xv <= x1 && yv >= y0 && yv <= y1)) continue; r = {}; for (q = 0; q < names.length; q++) { var c = b.cols[names[q]]; r[names[q]] = c ? (c[j] !== c[j] && typeof c[j] === 'number' ? null : c[j]) : undefined; } out.push(r); }
+                for (j = 0; j < b.n; j++) { xv = X[j]; yv = Y[j]; if (!(xv >= x0 && xv <= x1 && yv >= y0 && yv <= y1)) continue; r = Object.create(null); for (q = 0; q < names.length; q++) { var c = b.cols[names[q]]; r[names[q]] = c ? (c[j] !== c[j] && typeof c[j] === 'number' ? null : c[j]) : undefined; } out.push(r); }
                 return step();
               });
             };
@@ -18093,7 +18096,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   function deltaInfo(file) { var s = file.footer.sec[SEC_DELTA]; return s ? JSON.parse(tdr.decode(s)) : null; }
   // the tables a delta stands for: the base's rows with the patch applied
   function unpackDelta(bytes, opts) {
-    var file = openFile(bytes), info = deltaInfo(file), P, base, bt, out = {}, i, j, m, a, ins, res, ai, ii, o;
+    var file = openFile(bytes), info = deltaInfo(file), P, base, bt, out = Object.create(null), i, j, m, a, ins, res, ai, ii, o;
     if (!opts || !opts.base) throw new Error('LfcPack: this file is a delta: pass { base } (the full save it was made against)');
     base = bytesOf(opts.base);
     if (info.v !== DELTA_VERSION) throw new Error('LfcPack: unknown delta version ' + info.v);
@@ -18350,7 +18353,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
     return t.length === n ? t : t.subarray(0, n);
   }
   function b35Join(blocks, n, nan, into) {
-    var keys = [], seen = {}, i, j, k, out = {}, b, v, T, off, a;
+    var keys = [], seen = Object.create(null), i, j, k, out = Object.create(null), b, v, T, off, a;
     for (i = 0; i < blocks.length; i++) for (j = 0; j < blocks[i].keys.length; j++) { k = blocks[i].keys[j]; if (!seen[k]) { seen[k] = 1; keys.push(k); } }
     for (j = 0; j < keys.length; j++) { k = keys[j]; T = undefined;
       for (i = 0; i < blocks.length; i++) { b = blocks[i]; v = b.cols[k]; if (!v || b.present[k] || Array.isArray(v)) { T = Array; break; } var C = Array.isArray(v) ? Array : v.constructor; if (T === undefined) T = C; else if (T !== C) T = (T === Array || C === Array) ? Array : Float64Array; }
@@ -18416,7 +18419,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   var B38_WK = !V8 && typeof navigator === 'object' && navigator !== null && /AppleWebKit/.test(navigator.userAgent);
   function unpackRowsParallel(bytes, opts) {
     opts = opts || {};
-    if (B38_WK && !opts._b38) return init({ readOnly: true }).then(function () { var r = {}, k, o = false; for (k in opts) if (k !== 'workers') { r[k] = opts[k]; o = true; } return unpackRows(bytes, o ? r : undefined); });
+    if (B38_WK && !opts._b38) return init({ readOnly: true }).then(function () { var r = Object.create(null), k, o = false; for (k in opts) if (k !== 'workers') { r[k] = opts[k]; o = true; } return unpackRows(bytes, o ? r : undefined); });
     return init({ readOnly: true }).then(function () {
       var rest = {}, k, other = false; for (k in opts) if (k !== 'workers') { rest[k] = opts[k]; other = true; }
       var file = openFile(bytes), nb = file.blocks.length, n = 0, i, flat = true, hc = planHelpers(0), w = Math.min(opts.workers || planHelpers(1), 4);
@@ -18461,7 +18464,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       var len = isTsCol(a) ? a.values.length : isDictCol(a) ? a.ids.length : isByteCol(a) ? a.start.length : a.length;
       if (n < 0) n = len; else if (len !== n) return new Error('LfcPack: ' + who + ' columns must all have the same length'); A.push(a); }
     if (n < 0) n = 0;
-    function rowsOf(i0, i1) { var out = new Array(Math.max(0, i1 - i0)), i, r, q; for (i = i0; i < i1; i++) { r = {}; for (q = 0; q < keys.length; q++) r[keys[q]] = G[q] ? G[q](i) : A[q][i]; out[i - i0] = r; } return out; }
+    function rowsOf(i0, i1) { var out = new Array(Math.max(0, i1 - i0)), i, r, q; for (i = i0; i < i1; i++) { r = Object.create(null); for (q = 0; q < keys.length; q++) r[keys[q]] = G[q] ? G[q](i) : A[q][i]; out[i - i0] = r; } return out; }
     var CT = { __ct: { keys: keys, A: A }, length: n, slice: function (s0, s1) { if (s0 < 0) s0 = Math.max(0, n + s0); if (s1 == null || s1 > n) s1 = n; return rowsOf(s0, s1); } }, z;
     var anyTs = false; for (z = 0; z < A.length; z++) if (isTsCol(A[z])) anyTs = true;
     // a timestamp value in the first 256 rows that does not fit its fmt is refused here; since 1.6.1 only the timestamp columns are formatted for
@@ -18489,7 +18492,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
       var bs = te.encode(lab.join('\0')), st = new Int32Array(lab.length), en = new Int32Array(lab.length), q = 0, z;   // one encode, the labels are split at their 0 bytes
       for (z = 0; z < bs.length; z++) if (bs[z] === 0) { en[q++] = z; st[q] = z + 1; }
       en[q] = bs.length; if (q !== lab.length - 1) continue;
-      if (!out) { out = {}; for (k in obj) out[k] = obj[k]; }
+      if (!out) { out = Object.create(null); for (k in obj) out[k] = obj[k]; }
       out[keys[j]] = { kind: 'dict', labels: { bytes: bs, start: st, end: en }, ids: ids }; any = true; }
     return any ? out : obj;
   }
@@ -21290,7 +21293,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
 function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read when the file loaded (1.2.1: format 2 is made on first use, when document.currentScript is gone); selfSrc (1.5.0): this file's code, for helpers started where there is no address
   // a column named __proto__ stays an own entry (o[k] = v and Object.assign would set the object's prototype instead)
   function ownSet(o, k, v) { if (k === '__proto__') Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true }); else o[k] = v; return o; }
-  function ownCopy(c) { var o = {}, k; for (k in c) if (Object.prototype.hasOwnProperty.call(c, k)) ownSet(o, k, c[k]); return o; }
+  function ownCopy(c) { var o = Object.create(null), k; for (k in c) if (Object.prototype.hasOwnProperty.call(c, k)) ownSet(o, k, c[k]); return o; }
   'use strict';
   var PAGE = 65536, LEVEL = 3, MAJOR = 2, MAGIC = 0x3143464c, HEAD_MAGIC = 0x5043464c /* "LFCP" */, EXC = 0.01, EXC_REPACK = 0.05;   // share of rows a link may keep as exceptions: first Save 1%; idle repack and remembered plans 5% (1.8.4, owner card 12.5)
   var KIND_NUM = 0, KIND_TEXT = 1;
@@ -23344,8 +23347,8 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   // scattered rows can be read the moment the file opens with nothing to unsqueeze. Files are 1.7 to 4.4 times bigger. Same layout:
   // any format 3 reader reads them.
   function levelOf(opts) { return opts.quickOpen === true ? 0 : opts.pairs === true ? REPACK_LEVEL : 3; }
-  function noLinks(opts) { if (opts.links !== undefined || (opts.plan && opts.plan.links)) return opts; var o = {}; for (var k in opts) o[k] = opts[k]; o.links = false; return o; }
-  function quickOpts(opts) { if (opts.quickOpen !== true) return opts; var o = {}; for (var k in opts) o[k] = opts[k]; o.links = false; o.pairs = false; o.templates = false; return o; }
+  function noLinks(opts) { if (opts.links !== undefined || (opts.plan && opts.plan.links)) return opts; var o = Object.create(null); for (var k in opts) o[k] = opts[k]; o.links = false; return o; }
+  function quickOpts(opts) { if (opts.quickOpen !== true) return opts; var o = Object.create(null); for (var k in opts) o[k] = opts[k]; o.links = false; o.pairs = false; o.templates = false; return o; }
   function atLevel(lv, fn) { var old = LEVEL; LEVEL = lv; try { return fn(); } finally { LEVEL = old; } }
   // the row-template search reads strings: text given as bytes is turned into strings for a Save that looks for templates
   function bcTpl(cols, opts) {
@@ -23389,7 +23392,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
       if (!(key in cols)) throw new TypeError('LFCP: sortBy names a column the table does not have: ' + key);
       ord = sortOrder(cols[key], n, desc); tf.sortedBy = key; tf.order = desc ? 'desc' : 'asc';
     } else { var seed = sc === true ? 1 : sc; if (!(seed === (seed >>> 0))) throw new TypeError('LFCP: scramble is true or a whole-number seed'); ord = scrambleOrder(n, seed); tf.scrambled = { seed: seed }; }
-    var out = {}; for (k in cols) ownSet(out, k, permute(cols[k], ord));
+    var out = Object.create(null); for (k in cols) ownSet(out, k, permute(cols[k], ord));
     if (opts.keepOrder) { if ('$row' in cols) throw new TypeError('LFCP: keepOrder adds a $row column; the table already has one'); out.$row = Float64Array.from(ord); tf.rowIndex = '$row'; }
     opts._table = tf; return out;
   }
@@ -23731,7 +23734,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   var WARM = null, WARM_STOP = false;
   function warm(opts) {
     if (WARM) return WARM;
-    var pl = getPool(opts && opts.workers, true), nw = pl ? pl.size : 1, n = 16384, cols = {}, i, w, r = 12345;
+    var pl = getPool(opts && opts.workers, true), nw = pl ? pl.size : 1, n = 16384, cols = Object.create(null), i, w, r = 12345;
     function rnd() { r = (Math.imul(r, 1103515245) + 12345) | 0; return (r >>> 8) / 16777216; }
     for (w = 0; w < nw; w++) {
       var a = new Float64Array(n), b = new Float64Array(n), f = new Float64Array(n), c = new Array(n), d = new Array(n), e = new Array(n), g = new Array(n);
@@ -23772,7 +23775,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     if (Array.isArray(a) || ArrayBuffer.isView(a)) return a.length === n ? a.slice(0, HEADN) : null;
     if (a.bytes && a.start && a.end) return a.start.length === n ? { bytes: a.bytes, start: a.start.slice(0, HEADN), end: a.end.slice(0, HEADN) } : null;
     if (a.dtCol && a.n === n) return a.head ? a.head(HEADN) : a.strs().slice(0, HEADN);   // a date-time holder: the text it stands for (the same part as that text given as strings)
-    if (a.kind === 'ts' && a.values && a.values.length === n) { var o = {}, k; for (k in a) o[k] = a[k]; o.values = a.values.slice(0, HEADN); return o; }
+    if (a.kind === 'ts' && a.values && a.values.length === n) { var o = Object.create(null), k; for (k in a) o[k] = a[k]; o.values = a.values.slice(0, HEADN); return o; }
     return null;
   }
   // (2.0) the job that packs the first-rows part: { hd: first HEADN values of every column, ho: pack options }, or null
@@ -24096,7 +24099,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   function checkColumnFacts(cf, names) {
     if (cf === undefined || cf === null) return null;
     if (typeof cf !== 'object' || Array.isArray(cf)) throw new TypeError('LFCP: columnFacts must be { column name: { decimals, dateLayout, type, unit, label } }');
-    var o = {}, k, q, v;
+    var o = Object.create(null), k, q, v;
     for (k in cf) {
       if (names.indexOf(k) < 0) throw new TypeError('LFCP: columnFacts names a column the table does not have: ' + k);
       v = cf[k]; if (!v || typeof v !== 'object') throw new TypeError('LFCP: columnFacts.' + k + ' must be an object');
@@ -24143,7 +24146,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
   // sum is the whole column's sum: exact (a decimal string, BigInt arithmetic) when every page sum is exact, else a double.
   function facts(file, h) {
     h = h || open(file); if (!h.factsRef) return null;
-    var fr = h.factsRef, r = new Rd(pieceAt(h.file, fr)), dv, out = {}, i, p;
+    var fr = h.factsRef, r = new Rd(pieceAt(h.file, fr)), dv, out = Object.create(null), i, p;
     if (r.vu() !== 1) throw new Error('LFCP: facts part version not known');
     var nc = r.vu(), cols = [];
     for (i = 0; i < nc; i++) {
@@ -24186,7 +24189,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     else if (F && F.scrambled) ord = scrambleOrder(n, F.scrambled.seed);
     else if (F && F.sortedBy) throw new Error('LFCP: this file was saved sorted without keepOrder; its original order was not kept');
     if (!ord) return all;
-    var out = {}; for (k in all) { var c = all[k], o = ArrayBuffer.isView(c) ? new c.constructor(n) : new Array(n); for (i = 0; i < n; i++) o[ord[i]] = c[i]; ownSet(out, k, o); }
+    var out = Object.create(null); for (k in all) { var c = all[k], o = ArrayBuffer.isView(c) ? new c.constructor(n) : new Array(n); for (i = 0; i < n; i++) o[ord[i]] = c[i]; ownSet(out, k, o); }
     return out;
   }
   // labels(file, name): a word-list column's words, each word's count and sort rank, read from the facts part and the
@@ -25368,7 +25371,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     arenaStart(h); return h.rmap ? mappedCol(h, ci) : readCol(h, ci, {});
   }
   function readAll(file, h) {
-    h = h || open(file); var memo = {}, out = {}, i; arenaStart(h);
+    h = h || open(file); var memo = {}, out = Object.create(null), i; arenaStart(h);
     for (i = 0; i < h.cols.length; i++) if (!h.cols[i].missing) { var nm0 = h.cols[i].name, v0 = h.rmap ? mappedCol(h, i, memo) : readCol(h, i, memo); ownSet(out, nm0, v0); }   // columns this reader cannot read are left out and listed in open(file).skipped
     return out;
   }
@@ -25380,7 +25383,7 @@ function v2Core(root, Z, M, url, selfSrc) {   // url: this file's address, read 
     for (var i = 1; i < tn.length; i++) parts.push({ name: tn[i], kind: PART_TABLE, bytes: pack(spec.tables[tn[i]], { pairs: opts.pairs, facts: opts.facts, quickOpen: opts.quickOpen }) });
     for (k in spec.docs || {}) parts.push({ name: k, kind: PART_DOC, bytes: te.encode(JSON.stringify(spec.docs[k])) });
     for (k in spec.blobs || {}) { var bb = spec.blobs[k]; parts.push({ name: k, kind: PART_BLOB, bytes: bb instanceof Uint8Array ? bb : new Uint8Array(bb.buffer || bb, bb.byteOffset || 0, bb.byteLength) }); }
-    var o = {}; for (k in opts) o[k] = opts[k]; o.parts = parts;
+    var o = Object.create(null); for (k in opts) o[k] = opts[k]; o.parts = parts;
     return pack(tn.length ? spec.tables[tn[0]] : {}, o);
   }
   // openFile(bytes): { main, tables(), table(name), docs(), doc(name), blobs(), blob(name) }
@@ -25977,7 +25980,7 @@ function v2Stream(C) {
     }
     // facts (filled in): per column { nulls, min, max } for numbers or { nulls, newWords, longestNew } for text
     function decodeGroup3(body, facts) {
-      var r = new Rd(body), n = r.vu(), out = {}, i, j, o = rowsSeen, nc = head.cols.length;
+      var r = new Rd(body), n = r.vu(), out = Object.create(null), i, j, o = rowsSeen, nc = head.cols.length;
       var pl = r.vu(); if (pl) { P = JSON.parse(td.decode(body.subarray(r.p, r.p + pl))); r.p += pl; LM = head.cols.map(function () { return []; }); P.isSrc = []; P.cls.forEach(function (k, q) { if (k === 'L') P.isSrc[P.src[q]] = 1; }); }
       if (!P) throw new Error('LFCP: joined mid-stream (format 3 streams need their first page group)');
       rowsSeen += n;
@@ -26036,7 +26039,7 @@ function v2Stream(C) {
     var dv = new DataView(file.buffer, file.byteOffset, n), ilen = dv.getUint32(n - 24, true);
     if (dv.getUint32(n - 4, true) !== I.MAGIC || ilen > n - 24 - h.headBytes) throw new Error(bad);
     var ib = file.subarray(n - 24 - ilen, n - 24); if ((Z().crc32(ib) >>> 0) !== dv.getUint32(n - 16, true)) throw new Error(bad);
-    var rows = new Rd(ib).vu(), out = {};
+    var rows = new Rd(ib).vu(), out = Object.create(null);
     h.cols.forEach(function (c) { out[c.name] = c.encoding === 8 ? new Array(rows).fill(null) : new Float64Array(rows); });
     var rd = reader(function () {}, out); rd.feed(file.subarray(0, n - 24 - ilen));
     if (rd.rows() !== rows) throw new Error('LFCP: stream pages hold ' + rd.rows() + ' rows, its end index says ' + rows + ' (damaged)');
@@ -26190,7 +26193,7 @@ function v2Stream(C) {
       }
       if (rs !== null) restCol[r] = rs + ']';
     }
-    var out = {}; out[SHAPE_COL] = shapes; if (restCol) out[REST_COL] = restCol;
+    var out = Object.create(null); out[SHAPE_COL] = shapes; if (restCol) out[REST_COL] = restCol;
     cols.forEach(function (c) { setKey(out, colName(c.path, c.type, function (q) { return cols.has(q + '\u0000#'); }), c.v); });   // setKey: a top-level key named __proto__ stays a column
     return out;
   }
@@ -26199,7 +26202,7 @@ function v2Stream(C) {
   // rowBuilder(shape, colOf): a function (row index) -> the row, made once per shape; colOf(path, type) gives the column's values
   // a key as the engine's own property-name string: a string read from the file is not one, so every object store with it
   // would look it up again (box reads in Firefox 158: 302 vs 208 ms for 1.8.4 before this)
-  function atomKey(k) { var o = {}; Object.defineProperty(o, k, { value: 0, enumerable: true }); return Object.keys(o)[0]; }
+  function atomKey(k) { var o = Object.create(null); Object.defineProperty(o, k, { value: 0, enumerable: true }); return Object.keys(o)[0]; }
   function rowBuilder(shape, colOf, ctx) {
     var p = 0;
     function val(path) {
@@ -26210,7 +26213,7 @@ function v2Stream(C) {
         for (;;) { e = keyEnd(shape, p); k = atomKey(JSON.parse(shape.slice(p, e))); p = e + 1; if (k === '__proto__') proto = true;
           keys.push(k); fns.push(val(path === null ? pathKey(k) : path + '.' + pathKey(k))); if (shape.charCodeAt(p++) !== 44) break; }
         var nk = keys.length;
-        return proto ? function (r) { var o = {}, i; for (i = 0; i < nk; i++) Object.defineProperty(o, keys[i], { value: fns[i](r), enumerable: true, writable: true, configurable: true }); return o; }
+        return proto ? function (r) { var o = Object.create(null), i; for (i = 0; i < nk; i++) Object.defineProperty(o, keys[i], { value: fns[i](r), enumerable: true, writable: true, configurable: true }); return o; }
           : objFn(keys, fns, nk);
       }
       if (ch === 91) {
@@ -26247,25 +26250,25 @@ function v2Stream(C) {
       if (nk === 8) return function (r) { return { [k0]: v0(r), [k1]: v1(r), [k2]: v2(r), [k3]: v3(r), [k4]: v4(r), [k5]: v5(r), [k6]: v6(r), [k7]: v7(r) }; };
       return function (r) { var o = { [k0]: v0(r), [k1]: v1(r), [k2]: v2(r), [k3]: v3(r), [k4]: v4(r), [k5]: v5(r), [k6]: v6(r), [k7]: v7(r) }, i; for (i = 8; i < nk; i++) o[K[i]] = V[i](r); return o; }; }
     if (RB_MODE >= 1 && nk <= 4) { var c0 = F[0].c || null, c1 = nk > 1 && F[1].c || null, c2 = nk > 2 && F[2].c || null, c3 = nk > 3 && F[3].c || null;
-      if (nk === 1) return function (r) { var o = {}; o[k0] = c0 !== null ? c0[r] : f0(r); return o; };
-      if (nk === 2) return function (r) { var o = {}; o[k0] = c0 !== null ? c0[r] : f0(r); o[k1] = c1 !== null ? c1[r] : f1(r); return o; };
-      if (nk === 3) return function (r) { var o = {}; o[k0] = c0 !== null ? c0[r] : f0(r); o[k1] = c1 !== null ? c1[r] : f1(r); o[k2] = c2 !== null ? c2[r] : f2(r); return o; };
-      return function (r) { var o = {}; o[k0] = c0 !== null ? c0[r] : f0(r); o[k1] = c1 !== null ? c1[r] : f1(r); o[k2] = c2 !== null ? c2[r] : f2(r); o[k3] = c3 !== null ? c3[r] : f3(r); return o; }; }
-    if (nk === 1) return function (r) { var o = {}; o[k0] = f0(r); return o; };
-    if (nk === 2) return function (r) { var o = {}; o[k0] = f0(r); o[k1] = f1(r); return o; };
-    if (nk === 3) return function (r) { var o = {}; o[k0] = f0(r); o[k1] = f1(r); o[k2] = f2(r); return o; };
-    if (nk === 4) return function (r) { var o = {}; o[k0] = f0(r); o[k1] = f1(r); o[k2] = f2(r); o[k3] = f3(r); return o; };
+      if (nk === 1) return function (r) { var o = Object.create(null); o[k0] = c0 !== null ? c0[r] : f0(r); return o; };
+      if (nk === 2) return function (r) { var o = Object.create(null); o[k0] = c0 !== null ? c0[r] : f0(r); o[k1] = c1 !== null ? c1[r] : f1(r); return o; };
+      if (nk === 3) return function (r) { var o = Object.create(null); o[k0] = c0 !== null ? c0[r] : f0(r); o[k1] = c1 !== null ? c1[r] : f1(r); o[k2] = c2 !== null ? c2[r] : f2(r); return o; };
+      return function (r) { var o = Object.create(null); o[k0] = c0 !== null ? c0[r] : f0(r); o[k1] = c1 !== null ? c1[r] : f1(r); o[k2] = c2 !== null ? c2[r] : f2(r); o[k3] = c3 !== null ? c3[r] : f3(r); return o; }; }
+    if (nk === 1) return function (r) { var o = Object.create(null); o[k0] = f0(r); return o; };
+    if (nk === 2) return function (r) { var o = Object.create(null); o[k0] = f0(r); o[k1] = f1(r); return o; };
+    if (nk === 3) return function (r) { var o = Object.create(null); o[k0] = f0(r); o[k1] = f1(r); o[k2] = f2(r); return o; };
+    if (nk === 4) return function (r) { var o = Object.create(null); o[k0] = f0(r); o[k1] = f1(r); o[k2] = f2(r); o[k3] = f3(r); return o; };
     if (RB_MODE === 1 && nk <= 16 && !(typeof globalThis === "object" && globalThis.__RBLOOP)) {   // (2.0) up to 16 keys: one store per key, each site always the same key (the loop below stores every key from one site)
       var U = []; for (var u = 0; u < 16; u++) U.push(u < nk ? (F[u].c ? (function (c) { return function (r) { return c[r]; }; })(F[u].c) : F[u]) : null);
       var q0 = K[0], q1 = K[1], q2 = K[2], q3 = K[3], q4 = K[4], q5 = K[5], q6 = K[6], q7 = K[7], q8 = K[8], q9 = K[9], q10 = K[10], q11 = K[11], q12 = K[12], q13 = K[13], q14 = K[14], q15 = K[15];
       var u0 = U[0], u1 = U[1], u2 = U[2], u3 = U[3], u4 = U[4], u5 = U[5], u6 = U[6], u7 = U[7], u8 = U[8], u9 = U[9], u10 = U[10], u11 = U[11], u12 = U[12], u13 = U[13], u14 = U[14], u15 = U[15];
-      return function (r) { var o = {}; o[q0] = u0(r); o[q1] = u1(r); o[q2] = u2(r); o[q3] = u3(r); o[q4] = u4(r);
+      return function (r) { var o = Object.create(null); o[q0] = u0(r); o[q1] = u1(r); o[q2] = u2(r); o[q3] = u3(r); o[q4] = u4(r);
         if (nk > 5) { o[q5] = u5(r); if (nk > 6) { o[q6] = u6(r); if (nk > 7) { o[q7] = u7(r); if (nk > 8) { o[q8] = u8(r); if (nk > 9) { o[q9] = u9(r); if (nk > 10) { o[q10] = u10(r);
         if (nk > 11) { o[q11] = u11(r); if (nk > 12) { o[q12] = u12(r); if (nk > 13) { o[q13] = u13(r); if (nk > 14) { o[q14] = u14(r); if (nk > 15) o[q15] = u15(r); } } } } } } } } } }
         return o; }; }
     if (RB_MODE === 1) { var C = F.map(function (f) { return f.c || null; });
-      return function (r) { var o = {}, i, c; for (i = 0; i < nk; i++) { c = C[i]; o[K[i]] = c !== null ? c[r] : F[i](r); } return o; }; }
-    return function (r) { var o = {}, i; for (i = 0; i < nk; i++) o[K[i]] = F[i](r); return o; };
+      return function (r) { var o = Object.create(null), i, c; for (i = 0; i < nk; i++) { c = C[i]; o[K[i]] = c !== null ? c[r] : F[i](r); } return o; }; }
+    return function (r) { var o = Object.create(null), i; for (i = 0; i < nk; i++) o[K[i]] = F[i](r); return o; };
   }
   // how rows are rebuilt (open of a JSON rows file, cloud 3-browser timing 12.12): leaf values read straight from their column,
   // and in Firefox objects made as one literal with computed keys (Procedure rebuild 8 vs 21 ms); that literal was 2-3x slower in Chromium
@@ -26412,7 +26415,7 @@ function v2Stream(C) {
       else if (txt === undefined || /\S/.test(txt)) throw new Error('LfcPack: line ' + (lines + 1) + ' is not JSON (exact: true keeps such lines)');
       lines++; txt = undefined; s = e + 1;
     }
-    var o = {}, k; for (k in opts) if (k !== 'exact' && k !== '_rows3') o[k] = opts[k];
+    var o = Object.create(null), k; for (k in opts) if (k !== 'exact' && k !== '_rows3') o[k] = opts[k];
     if (ex) o.parts = (o.parts || []).concat([{ name: EXACT_PART, kind: 2, bytes: te.encode(JSON.stringify({ v: 1, lines: lines, end: n > 0 && bytes[n - 1] === 10, style: st, x: x })) }]);
     return { rows: rows, opts: o };
   }
@@ -26462,7 +26465,7 @@ function v2Stream(C) {
   // only the row runs whose keys meet the box
   var GEO_PART = '$geo', GEO_ZROWS = 4096;
   function v3Geo(obj, opts) {   // -> { cols (sorted), opts for the save, part }
-    var gp = geoPrep(obj, { geo: opts.geo, sortBy: opts.sortBy, scramble: opts.scramble, exact: opts.exact, base: opts.base }), o = {}, k, z = [], n = gp.P.length, a, b, i;
+    var gp = geoPrep(obj, { geo: opts.geo, sortBy: opts.sortBy, scramble: opts.scramble, exact: opts.exact, base: opts.base }), o = Object.create(null), k, z = [], n = gp.P.length, a, b, i;
     for (k in opts) if (k !== 'geo' && k !== 'keepOrder') o[k] = opts[k];
     if (opts.keepOrder) { if (Object.prototype.hasOwnProperty.call(gp.obj, '$row')) throw new TypeError('LFCP: keepOrder adds a $row column; the table already has one'); gp.obj.$row = Float64Array.from(gp.P); o._table = { rowIndex: '$row' }; }
     for (i = 0; i * GEO_ZROWS < n; i++) { a = i * GEO_ZROWS; b = Math.min(a + GEO_ZROWS, gp.nk) - 1; z.push(b >= a ? [gp.ks[a], gp.ks[b]] : null); }
@@ -26483,12 +26486,12 @@ function v2Stream(C) {
       var pg = Math.floor(rng[i][0] / 65536), i2 = i, lo = rng[i][0], hi; while (i2 + 1 < rng.length && Math.floor(rng[i2 + 1][0] / 65536) === pg && rng[i2][1] <= (pg + 1) * 65536) i2++;
       hi = Math.min(rng[i2][1], (pg + 1) * 65536); if (rng[i2][1] > hi) { rng.splice(i2 + 1, 0, [hi, rng[i2][1]]); rng[i2] = [rng[i2][0], hi]; }
       // x and y first; the other columns only for the rows inside the box
-      var cols = {}, q, j, r, X = C.readRows(b, hd.x, lo, hi, h), Y = hd.y === hd.x ? X : C.readRows(b, hd.y, lo, hi, h), xv, yv, ri, at = [], np, c;
+      var cols = Object.create(null), q, j, r, X = C.readRows(b, hd.x, lo, hi, h), Y = hd.y === hd.x ? X : C.readRows(b, hd.y, lo, hi, h), xv, yv, ri, at = [], np, c;
       for (ri = i; ri <= i2; ri++) for (j = rng[ri][0] - lo; j < rng[ri][1] - lo; j++) { xv = X[j]; yv = Y[j]; if (xv >= x0 && xv <= x1 && yv >= y0 && yv <= y1) at.push(j + lo); }
       np = at.length;
       if (np) {
         for (q = 0; q < names.length; q++) { var nm = names[q]; if (nm === hd.x || nm === hd.y) { var src = nm === hd.x ? X : Y, pick = new Float64Array(np); for (j = 0; j < np; j++) pick[j] = src[at[j] - lo]; cols[nm] = pick; } else cols[nm] = C.readRowsAt(b, nm, at, h); }
-        for (j = 0; j < np; j++) { r = {}; for (q = 0; q < names.length; q++) { c = cols[names[q]]; r[names[q]] = c ? (c[j] !== c[j] && typeof c[j] === 'number' ? null : c[j]) : undefined; } out.push(r); }
+        for (j = 0; j < np; j++) { r = Object.create(null); for (q = 0; q < names.length; q++) { c = cols[names[q]]; r[names[q]] = c ? (c[j] !== c[j] && typeof c[j] === 'number' ? null : c[j]) : undefined; } out.push(r); }
       }
       i = i2 + 1;
     }
@@ -26505,7 +26508,7 @@ function v2Stream(C) {
   }
   function v3Opts(cols, opts) {   // tables.pack options: views become the '$views' part (format 3 only)
     if (!opts || ((opts.views == null || opts.views === false) && !opts.graph && !opts.geo)) return opts;
-    var o = {}, k; for (k in opts) if (k !== 'views' && k !== 'graph' && k !== 'geo') o[k] = opts[k]; o.parts = v3Parts(cols, opts); return o;
+    var o = Object.create(null), k; for (k in opts) if (k !== 'views' && k !== 'graph' && k !== 'geo') o[k] = opts[k]; o.parts = v3Parts(cols, opts); return o;
   }
   function v3Geo2(cols, o, opts) {   // tables.pack: geo sorts the rows and adds its part
     if (!opts || !opts.geo) return { cols: cols, opts: o };
@@ -26524,7 +26527,7 @@ function v2Stream(C) {
     if (v2IsStream(b)) { var all = (v2s(), V2S).readAll(b), sel = {}, k0 = Object.keys(all); (keys || k0).forEach(function (k) { setKey(sel, k, all[k]); }); return { n: k0.length ? all[k0[0]].length : 0, cols: sel }; }
     var h = v2s().open(b);
     if (!keys) return { n: h.rows, cols: v2s().readAll(b, h) };
-    var cols = {}; for (var i = 0; i < keys.length; i++) cols[keys[i]] = v2s().read(b, keys[i], h);
+    var cols = Object.create(null); for (var i = 0; i < keys.length; i++) cols[keys[i]] = v2s().read(b, keys[i], h);
     return { n: h.rows, cols: cols };
   }
   function v2Into(cols, into) {
@@ -26543,7 +26546,7 @@ function v2Stream(C) {
   // same file, since that text given as strings meets the same rule
   function v2Ts(cols) {
     var o = null, k; if (!cols || typeof cols !== 'object') return cols;
-    for (k in cols) if (isTsCol(cols[k])) { if (!o) { o = {}; for (var k2 in cols) setKey(o, k2, cols[k2]); } setKey(o, k, v2TsCol(cols[k])); }
+    for (k in cols) if (isTsCol(cols[k])) { if (!o) { o = Object.create(null); for (var k2 in cols) setKey(o, k2, cols[k2]); } setKey(o, k, v2TsCol(cols[k])); }
     return o || cols;
   }
   function v2TsCol(x) {
@@ -26571,7 +26574,7 @@ function v2Stream(C) {
     api.packColumnsParallel = function (obj, opts) {
       if (wantsV1(opts)) return old.packColumnsParallel(obj, opts);
       var t = colTable(obj, 'packColumnsParallel'); if (t instanceof Error) return Promise.reject(t);
-      var cols = {}, k, a, parts;
+      var cols = Object.create(null), k, a, parts;
       for (k in obj) {
         a = obj[k];
         if (isDictCol(a) || isTsCol(a) || isByteCol(a)) return old.packColumnsParallel(obj, opts);
@@ -26654,7 +26657,7 @@ function v2Stream(C) {
     function tableRows(ks, ca, m) {
       var nk = ks.length, t = {}, out = new Array(m), i, j, o, v, a;
       if (ks.indexOf('__proto__') >= 0) {   // a column named __proto__ must stay a plain key, never the row's prototype
-        for (i = 0; i < m; i++) { o = {}; for (j = 0; j < nk; j++) { v = ca[j][i]; Object.defineProperty(o, ks[j], { value: v !== v ? null : v, enumerable: true, writable: true, configurable: true }); } out[i] = o; }
+        for (i = 0; i < m; i++) { o = Object.create(null); for (j = 0; j < nk; j++) { v = ca[j][i]; Object.defineProperty(o, ks[j], { value: v !== v ? null : v, enumerable: true, writable: true, configurable: true }); } out[i] = o; }
         return out;
       }
       t = JSON.parse('{' + ks.map(function (k) { return JSON.stringify(k) + ':null'; }).join(',') + '}');   // as 1.8.4's rowsFromCols
@@ -26665,7 +26668,7 @@ function v2Stream(C) {
       var Q = v3Query(b, opts), pos = Q.pos, h = Q.h, m = pos.length, C = v2s(), out, i, j;
       if (opts.positions) return pos;
       if (Q.rows) out = Array.prototype.map.call(pos, function (p) { return Q.rows[p]; });
-      else if (rowsFile(h)) { var cols = {}; for (i = 0; i < h.cols.length; i++) setKey(cols, h.cols[i].name, m ? C.readRowsAt(b, h.cols[i].name, pos, h) : []); out = buildRows(cols, m); }
+      else if (rowsFile(h)) { var cols = Object.create(null); for (i = 0; i < h.cols.length; i++) setKey(cols, h.cols[i].name, m ? C.readRowsAt(b, h.cols[i].name, pos, h) : []); out = buildRows(cols, m); }
       else { var ks = h.cols.filter(function (c) { return !c.missing; }).map(function (c) { return atomKey(c.name); }), cv = {}; ks.forEach(function (k) { cv[k] = m ? C.readRowsAt(b, k, pos, h) : []; }); out = new Array(m);
         var ca = ks.map(function (k) { return cv[k]; }), nk = ks.length;
         out = tableRows(ks, ca, m); }
@@ -26677,16 +26680,16 @@ function v2Stream(C) {
       if (opts && (opts.equals || opts.range) && !v2IsStream(bytes)) return v3QueryRows(v2Bytes(bytes), opts);
       if (!v2IsStream(bytes)) { var hb = v2Bytes(bytes), h0 = v2s().open(hb); if (rowsFile(h0)) return v2JsonRows(hb, h0, opts || {}); }
       var b = v2Bytes(bytes), keys = v2Keys(b, opts && opts.keys), r = v2Cols(b, keys), out = new Array(r.n), i, j, o;
-      for (i = 0; i < r.n; i++) { o = {}; for (j = 0; j < keys.length; j++) { var v = r.cols[keys[j]][i]; o[keys[j]] = v !== v ? null : v; } out[i] = o; }
+      for (i = 0; i < r.n; i++) { o = Object.create(null); for (j = 0; j < keys.length; j++) { var v = r.cols[keys[j]][i]; o[keys[j]] = v !== v ? null : v; } out[i] = o; }
       return out;
     };
     function v2JsonRows(b, h, opts) {
-      var C = v2s(), n = h.rows, from = Math.max(0, Math.min(n, opts.from | 0)), cnt = opts.count == null ? n - from : Math.max(0, Math.min(n - from, opts.count | 0)), cols = {}, i, c, rows;
+      var C = v2s(), n = h.rows, from = Math.max(0, Math.min(n, opts.from | 0)), cnt = opts.count == null ? n - from : Math.max(0, Math.min(n - from, opts.count | 0)), cols = Object.create(null), i, c, rows;
       for (i = 0; i < h.cols.length; i++) { c = h.cols[i]; if (c.kind === -1) throw new Error('LfcPack: this file has JSON rows that need a newer reader (column ' + c.name + ')'); }
       if (from === 0 && cnt === n) cols = C.readAll(b, h);   // one pass: link and template sources are decoded once
       else for (i = 0; i < h.cols.length; i++) setKey(cols, h.cols[i].name, C.readRows(b, h.cols[i].name, from, from + cnt, h));
       rows = buildRows(cols, cnt);
-      if (opts.keys) { var ks = opts.keys; rows = rows.map(function (r) { if (r === null || typeof r !== 'object' || Array.isArray(r)) return r; var o = {}; ks.forEach(function (k) { if (OP.hasOwnProperty.call(r, k)) o[k] = r[k]; }); return o; }); }
+      if (opts.keys) { var ks = opts.keys; rows = rows.map(function (r) { if (r === null || typeof r !== 'object' || Array.isArray(r)) return r; var o = Object.create(null); ks.forEach(function (k) { if (OP.hasOwnProperty.call(r, k)) o[k] = r[k]; }); return o; }); }
       return rows;
     }
     // 2.0: one open() for every kind of file. A format 2 or 3 file (bytes, a Blob or File, or a read function with .size)
@@ -26774,6 +26777,7 @@ function v2Stream(C) {
 /* Workbench format 3 helper (LFCP format 3, lfc-pack 2.0). Started only when a format 3 file is opened or a Save is written, so the app's start-up and browsing engine (format 1) are unchanged. */
 'use strict';
 
+delete Object.prototype.__proto__;   // "__proto__" is an ordinary column name here
 let ready = null; const init = () => ready || (ready = LfcPack.init());
 const enc = new TextEncoder();
 const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens; open it with lfc-pack 1.8.9, save it again, and open the new file here.'
@@ -26819,10 +26823,10 @@ self.onmessage = async (e) => {
       self.postMessage({ id: m.id, ok: true, parts: x.parts, rows: x.rows, columns: names.length, note, ms: Math.round(performance.now() - t0) }, x.parts.map((p) => p.buffer));
     } else if (m.type === 'save') {   // the Workbench's own Save (format 1 bytes, as kept in this browser) -> a format 3 file for the download
       const t0 = performance.now(), b = new Uint8Array(await m.blob.arrayBuffer());
-      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN' }), out = {}, t1 = performance.now();
+      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN' }), out = Object.create(null), t1 = performance.now();
       const num = new Set((m.cols || []).filter((c) => c.type === 'number' || c.type === 'integer').map((c) => c.name));
       const dec = new Map((m.cols || []).filter((c) => c.decimals > 0).map((c) => [c.name, Math.pow(10, c.decimals)]));
-      const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => k in cols) : Object.keys(cols);
+      const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => Object.hasOwn(cols, k)) : Object.keys(cols);
       for (const k of order) {   // a decimal column is kept by the Workbench as whole numbers scaled by 10^decimals: divided back here (n / 10^d gives the same number as reading the decimal text), so every reader sees 1.25, not 125
         let v = cols[k]; const sc = dec.get(k);
         if (ArrayBuffer.isView(v) && !(v instanceof Float64Array)) v = Float64Array.from(v);
@@ -27189,7 +27193,7 @@ function sortKey(type, dec) {
 // columns: [{name, type}]; filters: {columnName: text}; sort: {col, dir:'asc'|'desc'} | null
 // Returns {indices: Uint32Array of matching row numbers in display order, errors: {columnName: message}}.
 function runQuery(rows, columns, { filters = {}, sort = null } = {}) {
-  const errors = {}, active = [];
+  const errors = Object.create(null), active = [];
   for (const c of columns) {
     const text = filters[c.name]; if (!text) continue;
     const { filter, error } = parseFilter(text, c.type);
@@ -27346,7 +27350,7 @@ function codesFirst(ids, ok, n) {
 // which distinct values of a dictionary column pass a filter (1 or 0 per id)
 function codeTable(c, filter, decimals) { const ok = new Uint8Array(c.dict.length); for (let q = 0; q < ok.length; q++) ok[q] = matches(filter, c.dict[q], decimals) ? 1 : 0; return { ids: c.ids, ok }; }
 function runColumnQuery(cols, n, columns, { filters = {}, sort = null, top = 0 } = {}, opts = {}) {
-  const errors = {}, active = [];
+  const errors = Object.create(null), active = [];
   for (const c of columns) {
     const text = filters[c.name]; if (!text) continue;
     const { filter, error } = parseFilter(text, c.type);
@@ -27686,7 +27690,7 @@ function groupBy(cols, n, rows, { key, aggs }) {
 
 // Group by a dictionary-coded column: ids[i] is the index into dict (the distinct texts), no text is read per row. Same result shape as groupBy.
 // Other aggregates read the same cols as groupBy; a dictionary column used as the 'rate' column is compared by id (equals is looked up once).
-function groupByCodes(ids, dict, cols, n, rows, { aggs, codeCols = {} }) {
+function groupByCodes(ids, dict, cols, n, rows, { aggs, codeCols = Object.create(null) }) {
   const m = rows ? rows.length : n, G = dict.length, counts = new Float64Array(G);
   if (rows) for (let i = 0; i < m; i++) counts[ids[rows[i]]]++; else for (let i = 0; i < m; i++) counts[ids[i]]++;
   const values = [];
@@ -27820,7 +27824,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   // imported or setting the same filter again keeps it, and every real change (filter, sort, new column, delete, import) leaves it unused.
   const VIEWMSG = new Set(['open', 'query', 'derive', 'delete', 'gen', 'genclean', 'import']);
   let viewGen = 0, pre = null, preT = 0, preBusy = null, dataGen = 0, openName = null, qState = '', saveBusy = 0;   // preBusy: the Save made ahead now running ({ g, p })
-  const qKey = (m) => { const f = {}; for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
+  const qKey = (m) => { const f = Object.create(null); for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
   const viewSig = () => dataGen + '|' + openName + '|' + qState;
   function schedulePre() { clearTimeout(preT); if (/[?&]noprepack=1/.test(location.search)) return; preT = setTimeout(prePack, 2000); }
   async function prePack() {
@@ -27855,7 +27859,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
   async function ecLive() {
     if (!ecKey || ecFinal) return; const key = ecKey; ecFinal = true;
-    try { const r = await call({ type: 'groupby', key, aggs: [{ fn: 'count' }], filters: {} }); if (r.type === 'grouped') ecDraw(key, r.rows.slice(0, 8).map((x) => [x[0], +x[1]]), r.rowsUsed, true); else ecHide(); } catch { ecHide(); }
+    try { const r = await call({ type: 'groupby', key, aggs: [{ fn: 'count' }], filters: Object.create(null) }); if (r.type === 'grouped') ecDraw(key, r.rows.slice(0, 8).map((x) => [x[0], +x[1]]), r.rowsUsed, true); else ecHide(); } catch { ecHide(); }
   }
   let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '';
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
@@ -27897,7 +27901,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
-  const ROW = 28, WINDOW = 60; const G = { cols: [], filters: {}, sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
+  const ROW = 28, WINDOW = 60; const G = { cols: [], filters: Object.create(null), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
   // Browsers cap element height (Firefox about 17.8M px), so a very long list scales the scrollbar instead of using real row heights.
   const MAXH = 10000000;
   const scaled = () => G.count * ROW > MAXH, spaceHeight = () => Math.min(G.count * ROW, MAXH);
@@ -27925,7 +27929,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
   function previewOpen(m) {
-    Object.assign(G, { preview: true, cols: m.columns, filters: {}, sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
+    Object.assign(G, { preview: true, cols: m.columns, filters: Object.create(null), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
   function previewGrow(m) {
@@ -27941,7 +27945,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
     const r = await call({ type: 'query', filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
     G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
-    G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = r.errors[c.name] || ''; });
+    G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.hasOwn(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
     gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; await loadWindow();
     return r;
@@ -27965,7 +27969,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); setTimeout(() => { try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: Object.create(null), sort: null }); fillTools(); setTimeout(() => { try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -28123,7 +28127,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
           const a = await run({ id: '>=19990' }, { col: 'id', dir: 'asc' }, false), b2 = await run({ id: '>=19990' }, { col: 'id', dir: 'asc' }, true);
           const c = await run({ id: '=777' }, null, false), d2 = await run({ id: '<3' }, { col: 'id', dir: 'desc' }, false), e2 = await run({ id: '>5', name: 'x' }, null, false), e3 = await run({ id: '>5', name: 'x' }, null, true);
           add('number filter skips blocks and gives the same rows', a.q.zoneBlocks > 0 && a.q.zoneBlocks * 5 <= a.q.blocks && a.ids === b2.ids && a.ids === want((r) => +r.id >= 19990) && c.ids === '777' && d2.ids === '2,1,0' && e2.q.count === e3.q.count, 'kept ' + a.q.zoneBlocks + ' of ' + a.q.blocks + ' blocks ' + JSON.stringify(a.q).slice(0, 200) + '; ' + a.q.count + ' rows');
-          await call({ type: 'delete', name: zr.dataset.name }); G.filters = {}; G.sort = null;
+          await call({ type: 'delete', name: zr.dataset.name }); G.filters = Object.create(null); G.sort = null;
         } else add('number filter skips blocks and gives the same rows', false, zr.message);
       }
       {   // awkward text: quotes, backslash, tab, non-BMP, line separator, and column names that are special to objects
@@ -28272,11 +28276,11 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
       add('live: first rows are right', sm(G.rows[0], 0) && sm(G.rows[7], 7));
       G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); let e0 = performance.now(); const q1 = await applyQuery(); T.liveFilterMs = Math.round(performance.now() - e0); T.liveFilterAtMs = Math.round(performance.now() - s);
       add('live: filter finds the last 10 rows', q1.count === 10 && sm(G.rows[0], g.rows - 10) && sm(G.rows[9], g.rows - 1), JSON.stringify(q1).slice(0, 200));
-      G.filters = {}; G.sort = { col: 'score', dir: 'asc' }; buildHead(); e0 = performance.now(); const q2 = await applyQuery(); T.liveSortScoreMs = Math.round(performance.now() - e0); T.liveSortAtMs = Math.round(performance.now() - s);
+      G.filters = Object.create(null); G.sort = { col: 'score', dir: 'asc' }; buildHead(); e0 = performance.now(); const q2 = await applyQuery(); T.liveSortScoreMs = Math.round(performance.now() - e0); T.liveSortAtMs = Math.round(performance.now() - s);
       T.liveScoreFirst = JSON.stringify(G.rows[0]);
       G.sort = { col: 'note', dir: 'asc' }; buildHead(); e0 = performance.now(); await applyQuery(); T.liveSortTextMs = Math.round(performance.now() - e0); T.liveTextFirst = JSON.stringify(G.rows[0]);
       G.filters = { note: 'note 7000' }; G.sort = null; buildHead(); e0 = performance.now(); const q3 = await applyQuery(); T.liveTextFilterMs = Math.round(performance.now() - e0); T.liveTextCount = q3.count; T.liveTextFirstRow = JSON.stringify(G.rows[0]);
-      G.filters = {}; G.sort = null; buildHead(); await applyQuery();
+      G.filters = Object.create(null); G.sort = null; buildHead(); await applyQuery();
     };
     if (g.type === 'generated') { s = performance.now(); res = await runImport(g.file, false, (() => { const o = {}; const b = /[?&]bb=(\d+)/.exec(location.search), l = /[?&]lv=(\d+)/.exec(location.search); if (/[?&]untyped=1/.test(location.search)) o.untyped = true; if (liveOn) o.live = true; { const mp = /[?&]mp=(\d+)/.exec(location.search); if (mp) o.morePack = +mp[1]; } if (/[?&]livexfer=1/.test(location.search)) o.liveXfer = true; if (b) o.blockBytes = +b[1]; const sg = /[?&]seg=(\d+)/.exec(location.search); if (sg) o.segBytes = +sg[1]; const cb = /[?&]cb=(\d+)/.exec(location.search); if (cb) o.colBlockBytes = +cb[1]; const pw = /[?&]pw=(\d+)/.exec(location.search); if (pw) o.packWorkers = +pw[1]; if (l) o.level = +l[1]; return Object.keys(o).length ? o : undefined; })()); T.importMs = Math.round(performance.now() - s); }
     add('import finished', res && res.type === 'done', res && res.message);
@@ -28289,12 +28293,12 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
         G.sort = { col: 'score', dir: 'asc' }; buildHead(); await applyQuery(); add('live: score sort first row equals the saved file', JSON.stringify(G.rows[0]) === T.liveScoreFirst, T.liveScoreFirst + ' | ' + JSON.stringify(G.rows[0]));
         G.sort = { col: 'note', dir: 'asc' }; buildHead(); await applyQuery(); add('live: text sort first row equals the saved file', JSON.stringify(G.rows[0]) === T.liveTextFirst, T.liveTextFirst + ' | ' + JSON.stringify(G.rows[0]));
         G.filters = { note: 'note 7000' }; G.sort = null; buildHead(); const qa = await applyQuery(); add('live: text filter count and first row equal the saved file', qa.count === T.liveTextCount && JSON.stringify(G.rows[0]) === T.liveTextFirstRow, qa.count + ' vs ' + T.liveTextCount);
-        G.filters = {}; G.sort = null; buildHead(); await applyQuery();
+        G.filters = Object.create(null); G.sort = null; buildHead(); await applyQuery();
       }
       const same = (row, i) => JSON.stringify(row) === JSON.stringify(cells(i));
       add('first rows are right', same(G.rows[0], 0) && same(G.rows[7], 7));
       { const t1 = performance.now(); for (const f of [0.11, 0.37, 0.52, 0.73, 0.94]) await call({ type: 'page', start: Math.floor(g.rows * f), count: 30 }); T.pageColdMs = Math.round((performance.now() - t1) / 5 * 10) / 10; }   // average time to fetch 30 rows from far apart places
-      { G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); const e0 = performance.now(); const qq = await applyQuery(); T.earlyFilterMs = Math.round(performance.now() - e0); add('first filter, right after opening, finds the last 10 rows', qq.count === 10, JSON.stringify(qq)); G.filters = { score: '>=99.9' }; buildHead(); const e1 = performance.now(); await applyQuery(); T.earlyScoreMs = Math.round(performance.now() - e1); G.filters = {}; buildHead(); await applyQuery(); }   // while the background warm-up is still running; the score column is a decimal that needs decoding
+      { G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); const e0 = performance.now(); const qq = await applyQuery(); T.earlyFilterMs = Math.round(performance.now() - e0); add('first filter, right after opening, finds the last 10 rows', qq.count === 10, JSON.stringify(qq)); G.filters = { score: '>=99.9' }; buildHead(); const e1 = performance.now(); await applyQuery(); T.earlyScoreMs = Math.round(performance.now() - e1); G.filters = Object.create(null); buildHead(); await applyQuery(); }   // while the background warm-up is still running; the score column is a decimal that needs decoding
       const sc = $('gridscroll'), jump = async (frac) => { sc.scrollTop = Math.round((sc.scrollHeight - sc.clientHeight) * frac); await new Promise((r) => setTimeout(r, 600)); };
       s = performance.now(); await jump(1); T.lastPageMs = Math.round(performance.now() - s - 600);
       const lastRow = G.rows[G.rows.length - 1]; add('scrolling to the end shows the last row', lastRow && same(lastRow, g.rows - 1), lastRow && lastRow[0] + ' vs ' + (g.rows - 1));
@@ -28314,7 +28318,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
       add('range filter on half the rows', qr.count === g.rows - Math.floor(g.rows * 0.5), String(qr.count));
       G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); await applyQuery();
       add('the filtered rows are the last 10', G.rows.length === 10 && same(G.rows[0], g.rows - 10) && same(G.rows[9], g.rows - 1), G.rows[0] && G.rows[0][0]);
-      G.filters = {}; G.sort = { col: 'id', dir: 'desc' }; buildHead(); s = performance.now(); const q2 = await applyQuery(); T.sortMs = Math.round(performance.now() - s);
+      G.filters = Object.create(null); G.sort = { col: 'id', dir: 'desc' }; buildHead(); s = performance.now(); const q2 = await applyQuery(); T.sortMs = Math.round(performance.now() - s);
       add('sorting the whole file high to low puts the last row first', q2.count === g.rows && same(G.rows[0], g.rows - 1) && same(G.rows[5], g.rows - 6), G.rows[0] && G.rows[0][0]);
       G.sort = { col: 'score', dir: 'asc' }; buildHead(); await new Promise((r) => setTimeout(r, 4000)); s = performance.now(); const q3 = await applyQuery(); T.sortScoreMs = Math.round(performance.now() - s); T.scoreLoadMs = q3.loadMs; T.scoreParts = { workerMs: q3.ms, loadMs: q3.loadMs, selMs: q3.selMs };   // where the time goes: worker total, column load, selection
       G.sort = { col: 'note', dir: 'asc' }; buildHead(); await new Promise((r) => setTimeout(r, 6000)); s = performance.now(); const q4 = await applyQuery(); T.sortTextMs = Math.round(performance.now() - s); T.textLoadMs = q4.loadMs; T.textParts = { workerMs: q4.ms, loadMs: q4.loadMs, selMs: q4.selMs }; add('sorting by a text column (note) works', q4.count === g.rows && !!G.rows[0], G.rows[0] && G.rows[0][4]);
@@ -28325,7 +28329,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
         s = performance.now(); const f2 = await applyQuery(); const warm = Math.round(performance.now() - s);
         T.fullMatch[ni ? 'perRow' : 'shortcut'] = [cold, warm]; add('a filter every row satisfies keeps all rows (' + (ni ? 'tested per row' : 'shortcut') + ')', f1.count === g.rows && f2.count === g.rows && !!G.rows[0] && same(G.rows[0], 0), f1.count + ' rows' + (f1.allInside ? ', no per-row test' : ''));
       }
-      G.noInside = false; G.filters = {};
+      G.noInside = false; G.filters = Object.create(null);
       G.sort = { col: 'score', dir: 'asc' }; buildHead(); await applyQuery();
       add('sorting by score keeps empty scores last', q3.count === g.rows && G.rows[0] && G.rows[0][2] !== '', G.rows[0] && G.rows[0][2]);
       $('gridbox').hidden = true; await call({ type: 'delete', name: d.name });
@@ -28337,7 +28341,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1915 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.2001 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

@@ -93,7 +93,7 @@ export function groupBy(cols, n, rows, { key, aggs }) {
 
 // Group by a dictionary-coded column: ids[i] is the index into dict (the distinct texts), no text is read per row. Same result shape as groupBy.
 // Other aggregates read the same cols as groupBy; a dictionary column used as the 'rate' column is compared by id (equals is looked up once).
-export function groupByCodes(ids, dict, cols, n, rows, { aggs, codeCols = {} }) {
+export function groupByCodes(ids, dict, cols, n, rows, { aggs, codeCols = Object.create(null) }) {
   const m = rows ? rows.length : n, G = dict.length, counts = new Float64Array(G);
   if (rows) for (let i = 0; i < m; i++) counts[ids[rows[i]]]++; else for (let i = 0; i < m; i++) counts[ids[i]]++;
   const values = [];
