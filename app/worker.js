@@ -1366,7 +1366,7 @@ async function geoStage(m) {
     let o = ''; const out = f(chunk); if (out.length) { const lines = dec.decode(out).split('\n'); for (const l of lines) o += conv(l); } put(o); if (f.finished()) break;
   }
   if (acc.length) parts.push(new Blob(acc)); if (!n) return null;
-  return { file: new File(parts, String(m.file.name).replace(/\.[^.]*$/, '') + '.ndjson', { type: 'application/x-ndjson' }), text: 'Read ' + n.toLocaleString('en-US') + ' GeoJSON features: properties became columns' + (pts ? ', point coordinates became longitude and latitude' : '') + (other ? ', and other geometry was kept as JSON text in the geometry column' : '') + '.' };
+  return { cut: f.finished() ? null : n, file: new File(parts, String(m.file.name).replace(/\.[^.]*$/, '') + '.ndjson', { type: 'application/x-ndjson' }), text: 'Read ' + n.toLocaleString('en-US') + ' GeoJSON features: properties became columns' + (pts ? ', point coordinates became longitude and latitude' : '') + (other ? ', and other geometry was kept as JSON text in the geometry column' : '') + '.' };
 }
 // ---- XML: the repeating element with the most fields is the record (attributes become @name columns, child elements columns, nested ones dotted); the file becomes CSV, then the normal import runs.
 // XML record-per-element to CSV: the repeating element with the most fields is the record; attributes become @name columns, child elements become columns (nested ones dotted).
@@ -2181,7 +2181,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
   try { const u16 = m.file && m.file.size > 1 ? await sniffUtf16(m.file) : null; if (u16) { m = Object.assign({}, m, { file: await utf16ToUtf8File(m.file, u16) }); send('notice', m.id, { text: 'This file was UTF-16, so it was converted to UTF-8.' }); } else if (m.file && m.file.size && await notUtf8(m.file)) { m = Object.assign({}, m, { file: await toUtf8File(m.file) }); send('notice', m.id, { text: 'This file is not UTF-8, so it was read as Windows-1252.' }); } }
   catch { /* the normal import reports any real problem */ }
   try { const xm = await xmlStage(m); if (xm) { m = Object.assign({}, m, { file: xm.file, delimiter: ',' }); send('notice', m.id, { text: xm.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
-  try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
+  try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file, cutRows: gj.cut }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const fx = await fixedWidthStage(m); if (fx) { m = Object.assign({}, m, { file: fx.file, delimiter: ',' }); send('notice', m.id, { text: fx.text, widths: fx.widths || undefined }); } else if (m.delimiter === 'fixed') m = Object.assign({}, m, { delimiter: 'auto' }); } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   return importFile(m);
 }
@@ -2253,6 +2253,7 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
     t.parseMs += performance.now() - s; await onBytes(body); onProgress(Math.min(file.size, off + SL), rows);
   }
   if (!splitter && carry.length && dec.decode(carry).trim()) { let body = new Uint8Array(carry.length + 1); body.set(carry); body[carry.length] = 10; if (nestFlat || (!headers && hasNested(body))) { nestFlat ||= (() => { const f = flatTransform(); f.reset(1); return f; })(); body = nestFlat(body); for (const k of nestFlat.keys()) (t.keys ||= new Set()).add(k); } if (!headers) sniff(body); rows++; await onBytes(body); { const tmp = flatTransform(); for (const k of tmp.scan(body).keys) (t.keys ||= new Set()).add(k); } }
+  if (splitterWasOn && !splitter.finished()) t.cut = splitter.rows();   // the list never closed: the file is cut off or broken there, and the page says so
   if (!headers || !headers.length) throw new Error('The file has no JSON lines.');
   return { headers, types: kinds.map((x, c) => ({ type: dateCand[c] ? 'date' : (x || 'string'), nullable: true })), rows, sample, lateKeys: () => { const have = new Set(headers); return [...(t.keys || [])].filter((k) => !have.has(k)); }, refine: (types) => { for (let c = 0; c < headers.length; c++) { if (types[c].type === 'integer' && t.chkDec && t.chkDec.has(headers[c])) types[c].type = 'number'; if (types[c].type === 'date' && t.chkBad && t.chkBad.has(headers[c])) types[c].type = 'string'; } } };
 }
@@ -2648,6 +2649,7 @@ async function importOnce(m) {
       if (late.length) send('notice', m.id, { text: late.length + (late.length === 1 ? ' column was' : ' columns were') + ' found after the first 2,000 rows and added to the table.' });
     }
     if (t.big) send('notice', m.id, { text: 'Some whole numbers have more digits than a number can hold exactly, so they were kept as text.' });
+    { const cut = t.cut ?? m.cutRows; if (cut != null) send('notice', m.id, { text: 'The file ends early: ' + cut.toLocaleString('en-US') + (cut === 1 ? ' row was' : ' rows were') + ' read.' }); }
     if (dkBlocks && dkBlocks.size) { try { keptDict.set(name, mergeDicts(dkBlocks, rows)); } catch { keptDict.delete(name); } }
     await write(packer.finish());
     await writable.close(); closed = true; writable = null;
