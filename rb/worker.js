@@ -9,7 +9,9 @@ self.addEventListener('message', (e) => { if (e.data && e.data.type === 'rbHost'
 /* (Dec 21) a helper whose code did not load (lost connection) is marked dead. An import that has it ends with an error, not an endless wait, and the next import makes a new one */
 /* Dec 22 (lead 9): in WebKitGTK a helper's scripts and file reads pass through the page's own thread, and that thread sometimes sleeps through one: the helper then waits until something else wakes the page
    (self-test: helpers whose code arrived 7.9 s and 120 s late, the moment a page timer ran; the import had no answer until then). So while the page waits for an answer, this worker sends it an empty
-   message after 60 ms, then 120, 240 and every 500 ms, which wakes it. The page ignores the message. #nonudge = off */
+   message after 60 ms, then 120, 240 and every 500 ms. The page answers it with a file read of one byte (rb/host.js, app/app.js).
+   Dec 24: the message alone was not enough. A helper's read of its file part still did not come back until the page asked the browser for something itself (about 1 import in 100 with three browsers
+   side by side). A page timer, or a small read or request made by this worker, did not free it; one made by the page did. #nonudge = off */
 if (/AppleWebKit\//.test((self.navigator || {}).userAgent || '') && !/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') && !/nonudge/.test(location.hash)) {
   const open = new Set(), post = self.postMessage.bind(self), more = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 'tmark', 'imported', 'earlyChart']); let t = 0, n = 0;
   const tick = () => { t = 0; if (!open.size || n > 2400) return; post({ type: 'nudge' }); n++; t = setTimeout(tick, Math.min(500, 60 << Math.min(n, 4))); };
