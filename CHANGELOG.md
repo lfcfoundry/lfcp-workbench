@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 24
 
+- Tester page (2026.12.24.1010): /format4-tester/ now runs the newer trial format 4 reader and adds a practice table; the five test tables are unchanged.
 - **2026.12.24.0931**: Export CSV now waits for a filter or sort that is still running. Before, an Export started at almost the same instant could write an older view, or a file where most rows were copies of one row. "Add column: first few letters" now keeps an emoji whole.
 - Tester page (2026.12.24.0843): /format4-tester/ times how fast trial format 4 files open, on your own device.
 - Live app (2026.12.24.0437): if the browser stops answering, or an import makes no progress for two minutes, the page says so and you can keep waiting or reload. A slow Save is no longer reported as failed after 30 seconds.

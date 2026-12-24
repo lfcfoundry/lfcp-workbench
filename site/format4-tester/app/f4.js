@@ -28,6 +28,15 @@
     return { file, head: TW.decode(hd.subarray(HB.bom)), n: hd.length, names: N, hdr, cr };
   }
   function text(u) { const s = TU.decode(u); if (s.indexOf('\uFFFD') < 0) return s; try { TF.decode(u); return s; } catch (_) { return T1.decode(u); } }
+  // are all words of a list good UTF-8, each one by itself? The whole text is, and no word starts inside a letter
+  function words8(u, dv, n, at) { try { TF.decode(u.subarray(at)); } catch (_) { return false; } let o = at; for (let i = 0; i < n; i++) { const L = dv.getUint32(4 + 4 * i, true); if (L === 0xffffffff) continue; if (L && (u[o] & 0xc0) === 0x80) return false; o += L; } if (o > u.length) return false; return o === u.length || (u[o] & 0xc0) !== 0x80; }
+  // a part of the table that is worked out when it is first read, then stays
+  // a file read as n parts at once, which finishes sooner than one read. at(a, b): these bytes in a buffer of their own, as soon as their parts are here
+  function parts(file, n) { const z = Math.ceil(file.size / n) || 1, P = Array.from({ length: n }, (_, i) => { const p = file.slice(i * z, (i + 1) * z).arrayBuffer(); p.catch(() => {}); return p; });
+    return { at: async (a, b) => { const i = Math.floor(a / z), j = Math.max(i, Math.ceil(b / z) - 1), Q = await Promise.all(P.slice(i, j + 1)); if (i === j) return new Uint8Array(Q[0].slice(a - i * z, b - i * z)); const u = new Uint8Array(b - a); let o = 0; Q.forEach((q, k) => { const s = Math.max(a - (i + k) * z, 0), v = new Uint8Array(q, s, Math.max(0, Math.min(q.byteLength, b - (i + k) * z) - s)); u.set(v, o); o += v.length; }); if (o !== u.length) throw Error('READ_SHORT'); return u; } }; }
+  function lazy(o, k, f) { Object.defineProperty(o, k, { configurable: true, enumerable: true, get() { const v = f(); Object.defineProperty(o, k, { configurable: true, enumerable: true, writable: true, value: v }); return v; }, set(v) { Object.defineProperty(o, k, { configurable: true, enumerable: true, writable: true, value: v }); } }); }
+  // only plain letters (bytes under 128)? Four bytes at a time
+  function ascii(u) { let i = 0, any = 0; for (; i < u.length && u.byteOffset + i & 3; i++) any |= u[i]; if (i >= u.length) return any < 128; const v = new Uint32Array(u.buffer, u.byteOffset + i, u.length - i >> 2), n = v.length; for (let j = 0; j < n;) { const e = Math.min(n, j + 4096); let x = 0; for (; j < e; j++) x |= v[j]; if (x & 0x80808080) return false; } for (i += 4 * n; i < u.length; i++) any |= u[i]; return any < 128; }
   function same(a, b) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
   let CT; function crc32(u) { if (!CT) { CT = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CT[i] = c; } } let c = -1; for (let i = 0; i < u.length; i++) c = (c >>> 8) ^ CT[(c ^ u[i]) & 255]; return ~c >>> 0; }
   // the shortest text of a number, with zeros added up to d decimals (never rounds)
@@ -90,8 +99,8 @@
     const zmod = opt.zmodule || await WebAssembly.compileStreaming(fetch(base + (opt.zstd || 'zstd-full.wasm')));
     const ws = [...Array(H)].map(() => new Worker(base + (opt.helper || 'f4-helper.js')));
     await Promise.all(ws.map((w, i) => call(w, { t: 'init', mod, zmod, id: i })));
-    const f4 = new F4(ws, opt); sweep().catch(() => {});
-    if (opt.warm !== false) { f4.warmMs = await f4.warmUp(); if (opt.idleWarm !== false) f4.warming = f4.idleWarm(); }
+    const f4 = new F4(ws, opt); if (opt.sweep !== false) sweep().catch(() => {});
+    f4.practice = opt.practice === undefined ? base + 'f4-practice.f4d' : opt.practice; if (opt.warm !== false) { f4.warmMs = await f4.warmUp(); if (opt.idleWarm !== false) f4.warming = f4.idleWarm(); }
     return f4;
   }
 
@@ -114,7 +123,7 @@
       this.lists = opt.lists !== false; this.idleLists = this.lists && opt.idleLists !== false; this.held = 0; this.ops = new Set(); this.gen = 0; this.taking = null;   // held: steps under way
       this.diskCapMB = opt.diskCapMB || 0;              // test only: act as if browser storage were full past this many MB
       this.diskMB = opt.diskMB || 0;                     // packed pieces past this many MB (all helpers) go to page files in browser storage
-      this.maxPieceMB = opt.maxPieceMB || 16;            // big files use more, smaller pieces so each helper's work block stays small
+      this.pieceRows = opt.pieceRows === undefined ? 131072 : opt.pieceRows; this.maxPieceMB = opt.maxPieceMB || 16;            // big files use more, smaller pieces so each helper's work block stays small
       this.listRowsMax = opt.listRowsMax || Infinity;     // tables over this many rows skip value lists (pieces in storage work their list codes out again at Save)                  // value lists for columns with few distinct values
       this.smallPiece = (opt.smallKB || 256) << 10;      // pieces smaller than this share squeezes
       this.groupMax = (opt.groupKB || 1024) << 10;
@@ -145,8 +154,13 @@
     // more warm-up in small rounds while nothing else is asked for: browsers finish the fast version of the code only after enough use. The first real call ends it (at most one round, about 30 ms, to wait for)
     async idleWarm() {
       const t = performance.now(), rest = () => new Promise(r => (globalThis.requestIdleCallback || (f => setTimeout(f, 1)))(r, { timeout: 200 })), csv = this.warmFile = warmCsv(20000);
-      try { while (!this.stopWarm && performance.now() - t < 2500 && this.idleRounds < 40 ) { const T = await this.importCsv(csv); if (!this.stopWarm) { const s = await this.save(T, { level: 3 }); if (!this.stopWarm) await this.replace(() => this.loadNow(s.blob, { warm: true })); } this.idleRounds++; await rest(); } } catch (_) {}
+      const WK = typeof navigator === 'object' && /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent);   // WebKit only: the recipe file every third round. Every round made the first opening of a 72 MB table 294 ms instead of 204 there, cause not found; Chromium is 7% quicker on recipe files with it every round
+      let own = null; const pf = this.practice; if (pf instanceof Blob) own = pf; else if (pf) fetch(pf).then(r => r.ok ? r.blob() : null).then(b => { own = b; }).catch(() => {});   // a made-up file with recipes and reordered rows: without it their code runs for the first time in the person's own file. Missing or broken: practice goes on without it
+      try { while (!this.stopWarm && performance.now() - t < 2500 && this.idleRounds < 40 ) { const T = await this.importCsv(csv); if (!this.stopWarm) { const s = await this.save(T, { level: 3 }); if (!this.stopWarm) { const U = await this.replace(() => this.loadNow(s.blob, { warm: true })); if (!this.stopWarm && root.F4Steps) await this.warmSteps(U); } if (own && !this.stopWarm && (!WK || this.idleRounds % 3 === 1)) await this.replace(() => this.loadNow(own, { warm: true })).catch(() => { own = null; }); } this.idleRounds++; await rest(); } } catch (_) {}
     }
+    // every table step once on the practice table: the first real summary, filter or sort then runs the quick version of the code too
+    async warmSteps(T) { const S = new root.F4Steps(this, T), go = () => !this.stopWarm, ids = Array.from({ length: 60 }, (_, i) => i * 7); await S.cells(ids); if (go()) await S.group({ by: 'kind', value: 'rate' }); if (go()) await S.group({ by: 'q', value: 'amount' }); if (go()) await S.filter([{ col: 'rate', lo: 9 }], { rows: 100 }); if (go()) await S.filter([{ col: 'kind', eq: 'zeta' }], { rows: 100 }); if (go()) await S.filter([{ col: 'note', eq: 'note 5 text eta' }], { rows: 100 });
+      for (const c of ['rate', 'long']) if (go()) { const v = await S.sort({ col: c, desc: true }); await v.at(0, 60); if (go()) { await v.ready(); await v.at(v.count >> 2, 40); } } for (const c of ['rate', 'kind', 'note']) if (go()) await S.column(c); }
     async busyNow() { this.stopWarm = true; const w = this.warming; if (w) await w; this.warming = null; }
 
     // One read of the CSV on all helpers. Returns the working copy description T (the packed pieces stay in the helpers).
@@ -161,15 +175,18 @@
       const R = sf && sf.have; if (R && !file) file = { size: R.size, slice() { throw new Error('PICK_FILE'); } };
       const ws = this.ws, H = ws.length, t0 = performance.now(); await this.calm(true);
       const F1 = R ? { file: R.g.cr && file instanceof Blob ? (await firstPart(file)).file : file, names: R.g.names, hdr: R.g.hdrBytes, cr: R.g.cr } : await firstPart(file), head = F1.head; file = F1.file;
-      let g;
+      let g, rowB = 0;
       if (R) g = R.g;
       else if (file.size > F1.n) {
         const spots = await Promise.all([1, 2, 3].map(k => { const o = Math.floor(file.size * k / 4); return file.slice(o, Math.min(file.size, o + 262144)).text(); }));
+        { let n = 0, l = 0; for (const t of spots) { l += t.length; for (let i = t.indexOf('\n'); i >= 0; i = t.indexOf('\n', i + 1)) n++; } rowB = l / (n || 1); }      // about how long a row is
         g = guessTypesMulti(head, false, spots, file.size, H, 65536);
       } else g = guessTypes(head, true);
       g.names = F1.names; g.hdrBytes = F1.hdr; g.cr = F1.cr;
       const ty = g.ty, hdr = g.hdrBytes, tGuess = performance.now() - t0;
-      let P = Math.max(H * this.piecesPerHelper, file.size > 1073741824 ? Math.ceil((file.size - hdr) / (this.maxPieceMB * 1048576)) : 0), sz = Math.ceil((file.size - hdr) / P);
+      // pieces of 16 MB, so a helper's work blocks stay small; wide tables under 1 GB get enough rows in a piece (two units of 65,536) for the reordering of rows
+      const most = Math.max(this.maxPieceMB * 1048576, file.size > 1073741824 ? 0 : rowB * this.pieceRows);
+      let P = Math.max(H * this.piecesPerHelper, Math.ceil((file.size - hdr) / most)), sz = Math.ceil((file.size - hdr) / P);
       let par = null, seq = 0, tries = 0, pcs, redo = 0, pty;
       if (R) { P = R.P; sz = R.sz; par = R.par; seq = R.seq; }
       let first = R;
@@ -254,6 +271,12 @@
         const t = performance.now(); this.part = this.buildLists(T, undefined, undefined, cs).catch(() => { run.bad = 1; }); await this.part; this.part = null; if (run.bad) return; T.idleParts.push(Math.round(performance.now() - t)); await new Promise(f => setTimeout(f, 0));
       }
       if (live()) T.idleDone = performance.now();
+    }
+    // recipe columns are not worked out while a file opens. A step makes the ones it needs; the rest are made here in small parts while nothing else is asked for
+    async later() {
+      const run = this.idleRun = {}, live = () => this.idleRun === run; this.asked = performance.now(); await new Promise(f => setTimeout(f, 0));
+      for (;;) { for (;;) { const d = this.asked + 60 - performance.now(); if (!live() || (d <= 0 && !this.held && !this.ops.size)) break; await new Promise(f => setTimeout(f, Math.max(5, d))); }
+        if (!live()) return; let done = false; this.part = Promise.all(this.ws.map(w => call(w, { t: 'need', ms: 15 }))).then(r => { done = r.every(x => x.done); }).catch(() => { run.bad = 1; }); await this.part; this.part = null; if (run.bad || done) return; await new Promise(f => setTimeout(f, 0)); }
     }
     async calm(stop) { this.asked = performance.now(); if (stop) this.idleRun = null; if (this.part) await this.part; }
 
@@ -368,10 +391,10 @@
     }
 
     async readHeader(file) {
-      const hb = new Uint8Array(await file.slice(0, 12).arrayBuffer()), dv = new DataView(hb.buffer);
+      const hb = new Uint8Array(await file.slice(0, 65536).arrayBuffer()), dv = new DataView(hb.buffer);
       if (hb[0] !== 70 || hb[1] !== 52 || hb[2] !== 68 || hb[3] !== 49) throw new Error('not an LFCP format 4 file');
       const hzl = dv.getUint32(4, true), hjl = dv.getUint32(8, true);
-      const hzb = new Uint8Array(await file.slice(12, 12 + hzl).arrayBuffer());
+      const hzb = 12 + hzl <= hb.length ? hb.slice(12, 12 + hzl) : new Uint8Array(await file.slice(12, 12 + hzl).arrayBuffer());   // nearly always the one read above holds the whole header
       const hs = TU.decode((await call(this.ws[0], { t: 'unz', u8: hzb, raw: hjl })).u8), h = JSON.parse(hs); { const k = hs.lastIndexOf(',"crc":'); if (h.crc !== undefined && crc32(TE.encode(hs.slice(0, k))) !== h.crc) throw new Error('DAMAGED_FILE'); }
       // room for later: a name in "need" this code does not know, another main number or another kind of column = refuse; parts in "more" and keys it does not know = skip
       if (h.f4 !== 1) throw new Error('NEWER_FILE version ' + h.f4); for (const c of h.cols) if (c.t !== 'packed' && c.t !== 'list') throw new Error('NEWER_FILE column kind ' + c.t);
@@ -393,48 +416,63 @@
       return new Blob([head, hz, ...parts], { type: 'application/octet-stream' });
     }
     async loadNow(file, opt) {                   // opt.edits: the caller lays the file's own edits on top (F4Edits.fromFile); opt.only: these columns alone; opt.bytes: hand back the packed cells, the open table stays
+      // opt.first(T1): called with the first rows as a small table of its own (T1.total = rows of the whole) long before the rest is ready. Read what you need with new F4Steps(f4, T1).cells([0, 1, ...]) and return its promise. If the file turns out damaged, load() still refuses it afterwards
       opt = opt || {};
-      await this.calm(!opt.bytes && !opt.plain); const t0 = performance.now(), ws = this.ws, H = ws.length, whole = file.size <= 8388608 && H > 1 ? file.arrayBuffer() : null; if (whole) whole.catch(() => {});   // a small file is read once, here: many small reads on the helpers take longer than the unzipping
-      const { h, base } = await this.readHeader(file), only = opt.only, bytes = opt.bytes, bad = w => { throw new Error('DAMAGED_FILE ' + w); };
+      await this.calm(!opt.bytes && !opt.plain); const t0 = performance.now(), ws = this.ws, H = ws.length, whole = opt.head ? opt.head.whole : file.size <= 67108864 && H > 1 ? parts(file, 4) : null;   // a small file is read once, here: many small reads on the helpers take longer than the unzipping
+      const head = opt.head, { h, base } = head || await this.readHeader(file), only = opt.only, bytes = opt.bytes, bad = w => { throw new Error('DAMAGED_FILE ' + w); };
       for (const k of h.need || []) if (k !== 'rc' && k !== 'ro' && (k !== 'ed' || !(opt.edits || bytes))) throw new Error(k === 'ed' ? 'FILE_HAS_EDITS: open it with {edits: true} and put the edits from F4Edits.fromFile on top' : 'NEWER_FILE ' + k);
       for (const c of h.cols) if (c.rc && !(Array.isArray(c.rc.a) && ['cat', 'sum', 'mul', 'div'].includes(c.rc.k) && c.rc.a.every(x => { const i = Array.isArray(x) ? x[0] : x; return c.rc.k === 'cat' && (i === null || typeof i === 'string') || Number.isInteger(i) && h.cols[i] && !h.cols[i].rc; }))) bad('recipe');   // a recipe never reads another recipe
       // piece sizes come from the whole file, before columns are picked: a pick without a number or text column would otherwise be cut differently from the rest
       const packed = h.cols.filter(c => c.t === 'packed'); let sizes; if (packed.length) { sizes = packed[0].segs.map(x => x[0]); for (const c of packed) if (c.segs.length !== sizes.length || c.segs.some((x, i) => x[0] !== sizes[i])) bad('pieces'); } else { const n = Math.max(65536, Math.ceil(h.rows / 16 / 1024) * 1024); sizes = []; for (let a = 0; a < h.rows; a += n) sizes.push(Math.min(n, h.rows - a)); } if ((h.need || []).includes('ro')) { if (!Array.isArray(h.rp) || h.rp.some(x => !Number.isInteger(x) || x < 0) || packed.length && (h.rp.length !== sizes.length || h.rp.some((x, i) => x !== sizes[i]))) bad('pieces'); sizes = h.rp.slice(); }
+      if ((h.need || []).includes('ro')) { const k = new Set(); for (const c of h.cols) if (c.ro !== undefined) { k.add(c); if (c.ro >= 0 && h.cols[c.ro]) k.add(h.cols[c.ro]); } const G = {}; for (const c of h.cols) for (const x of ['nz', 'tx', 'list', 'words', 'f']) for (const r of x === 'f' ? c.f : c[x] ? [c[x]] : []) if (r[0] === 'g') { const y = x === 'f' && k.has(c) ? 1 : 2; if ((G[r[1]] = G[r[1]] || y) !== y) bad('order'); } }   // cells that move and cells that do not never share a frame. Looked at for the whole file: a pick can leave out the columns that lean on a key
       let hid = 0;                                 // columns opened only because a recipe or a reordering reads them: last in the list, never shown
       if (only) { const need = [...only], ins = r => (r.k === 'sum' ? r.a.map(x => x[0]) : r.a.filter(x => typeof x === 'number')); for (const c of need) { const o = h.cols[c]; for (const i of [...(o.rc ? ins(o.rc) : []), ...(o.ro >= 0 ? [o.ro] : [])]) if (!need.includes(i)) need.push(i); } hid = need.length - only.length; const at = i => need.indexOf(i); h.cols = need.map(c => { let o = h.cols[c]; if (o.ro >= 0) o = { ...o, ro: at(o.ro) }; if (!o.rc) return o; const r = o.rc; return { ...o, rc: { ...r, a: r.k === 'sum' ? r.a.map(x => [at(x[0]), x[1]]) : r.a.map(x => typeof x === 'number' ? at(x) : x) } }; }); }
       const NC = h.cols.length;
       const first = []; let a = 0; for (const n of sizes) { first.push(a); a += n; } if (a !== h.rows) bad('rows');
-      const pty = sizes.map((_, i) => h.cols.map(c => c.rc ? c.rc.t : c.t === 'packed' ? c.segs[i][1] : c.lt === 's' ? 4 : c.ty === 1 ? 1 : 2)), fseg = h.cols.map(c => { if (c.t !== 'packed') return null; if (!c.fk || c.fk.length !== c.f.length || c.fk.reduce((x, y) => x + y, 0) !== c.segs.length) bad('fk'); let k = 0; return c.fk.map(n => { const x = k; k += n; return x; }); });
-      if ((h.need || []).includes('ro')) { const k = new Set(); for (const c of h.cols) if (c.ro !== undefined) { k.add(c); if (c.ro >= 0 && h.cols[c.ro]) k.add(h.cols[c.ro]); } const G = {}; for (const c of h.cols) for (const x of ['nz', 'tx', 'list', 'words', 'f']) for (const r of x === 'f' ? c.f : c[x] ? [c[x]] : []) if (r[0] === 'g') { const y = x === 'f' && k.has(c) ? 1 : 2; if ((G[r[1]] = G[r[1]] || y) !== y) bad('order'); } }   // cells that move and cells that do not never share a frame
+      // a text column kept as a list stays one: its words go to the page once and the helpers keep the numbers of the words. Written out in full they took the longest of all to open and the most memory
+      const lw = new Set(); if (!head && !bytes && !opt.plain) { const by = new Set(); for (const c of h.cols) if (c.rc) for (const x of c.rc.a) by.add(Array.isArray(x) ? x[0] : x); h.cols.forEach((c, i) => { if (c.t === 'list' && c.lt === 's' && c.list && !c.rc && !by.has(i) && i < NC - hid) lw.add(i); }); }
+      const pty = sizes.map((_, i) => h.cols.map((c, j) => c.rc ? c.rc.t : c.t === 'packed' ? c.segs[i][1] : lw.has(j) ? 3 : c.lt === 's' ? 4 : c.ty === 1 ? 1 : 2)), fseg = h.cols.map(c => { if (c.t !== 'packed') return null; if (!c.fk || c.fk.length !== c.f.length || c.fk.reduce((x, y) => x + y, 0) !== c.segs.length) bad('fk'); let k = 0; return c.fk.map(n => { const x = k; k += n; return x; }); });
+      let gate = null; if (opt.first && !head && !only && !bytes && !opt.plain && !(h.need || []).includes('ed') && H > 1 && this.once !== false) { const ro = (h.need || []).includes('ro'), R = ro ? sizes[0] : Math.min(1024, sizes[0] || 0), alone = r => r && r[0] !== 'g' ? r[2] : 0, must = h.groups.reduce((x, g) => x + g[2], 0) + h.cols.reduce((x, c) => x + alone(c.list) + alone(c.words) / 4 + alone(c.tx), 0), all = must + h.cols.reduce((x, c) => x + c.f.reduce((y, f) => y + alone(f), 0), 0);   // must = parts that have to be unzipped to the end even for one row
+        if (R && R < h.rows && (opt.firstMin === 0 || all >= 200e6 && must + all * R / h.rows < all / 2)) { /* small tables, and tables that are mostly shared parts, are whole almost as soon */ const upTo = c => { const o = []; let n = 0; for (const f of c.f) { o.push(f); n += (f[0] === 'g' ? f[3] : f[2]) / c.W; if (n >= R) break; } return o; };
+          const h1 = { ...h, rows: R, rp: ro ? [R] : undefined, cols: h.cols.map(c => c.t === 'packed' ? { ...c, segs: [[R, ...c.segs[0].slice(1)]], f: [c.f[0]], fk: [1] } : { ...c, f: upTo(c) }) };
+          try { this.touched = true; const T1 = await this.loadNow(file, { head: { h: h1, base, whole, R } }); T1.total = h.rows; gate = Promise.resolve(opt.first(T1)).catch(() => {}); } catch (_) { } } }   // no first screen is no reason to stop: the full opening decides about the file
+      const send = (w, i, m, tr) => gate && !i ? gate.then(() => call(w, m, tr)) : call(w, m, tr);   // the first helper holds the first screen until it was read
       const P = sizes.length, per = Math.ceil(P / H) || 1, plain = opt.plain, ty = pty[0] || h.cols.map(() => 3);
-      if (!plain && !bytes) await Promise.all(ws.map((w, i) => call(w, { t: 'start', ty, inplace: this.inPlace, disk: this.diskMB ? Math.ceil(this.diskMB / H) : 0, diskCap: this.diskCapMB ? Math.ceil(this.diskCapMB / H) : 0, hid: i, tag: this.tag })));
+      let begun = null; if (!plain && !bytes) { this.touched = true; begun = Promise.all(ws.map((w, i) => send(w, i, { t: 'start', ty, inplace: this.inPlace, disk: this.diskMB ? Math.ceil(this.diskMB / H) : 0, diskCap: this.diskCapMB ? Math.ceil(this.diskCapMB / H) : 0, hid: i, tag: this.tag }))); begun.catch(() => {}); }   // the next message waits its turn behind this one
       const side = async x => { const u = new Uint8Array(await file.slice(base + x[0], base + x[0] + x[1]).arrayBuffer()); if (crc32(u) !== x[3]) bad('checksum'); return (await call(ws[0], { t: 'unz', u8: u, raw: x[2] })).u8; };
-      const hd = { rows: h.rows, cols: h.cols, groups: h.groups, need: h.need }, got = new Map(); let pre = null;
+      const hd = { rows: h.rows, cols: h.cols, groups: h.groups, need: h.need }, got = new Map(), facts = new Map(); let pre = null;
       // every shared or long frame is unzipped once, on one helper, and cut at the helpers' row borders (up to 512 MB unzipped; past that each helper opens the frames it needs)
       { const inS = new Set(); for (const c of h.cols) if (c.rc) for (const x of c.rc.a) inS.add(Array.isArray(x) ? x[0] : x);
         const U = new Map(), add = (r, part) => { const g = r[0] === 'g', k = g ? 'g' + r[1] : r[0]; let it = U.get(k); if (!it) U.set(k, it = { r: g ? h.groups[r[1]] : r, parts: [] }); it.parts.push([part[0], part[1], g ? r[2] : 0, g ? r[3] : r[2], part[2]]); };
-        for (let c = 0; c < NC; c++) { const col = h.cols[c]; let row = 0; col.f.forEach((f, fi) => { add(f, [c, fi, row]); if (col.t !== 'packed') row += (f[0] === 'g' ? f[3] : f[2]) / col.W; }); if (col.list) add(col.list, [c, 'list', 0]); if (c < NC - hid) for (const k of ['words', 'nz', 'tx']) if (col[k]) add(col[k], [c, k, 0]); if (col.words && inS.has(c)) add(col.words, [c, 'rcw', 0]); }
+        for (let c = 0; c < NC; c++) { const col = h.cols[c]; let row = 0; col.f.forEach((f, fi) => { add(f, [c, fi, row]); if (col.t !== 'packed') row += (f[0] === 'g' ? f[3] : f[2]) / col.W; }); if (col.list) add(col.list, [c, lw.has(c) ? 'lw' : 'list', 0]); if (c < NC - hid) for (const k of ['words', 'nz', 'tx']) if (col[k]) add(col[k], [c, k, 0]); if (col.words && inS.has(c)) add(col.words, [c, 'rcw', 0]); }
         const items = [...U.values()], sum = items.reduce((x, y) => x + y.r[2], 0);
-        if (this.once !== false && H > 1 && (sum > 1.5e6 || opt.warm) && sum <= 536870912) {
-          items.sort((a, b) => b.r[2] - a.r[2]); const ld = ws.map(() => 0), mine = ws.map(() => []); for (const it of items) { let k = 0; for (let i = 1; i < H; i++) if (ld[i] < ld[k]) k = i; mine[k].push(it); ld[k] += it.r[2] + 4 * it.r[1]; }
+        if (head || this.once !== false && H > 1 && (sum > 1.5e6 || opt.warm) && sum <= 536870912) {
+          const cost = x => x.r[2] + x.r[1] + 1e5; items.sort((a, b) => cost(b) - cost(a)); const ld = ws.map(() => 0), mine = ws.map(() => []); for (const it of items) { let k = 0; for (let i = 1; i < H; i++) if (ld[i] < ld[k]) k = i; mine[k].push(it); ld[k] += cost(it); }
           const lim = ws.map((_, k) => { const a = Math.min(P, k * per), b = Math.min(P, a + per); return a < b ? [first[a], first[b - 1] + sizes[b - 1]] : [0, 0]; });
-          const W = whole && new Uint8Array(await whole); if (W) for (const it of items) it.z = W.slice(base + it.r[0], base + it.r[0] + it.r[1]);
-          const R = await Promise.all(ws.map((w, k) => call(w, { t: 'split', blob: file, base, h: hd, items: mine[k], lim, per, fseg }, W ? mine[k].map(x => x.z.buffer) : []))); pre = ws.map((_, k) => R.flatMap(x => x.out[k])); for (const x of R) for (const [c, k, u] of x.page) got.set(h.cols[c][k], u); } }
-      if (!bytes && !plain) this.touched = true; const loadAll = () => Promise.all(ws.map((w, k) => { const pieces = []; for (let i = k * per; i < Math.min(P, (k + 1) * per); i++) pieces.push([i, first[i], sizes[i]]); return call(w, { t: 'load', plain, blob: file, base, h: hd, pieces, ty: pieces.map(x => pty[x[0]]), first, fseg, hid, bytes, warm: opt.warm, pre: pre && pre[k] }, pre && [...new Set(pre[k].map(x => x[2].buffer))]); }));
+          const hs = JSON.stringify(hd), R = await Promise.all(ws.map(async (w, k) => { if (whole) await Promise.all(mine[k].map(async x => { x.z = await whole.at(base + x.r[0], base + x.r[0] + x.r[1]); }));
+            return send(w, k, { t: head ? 'head' : 'split', R: head && head.R, blob: file, base, hs, items: mine[k], lim, per, fseg }, whole ? mine[k].map(x => x.z.buffer) : []); })); if (R.some(x => x.no)) bad('start'); pre = ws.map((_, k) => R.flatMap(x => x.out[k] || [])); for (const x of R) for (const [c, k, u, f] of x.page) { const r = h.cols[c][k === 'lw' ? 'list' : k]; got.set(r, u); if (f) facts.set(r, f); } } }
+      const groups = new Map(), ref = async x => { if (got.has(x)) return got.get(x); if (x[0] !== 'g') return side(x); if (!groups.has(x[1])) groups.set(x[1], await side(h.groups[x[1]])); return groups.get(x[1]).subarray(x[2], x[2] + x[3]); };
+      const lwn = {}; for (const c of lw) { const u = await ref(h.cols[c].list); got.set(h.cols[c].list, u); if (u.length < 4) bad('list'); lwn[c] = new DataView(u.buffer, u.byteOffset, 4).getUint32(0, true); if (4 + 4 * lwn[c] > u.length) bad('list'); }
+      await begun; if (!bytes && !plain) this.touched = true; const loadAll = () => Promise.all(ws.map((w, k) => { const pieces = []; for (let i = k * per; i < Math.min(P, (k + 1) * per); i++) pieces.push([i, first[i], sizes[i]]); return call(w, { t: 'load', plain, lwn, blob: file, base, h: pre ? undefined : hd, pieces, ty: pieces.map(x => pty[x[0]]), first, fseg, hid, bytes, warm: opt.warm, pre: pre && pre[k] }, pre && [...new Set(pre[k].flatMap(x => x.e ? [x.b.buffer, x.e.buffer] : [x[2].buffer]))]); }));
       if (plain) return { parts: (await loadAll()).map(x => x.plain || []), h, base, sizes };
       const LP = pre && loadAll(); if (LP) LP.catch(() => {});
-      const groups = new Map(), ref = async x => { if (got.has(x)) return got.get(x); if (x[0] !== 'g') return side(x); if (!groups.has(x[1])) groups.set(x[1], await side(h.groups[x[1]])); return groups.get(x[1]).subarray(x[2], x[2] + x[3]); };
-      const glob = {}, raw = {}, fmt = {}, nz = {}, tx = {}, gaps = (u, n) => { const g = new Uint32Array(u.buffer, u.byteOffset, n), o = new Uint32Array(n); let q = 0; for (let i = 0; i < n; i++) o[i] = q += g[i]; if (n && q >= h.rows) bad('row'); return o; };
-      for (let c = 0; c < NC; c++) { const col = h.cols[c], o = {}; for (const k of ['pad', 'dp', 'fs']) if (col[k] !== undefined) o[k] = col[k]; if (Object.keys(o).length) fmt[c] = o;
-        if (col.words && c < NC - hid) { const u = await ref(col.words), dv = new DataView(u.buffer, u.byteOffset, u.length), n = dv.getUint32(0, true), W = new Array(n); let at = 4 + 4 * n, any = at > u.length ? 128 : 0;
-          for (let i = at; i < u.length && any < 128; i++) any |= u[i];
-          if (any < 128) { const all = TU.decode(u.subarray(at)); let o = 0; for (let i = 0; i < n; i++) { const L = dv.getUint32(4 + 4 * i, true); if (L === 0xffffffff) { W[i] = ''; continue; } W[i] = all.slice(o, o + L); o += L; } if (o > all.length) bad('words'); glob[c] = W; }   // plain letters only: read as one text and cut, many times quicker than word by word
+      const glob = {}, wordAt = {}, wordN = {}, wordFind = {}, raw = {}, fmt = {}, nz = {}, tx = {}, gaps = (u, n) => { const g = new Uint32Array(u.buffer, u.byteOffset, n), o = new Uint32Array(n); let q = 0; for (let i = 0; i < n; i++) { q += g[i]; if (head && q >= h.rows) return o.slice(0, i); o[i] = q; } if (n && q >= h.rows) bad('row'); return o; };
+      for (let c = 0; c < NC; c++) { const col = h.cols[c], wl = col.words || (lw.has(c) ? col.list : null), o = {}; for (const k of ['pad', 'dp', 'fs']) if (col[k] !== undefined) o[k] = col[k]; if (Object.keys(o).length) fmt[c] = o;
+        if (head && col.words && c < NC - hid) { const u = await ref(col.words), dv = new DataView(u.buffer, u.byteOffset, u.length), n = dv.getUint32(0, true), O = [4 + 4 * n]; while (O.length <= n) { const L = dv.getUint32(4 * O.length, true), e = O[O.length - 1] + (L === 0xffffffff ? 0 : L); if (e > u.length) break; O.push(e); } wordAt[c] = i => { if (i + 1 >= O.length) throw Error('FIRST_WORDS'); return text(u.subarray(O[i], O[i + 1])); }; lazy(glob, c, () => { throw Error('FIRST_WORDS'); }); }
+        else if (facts.has(wl) && c < NC - hid) { const u = got.get(wl), { n, O, good } = facts.get(wl), at = 4 + 4 * n; if (good < 0) bad('words'); lazy(glob, c, () => { const W = new Array(n); if (good === 2) { const all = TU.decode(u.subarray(at)); for (let i = 0; i < n; i++) W[i] = all.slice(O[i] - at, O[i + 1] - at); } else for (let i = 0; i < n; i++) W[i] = TU.decode(u.subarray(O[i], O[i + 1])); return W; }); wordAt[c] = i => TU.decode(u.subarray(O[i], O[i + 1])); wordN[c] = n; wordFind[c] = w => { const b = TE.encode(w), m = b.length; if (TU.decode(b) !== w) return; for (let i = 0; i < n; i++) { const o = O[i]; if (O[i + 1] - o !== m) continue; let k = 0; while (k < m && u[o + k] === b[k]) k++; if (k === m) return i; } }; }   // looked through on the helper that unzipped them
+        else if (wl && c < NC - hid) { const u = await ref(wl), dv = new DataView(u.buffer, u.byteOffset, u.length), n = dv.getUint32(0, true); let at = 4 + 4 * n, any = at > u.length ? 128 : 0; const W = any ? [] : new Array(n);
+          any = any || (ascii(u.subarray(at)) ? 0 : 128);
+          if (any < 128) { const O = new Uint32Array(n + 1); let o = at; for (let i = 0; i < n; i++) { O[i] = o; const L = dv.getUint32(4 + 4 * i, true); if (L !== 0xffffffff) o += L; if (o > u.length) bad('words'); } O[n] = o; lazy(glob, c, () => { const all = TU.decode(u.subarray(at)); for (let i = 0; i < n; i++) W[i] = all.slice(O[i] - at, O[i + 1] - at); return W; }); wordAt[c] = i => TU.decode(u.subarray(O[i], O[i + 1])); }   // plain letters only: the list of words is made when it is first asked for, read as one text and cut. Until then single words are read where they lie
+          else if (any === 128 && at <= u.length && words8(u, dv, n, at)) { lazy(glob, c, () => { let o = at; for (let i = 0; i < n; i++) { const L = dv.getUint32(4 + 4 * i, true), e = L === 0xffffffff ? o : o + L; W[i] = TU.decode(u.subarray(o, e)); o = e; } return W; }); let O; wordAt[c] = i => { if (!O) { O = new Uint32Array(n + 1); O[0] = at; for (let k = 0; k < n; k++) { const L = dv.getUint32(4 + 4 * k, true); O[k + 1] = O[k] + (L === 0xffffffff ? 0 : L); } } return TU.decode(u.subarray(O[i], O[i + 1])); }; }   // letters beyond plain ones, all of it good UTF-8: also made on first use
           else { for (let i = 0; i < n; i++) { const L = dv.getUint32(4 + 4 * i, true); if (L === 0xffffffff) { W[i] = ''; continue; } const b = u.subarray(at, at + L); W[i] = text(b); if (W[i].length && !same(TE.encode(W[i]), b)) (raw[c] = raw[c] || new Map()).set(i, b.slice()); at += L; } if (at > u.length) bad('words'); glob[c] = W; } }
         if (col.nz) { const u = (await ref(col.nz)).slice(); nz[c] = gaps(u, u.length / 4); }
-        if (col.tx) { const u = (await ref(col.tx)).slice(), n = new DataView(u.buffer).getUint32(0, true); tx[c] = { r: gaps(u.subarray(4), n), t: TU.decode(u.subarray(4 + 4 * n)).split('\n') }; if (tx[c].t.length !== n) bad('tx'); } }
+        if (facts.has(col.tx)) { const u = got.get(col.tx); if (!facts.get(col.tx).good) bad('tx'); lazy(tx, c, () => { const n = new DataView(u.buffer, u.byteOffset).getUint32(0, true); return { r: gaps(u.subarray(4), n), t: TU.decode(u.subarray(4 + 4 * n)).split('\n') }; }); }
+        else if (col.tx) { const u = (await ref(col.tx)).slice(), n = new DataView(u.buffer).getUint32(0, true); if (4 + 4 * n > u.length) bad('tx'); const r = gaps(u.subarray(4), n); let q = 1; for (let i = 4 + 4 * n; i < u.length; i++) if (u[i] === 10) q++; if (q !== n) bad('tx'); lazy(tx, c, () => ({ r, t: TU.decode(u.subarray(4 + 4 * n)).split('\n') })); } }
       const LR = await (LP || loadAll());
       if (bytes) return LR.flatMap(x => x.segs || []);
-      const ms = performance.now() - t0; return { gen: this.gen, ms, listMs: 0, tries: 0, redo: 0, ptm: [], widened: [], ty, pty, glob, raw, fmt, nz, tx, names: h.cols.map(c => c.n), rows: h.rows, modes: new Array(NC).fill(null), listed: new Array(NC).fill(false), pieces: P, lists: {}, pr: sizes.map((n, i) => ({ h: Math.floor(i / per), rows: n, at: first[i] })) };
+      const ms = performance.now() - t0; if (!head && !opt.warm && h.cols.some(c => c.rc || c.ro >= 0)) this.later();
+      const seen = NC - hid;   // columns read only because a recipe or an order leans on them are not part of the table the page gets
+      return { gen: this.gen, ms, listMs: 0, tries: 0, redo: 0, ptm: [], widened: [], ty: ty.slice(0, seen), pty: pty.map(p => p.slice(0, seen)), glob, wordAt, wordN, wordFind, raw, fmt, nz, tx, names: h.cols.slice(0, seen).map(c => c.n), rows: h.rows, modes: new Array(seen).fill(null), listed: new Array(seen).fill(false), pieces: P, lists: {}, pr: sizes.map((n, i) => ({ h: Math.floor(i / per), rows: n, at: first[i] })) };
     }
 
     // the same file with these recipe columns worked out in full (packed again as ordinary columns). Used before a clean copy when an edit touches a recipe or a column it reads
@@ -480,14 +518,15 @@
     async check(T, file, opt) { await this.calm(); file = await this.plain(file);
       opt = opt || {};
       const ws = this.ws;
-      const { h, base } = await this.readHeader(file); if (opt.onStage) await opt.onStage('header');
+      let { h, base } = await this.readHeader(file); if (opt.onStage) await opt.onStage('header');
+      const rcs = h.cols.map((c, i) => c.rc ? i : -1).filter(i => i >= 0); if (rcs.length) { const d = await this.dropRecipes(file, h, base, rcs, h.more ? h.more.at : file.size - base); h = d.h; file = new Blob(d.parts); base = 0; }   // recipe columns are worked out in full first
       const NC = h.cols.length; let nx = 0; const cr = [];
       // one column at a time, so the page never holds the whole working copy
       const colSegs = async c => { if (opt.onStage) await opt.onStage('segs ' + c); return (await Promise.all(ws.map(w => call(w, { t: 'export', c })))).flatMap(x => x.pieces).sort((a, b) => a.idx - b.idx).map(p => p.segs[c]); };
       const todo = opt.cols || [...Array(NC).keys()];  // a part of the check: some columns only
       for (let c0 = 0; c0 < todo.length; c0 += ws.length) {  // a helper answers one request at a time: fetch a few columns, then check them side by side
         const cs = []; for (let i = c0; i < Math.min(todo.length, c0 + ws.length); i++) { const c = todo[i]; cs.push([c, await colSegs(c)]); }
-        const got = await Promise.all(cs.map(([c, segs], k) => call(ws[k], { t: 'chk', pat: opt.pat && opt.pat.get(c), exp: opt.exp && opt.exp.get(c), orph: !!opt.orph, clean: !!opt.orph, blob: file, h, base, c, segs, words: T.glob[c] || null, nz: T.nz && T.nz[c], tx: T.tx && T.tx[c] })));
+        const got = await Promise.all(cs.map(([c, segs], k) => call(ws[k], { t: 'chk', pat: opt.pat && opt.pat.get(c), exp: opt.exp && opt.exp.get(c), orph: !!opt.orph, clean: !!opt.orph, blob: file, h, base, c, segs, words: T.glob[c] || null, nz: T.nz && T.nz[c], tx: T.tx && T.tx[c], fmt: T.fmt && T.fmt[c] })));
         cr.push(...got); if (opt.onCol) for (const g of got) await opt.onCol(g);
       }
       return { orph: cr.reduce((s, x) => s + (x.orph || 0), 0), checked: cr.reduce((s, x) => s + x.checked, 0), wrong: cr.reduce((s, x) => s + x.wrong, 0), expected: T.rows * todo.length, ex: cr.filter(x => x.wrong).map(x => [h.cols[x.c].n, x.ex]) };
