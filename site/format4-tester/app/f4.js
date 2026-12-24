@@ -416,7 +416,7 @@
       return new Blob([head, hz, ...parts], { type: 'application/octet-stream' });
     }
     async loadNow(file, opt) {                   // opt.edits: the caller lays the file's own edits on top (F4Edits.fromFile); opt.only: these columns alone; opt.bytes: hand back the packed cells, the open table stays
-      // opt.first(T1): called with the first rows as a small table of its own (T1.total = rows of the whole) long before the rest is ready. Read what you need with new F4Steps(f4, T1).cells([0, 1, ...]) and return its promise. If the file turns out damaged, load() still refuses it afterwards
+      // opt.first(T1): called with the first rows as a small table of its own (T1.total = rows of the whole) long before the rest is ready. Read what you need with new F4Steps(f4, T1).cells([0, 1, ...]) and return its promise. If the file turns out damaged, load() still refuses it afterward
       opt = opt || {};
       await this.calm(!opt.bytes && !opt.plain); const t0 = performance.now(), ws = this.ws, H = ws.length, whole = opt.head ? opt.head.whole : file.size <= 67108864 && H > 1 ? parts(file, 4) : null;   // a small file is read once, here: many small reads on the helpers take longer than the unzipping
       const head = opt.head, { h, base } = head || await this.readHeader(file), only = opt.only, bytes = opt.bytes, bad = w => { throw new Error('DAMAGED_FILE ' + w); };
@@ -506,7 +506,7 @@
         else items.push({ k: 'f', ci, fi, r: f });
       }));
       for (const [gi, parts] of gparts) items.push({ k: 'g', gi, r: h.groups[gi], parts });
-      // biggest first to the least-loaded helper, but keep neighbours in the file on the same helper where the load allows
+      // biggest first to the least-loaded helper, but keep neighbors in the file on the same helper where the load allows
       const order = items.slice().sort((a, b) => b.r[1] - a.r[1]);
       const per = ws.map(() => []), load = ws.map(() => 0);
       for (const it of order) { let k = 0; for (let i = 1; i < H; i++) if (load[i] < load[k]) k = i; per[k].push(it); load[k] += it.r[1]; }
