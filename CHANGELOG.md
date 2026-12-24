@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 24
 
+- Live app (2026.12.24.0437): if the browser stops answering, or an import makes no progress for two minutes, the page says so and you can keep waiting or reload. A slow Save is no longer reported as failed after 30 seconds.
 - Live app (2026.12.24.0432): a JSON or GeoJSON list that is cut off or broken at the end now says so and how many rows were read (it used to load without a word). Parquet files with two or more true/false columns now open instead of being refused.
 - 2026.12.24.0227: Public page: a filter or sort made while Save is running now waits for the Save, so the saved file always holds the rows you saved.
 - Live app (2026.12.24.0204): Save from JSON data no longer loses or changes values in a column that mixes numbers, text and true/false (text could come out empty, "00012" as 12).
