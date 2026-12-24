@@ -6,6 +6,27 @@ Repo: `lfcfoundry/lfcp-workbench` (public). Hosted page and race tester: https:/
 
 State when this was written: main is `53ba193` (PR 201), tester version `2026.11.29.1006`, Pages deploy succeeded. 80 of 80 Node checks pass (`node tests/run.mjs`).
 
+## Verification addendum (2026-11-30; current main `971b19f`)
+
+This records local checks after the brief above was written. The report did not record the Workbench source SHA under test. These are functional checks and local diagnostics, not owner-laptop measurements or an old/new A/B gate. No tuning defaults were changed.
+
+- The browsers ran one at a time: Firefox 161.0, Chromium 158.0.8127.36, and source-built WebKitGTK 2.52.6. For ordinary functional checks, report the browser version actually used; an exact match to the versions in older test instructions is needed only when a specific test depends on that pin. These results are not performance comparisons.
+- `python3 tests/browser-run.py all selftest=1 90` passed in all three browsers. OPFS was available in Firefox and Chromium. WebKitGTK reported OPFS unavailable and ran in memory-only mode.
+- The in-repository real-data race tester was version `2026.11.29.1006`. The following are median seconds in Workbench / DuckDB base / DuckDB threaded order: three successful runs except Chromium Taxi ZIP, which has two successful runs. They are local diagnostics, not an old/new comparison or owner-laptop result.
+
+| Data set | Firefox 161.0 | Chromium 158.0.8127.36 |
+|---|---:|---:|
+| H6 | 1.85 / 4.98 / 7.43 | 2.29 / 5.02 / 7.04 |
+| E-commerce (541,909 rows) | 1.02 / 2.83 / 3.52 | 1.52 / 2.52 / 3.32 |
+| Taxi CSV (1,500,000 rows) | 1.88 / 5.91 / 5.03 | 2.27 / 5.67 / 4.00 |
+| Taxi ZIP (1,500,000 rows) | 2.24 / 6.06 / 6.00 | 2.32 / 5.38 / 4.38* |
+| H4 Wikimedia (15,324,510 rows) | 2.68 / 14.67 / 7.40 | 3.08 / 10.98 / 6.24 |
+
+All successful source and saved row counts matched the tester's expected counts: H6 6,473 / 4,579; e-commerce 541,909 / 129,330; taxi CSV and ZIP 1,500,000 / 200,293; H4 15,324,510 / 3,769. Firefox completed all 56 `only=rf` jobs. *Chromium's first Taxi ZIP Workbench attempt hit the tester's 420-second watchdog; two later attempts completed.
+
+- The external old/new A/B harness was unavailable at `/mnt/project-files/lfc-workbench/gate-harness-2026.11.29/`; its `/tmp/tcr` and `/tmp/fd` old/new build layouts were also absent. Parquet tests and canaries were not run. No phone was checked.
+- The 80/80 Node gate reported above was not repeated. No code, app, or tuning files were changed.
+
 ## 1. What Workbench is
 
 LFCP Workbench is a browser app for importing, querying and saving tabular data (CSV, zipped CSV, Parquet, gzip text, and LFCP files), local-first, no server. It stores data in LFC-pack columns in the browser's private file system (OPFS). The app is `app/` (page `app/index.html`, main worker `app/worker.js`, grid `app/app.js`) on the ingestion and query core in `src/` (notably `src/query/columnar.mjs`). Vendored builds are in `vendor/`.
