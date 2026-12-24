@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.2001 */
+/* build 2026.12.23.2212 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -3160,10 +3160,11 @@ async function loadColumns(names, stream, plain) {
 // A number filter that every row of every block provably satisfies (the footer's range holds for all rows of the block, no empty cells) changes nothing, so it is dropped before
 // any column is decoded: no per-row test, and the filter column is not read at all unless the sort needs it.
 async function dropFullMatch(filters, active) {
+  // Only for columns with no empty cells: a block's smallest and largest value say nothing about them.
   if (view.live) return null;
   const keep = byName(); let dropped = 0;
   for (const name of active) {
-    const col = view.columns.find((c) => c.name === name), parsed = col && !col.derived && col.type === 'integer' ? queryMod.parseFilter(filters[name], col.type) : null, f = parsed && parsed.filter;
+    const col = view.columns.find((c) => c.name === name), parsed = col && !col.derived && col.type === 'integer' && col.nullable === false ? queryMod.parseFilter(filters[name], col.type) : null, f = parsed && parsed.filter;
     let all = !!f && f.kind === 'num' && f.op !== 'ne' && view.R.blocks.length > 0;
     for (let b = 0; all && b < view.R.blocks.length; b++) {
       const z = await view.R.zone(b, name);
