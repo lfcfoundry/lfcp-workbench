@@ -33,7 +33,8 @@ if (SWARM && LfcPack.warmShared) setTimeout(() => { if (impId == null && !header
 const modP = fetch(new URL(/noshm1/.test(location.hash) || !(/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') || /forceshm/.test(location.hash)) ? 'rbparse.wasm' : 'rbparse-shm.wasm', self.location.href)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)); modP.catch(() => {});
 let pinfP = null;   // rb/pinf.wasm: the zip unpacker for pieces in parallel, compiled on the first zip
 let PACKERS = null; let tsLen = [], owners = [], shardOwner = [], shardRows = [], headers = null, plan = null, srcName = '', srcSize = 0, srcFmt = 'csv';
-const send = (type, id, d) => self.postMessage(Object.assign({ type, id }, d));
+const PEND = new Map();   /* imports not answered yet: id -> the table shown before it (see impBegin) */
+const send = (type, id, d) => { if (PEND.size && id != null && PEND.has(id)) impEnd(type, id); self.postMessage(Object.assign({ type, id }, d)); };
 const tmark = (k) => self.postMessage({ type: 'tmark', k, t: Math.round(performance.now()) });
 const nThreads = () => { const h = location.hash.match(/threads=(\d+)/); return h ? +h[1] : (self.navigator.hardwareConcurrency || 4); };
 const NUM = /^-?(\d+\.?\d*|\.\d+)$/;
@@ -393,6 +394,7 @@ function saved(id, r) { savedOnce = true; if (SVH > 1) setTimeout(() => { if (he
 // colEmpty[c]: some range of the import had an empty cell in column c (null when a range did not say: then every column may have empties, as before)
 let colEmpty = null; const colNullable = (c) => !colEmpty || !!colEmpty[c] || !!(plan[c] && plan[c].derived);
 /* Type contract (foundations piece 2, Dec 17): every Save writes each column's type, empty-cell flag and decimals into the file (meta tables[0].columns, the same shape a saved summary already uses), so a file opened from disk shows the types it was saved with instead of guessing from its first block (#notypedcols = old way) */
+const ownColumns = () => catColumns().filter((c, i) => !plan[i].derived);   /* the file's columns, without the added ones: what the kept copy holds */
 const typedCols = () => (/notypedcols/.test(location.hash) || !headers ? [] : catColumns().map((c, i) => Object.assign({ id: 'field-' + (i + 1) }, c)));
 const catColumns = () => headers.map((h, c) => Object.assign({ name: h, type: oldType(c), nullable: colNullable(c) }, plan[c].kind === 'number' && plan[c].fmt ? { fmt: plan[c].fmt } : {}));   // fmt: decimals shown (the current engine's 'decimals' means scaled whole numbers, so the rebuild uses its own name)
 const oldType = (c) => (plan[c].kind === 'whole' || (plan[c].derived && plan[c].kind === 'number') ? 'integer' : plan[c].kind === 'number' || (plan[c].numText && !plan[c].blank) ? 'number' : plan[c].kind === 'date' ? 'date' : 'string');   // the type names the page and the current engine use (added number columns: hour, day, length... are whole numbers, as the current engine calls them)
@@ -404,7 +406,7 @@ async function storeTable(gen) { const src0 = srcName, rows0 = totalRows(), own 
   try {
     const got = new Map(), ws = new Map(); let errS = null;   /* every owner packs its own pieces at once (all owners in parallel); they are written in file order */
     let dead = false; own.forEach((w2) => { const prev = w2.onmessage; w2.onmessage = (e) => { const x = e.data; if (!dead && x.t === 'packed' && x.rid === 'st' && !got.has(x.ids[0])) { if (x.err) errS = x.err; got.set(x.ids[0], x.err ? [] : x.blocks[0]); const r = ws.get(x.ids[0]); if (r) { ws.delete(x.ids[0]); r(); } } else if (prev) prev(e); }; });   /* left in place, idle once done: later hooks wrap this one */
-    const AHEAD = /storeahead=(\d+)/.test(location.hash) ? +/storeahead=(\d+)/.exec(location.hash)[1] : 2 * own.length; let asked = 0; const ask = (upto) => { for (; asked < Math.min(nS, upto); asked++) own[SO[asked]].postMessage({ t: 'pack', rid: 'st', ids: [asked], idleOnly: !storeUrgent && !DETACH.has(gen) }); };   /* at most AHEAD pieces asked ahead of the one being written: pieces that come back out of order wait here, so asking for all at once held most of the packed table in memory (WebKitGTK 100x: +4 GB in 14 s after import) */
+    const AHEAD = /storeahead=(\d+)/.test(location.hash) ? +/storeahead=(\d+)/.exec(location.hash)[1] : 2 * own.length; let asked = 0; const ask = (upto) => { for (; asked < Math.min(nS, upto); asked++) own[SO[asked]].postMessage({ t: 'pack', rid: 'st', base: true, ids: [asked], idleOnly: !storeUrgent && !DETACH.has(gen) }); };   /* at most AHEAD pieces asked ahead of the one being written: pieces that come back out of order wait here, so asking for all at once held most of the packed table in memory (WebKitGTK 100x: +4 GB in 14 s after import) */
     try { ask(AHEAD);
       for (let id = 0; id < nS; id++) { ask(id + AHEAD);
         if (gen !== importGen && !DETACH.has(gen)) throw new Error('stale');
@@ -414,7 +416,7 @@ async function storeTable(gen) { const src0 = srcName, rows0 = totalRows(), own 
     for (const p of packer.finish()) { await w.write(p); bytes += p.byteLength; }
     await w.close();
   } catch (e) { try { await w.abort(); } catch {} try { if (dir) await dir.removeEntry(name); } catch {} if (!(e && e.message === 'stale')) keepNote(name, 'none', whyNot(e)); return null; }
-  const beh = DETACH.get(gen), cur = gen === importGen && !!headers && !beh, cols0 = beh || catColumns().slice(0, plan.length);   /* beh: another table was opened meanwhile (also one the current engine opened, which leaves the count as it is: the import was then never listed, Dec 24) */   /* a store finished behind a newer import: its own names and columns, not the new table's */
+  const beh = DETACH.get(gen), cur = gen === importGen && !!headers && !beh, cols0 = beh || ownColumns();   /* beh: another table was opened meanwhile (also one the current engine opened, which leaves the count as it is: the import was then never listed, Dec 24) */   /* a store finished behind a newer import: its own names and columns, not the new table's */
   if (!dir) { const file = new File(memParts, name); MEMF.set(name, { file, entry: { name, source: src0, rows: rows0, bytes, columns: cols0, created: Date.now(), storage: 'memory, this tab only', engine: 'rebuild' } }); tmark('stored'); if (cur) { fpcBuild(name); ncBuild(name); } send('stored', null, { name, bytes, where: 'tab', why: 'nostorage' }); return { name, file: async () => file, bytes, columns: cols0 }; }
   try { await catAdd(dir, { name, source: src0, rows: rows0, bytes, columns: cols0, created: Date.now(), storage: 'browser storage (OPFS)', engine: 'rebuild' }); } catch (e) { keepNote(name, 'unlisted', whyNot(e)); throw e; }   /* the file is whole but missing from the list: the saved-files list offers to recover it */
   tmark('stored'); if (cur) { fpcBuild(name); ncBuild(name); } send('stored', null, { name, bytes, where: 'browser' }); return { name, file: () => h.getFile(), bytes, columns: cols0 };
@@ -1114,7 +1116,7 @@ function sqKeepOthers(m, src) { (SQKEEP || []).forEach((w) => w.terminate()); SQ
   const WAITST = !/sqknow/.test(location.hash); let tries = 0; const wait = () => { if (!gen()) return; if (((storeDone || !WAITST) && idleOn) || ++tries > 200) return go(); setTimeout(wait, 100); }; setTimeout(wait, 100); }   /* after the picked table is stored and the page is quiet (or 20 s); #sqknow = at the first quiet moment */
 // Everything the rebuild does not answer yet (saved datasets list, delete, opening a stored file, exports, ...) goes to the current engine, which stays as it is.
 let legacy = null; const legacyWait = new Map();
-function toLegacy(m) { if (!legacy) { legacy = HOST2 && (FFX || self.__ONE) && !/nolegacyhost/.test(location.hash) ? mkW('../app/worker.js', true) : new Worker('../app/worker.js');   /* Firefox: the page starts the current engine too and it talks over a port (its attachPort mode), so this worker never calls new Worker() itself; the saved-files list at page start made one here (#nolegacyhost = old way) */ legacy.onmessage = (e) => { let x = e.data || {}; if (x.id != null && legacyWait.has(x.id)) { const f = legacyWait.get(x.id); if (!['progress', 'preview', 'previewGrow', 'notice'].includes(x.type)) { legacyWait.delete(x.id); if (typeof f === 'function') x = f(x); } } self.postMessage(x); }; }
+function toLegacy(m) { if (!legacy) { legacy = HOST2 && (FFX || self.__ONE) && !/nolegacyhost/.test(location.hash) ? mkW('../app/worker.js', true) : new Worker('../app/worker.js');   /* Firefox: the page starts the current engine too and it talks over a port (its attachPort mode), so this worker never calls new Worker() itself; the saved-files list at page start made one here (#nolegacyhost = old way) */ legacy.onmessage = (e) => { let x = e.data || {}; if (x.id != null && legacyWait.has(x.id)) { const f = legacyWait.get(x.id); if (!['progress', 'preview', 'previewGrow', 'notice'].includes(x.type)) { legacyWait.delete(x.id); if (typeof f === 'function') x = f(x); } } if (PEND.size && PEND.has(x.id)) impEnd(x.type, x.id); self.postMessage(x); }; }
   if (LEGNOT[m.type]) return send('error', m.id, { message: LEGNOT[m.type] });   /* a step the current engine does not know would never be answered */
   legacyWait.set(m.id, m.type === 'list' && MEMF.size ? (x) => (Array.isArray(x.datasets) ? Object.assign({}, x, { datasets: x.datasets.concat([...MEMF.values()].map((v) => v.entry).filter((e) => !x.datasets.some((d) => d.name === e.name))) }) : x) : 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }   // the list: saves the rebuild keeps in this tab join the current engine's
 let legacyOpen = null; const LEGNOT = { exportParquet: 'Save as Parquet does not work yet for tables read from this kind of file. Export CSV, open that file, then save it as Parquet.', rules: 'This check is not available for this kind of file yet.', merge: 'This check is not available for this kind of file yet.', unmerge: 'This check is not available for this kind of file yet.', why: 'This comparison is not available for this kind of file yet.', mem: 'Not known for this kind of file.' };
@@ -1221,7 +1223,7 @@ const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = []
    behind the new import (packing at once, no quiet-time jobs) and close when the store is done; the new import gets other helpers. Only when the threads fit (Chromium's
    per-tab limit) and the file is under 600 MB (WebKitGTK closes a tab above 8 GB). #noshed = old way (wait for the store) */
 const rbDetach = () => { if (/noshed/.test(location.hash) || !storeP || storeDone || !headers || DETACH.size || srcSize > 600 * 1048576 || 2 * owners.length > memRoom()) return false;
-  const old = owners, p = storeP; DETACH.set(importGen, catColumns().slice(0, plan.length)); const g = importGen; DETN = old.length; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; dropPk();
+  const old = owners, p = storeP; DETACH.set(importGen, ownColumns()); const g = importGen; DETN = old.length; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; dropPk();
   p.catch(() => null).then(() => { DETACH.delete(g); DETN = 0; old.forEach((w) => w.terminate()); }); return true; };
 const rbFlush = (imp) => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; if (imp && rbDetach()) { rbDone = storeP; return null; } relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
@@ -1306,12 +1308,29 @@ async function unpark() {
   }
   clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); parkArm(PARKMS);
 }
+/* A refused or cancelled file (Dec 24): the table shown before it keeps answering, with its filter, sort and added columns, as on the public page. Before, every later step went to the current engine,
+   which had no table or an older one: "No dataset is open" or another table's rows. If the table's helpers were untouched it just goes on; if they were ended, it is opened again from its stored copy
+   (steps sent meanwhile wait). #norefuse = as before */
+const impSnap = () => ({ own: owners, hd: headers, tok: B0tok, gen: importGen, legacy: legacyOpen, name: srcName, storeP, sd: storeDone, pick: PICKF && PICKF.name === srcName ? PICKF : null, lzp: LZP && LZP.gen === importGen ? LZP : null, q: lastQ, add: DLOG.slice(), merged: mergeGen === importGen && mergeLog.length > 0, busy: INFL > 0 });
+let PLAST = null;   /* the newest import: only its refusal brings the table back (an older one it cut off may never answer) */
+function impBegin(m) { const S = PLAST != null && PEND.get(PLAST) || impSnap(); PEND.clear(); PEND.set(PLAST = m.id, S); lastQ = null; DLOG.length = 0; }
+function impEnd(type, id) {
+  if (type === 'done') { PEND.delete(id); return; }
+  if (type !== 'error' && type !== 'cancelled') return; const S = PEND.get(id); PEND.delete(id); if (/norefuse/.test(location.hash)) return;
+  legacyOpen = S.legacy; legacyHold = null; if (S.legacy) return; if (!S.hd) { legacyOpen = null; return; }
+  const again = S.q && (S.q.sort || Object.values(S.q.filters || {}).some((v) => v !== '')) ? Object.assign({}, S.q, { id: null, quietQ: true }) : null;
+  if (S.own === owners && owners.length && S.hd === headers && S.tok === B0tok) { lastQ = S.q; DLOG.push(...S.add); if (S.busy && again) { rbBusy = true; doQuery(again).catch(() => null).then(drainQ); } return; }
+  const drop = () => { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; };
+  const open = async (eager) => { drop(); srcName = null; if (S.lzp) await reopenParked(S.lzp, eager, true); else if (S.pick) await pickLfc({ id: null, file: S.pick.file, eager, quiet: true }); else { const sd = S.sd || await S.storeP; await openSaved({ type: 'open', id: null, name: (sd && sd.name) || S.name, eager, quiet: true }); }
+    lastQ = S.q; DLOG.length = 0; DLOG.push(...S.add); for (const d of S.add) await doDerive(Object.assign({}, d, { id: null, quietD: true })); if (again) await doQuery(again); };
+  rbBusy = true; (S.merged ? Promise.reject(new Error('merged spellings')) : open(false).catch((e) => { if (String(e && e.message) !== 'pqfallback') throw e; return open(true); })).catch(() => { drop(); srcName = null; lastQ = null; send('notice', null, { text: 'The table that was open could not be kept. Pick it from the saved list to open it again.' }); })
+    .then(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); drainQ(); }); }
 const PARKFREE = new Set(['list', 'delete', 'recover', 'mem', 'cancel']);   /* answered without the table */
 self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'noop') return;
   if (m.type === 'hidden' || m.type === 'shown') { pageHidden = m.type === 'hidden'; if (pageHidden) parkArm(PARKMS); else { clearTimeout(parkT); if (PARK && !rbBusy) rbHold(unpark(), { data: { type: 'noop' } }); } return; }
   if (PARK && !rbBusy && !PARKFREE.has(m.type)) return rbHold(unpark(), e);
-  if (m.type === 'query') lastQ = m; else if (m.type === 'import' || m.type === 'open' && !(m.name === srcName && headers)) { lastQ = null; DLOG.length = 0; }
+  if (m.type === 'query') lastQ = m; else if (m.type === 'open' && !(m.name === srcName && headers)) { lastQ = null; DLOG.length = 0; }
   if (m.type === 'import' || m.type === 'open') BACK = false;
   if (m.type === 'recover') { doRecover(m); return; }
   if ((m.type === 'rules' || m.type === 'merge' || m.type === 'unmerge') && legacyOpen) { send('error', m.id, { message: 'This check is not available for this kind of file yet.' }); return; }
@@ -1322,6 +1341,8 @@ self.onmessage = (e) => { const m = e.data || {};
   if (WIN) { if (m.type === 'page') { if (fromWin(m) || fromFar(m)) { if (PARK && !rbBusy) rbHold(unpark(), { data: { type: 'noop' } }); return; } } else if (!['shown', 'hidden', 'noop', 'list', 'mem', 'recover'].includes(m.type)) WIN = null; }   /* a step that may change the view: the kept rows are no longer used */
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
   if (m.type === 'import' && rbCancelled.delete(m.id)) return;
+  if (m.type === 'import' && (EFP || lzWait) && !PEND.size && !/norefuse/.test(location.hash)) return rbHold(Promise.race([EFP || lzWait, new Promise((r) => setTimeout(r, 10000))]), e);   /* a file picked while a saved table is still opening: the open is finished first, so a refused file leaves a whole table */
+  if (m.type === 'import' && m.id != null && !PEND.has(m.id)) impBegin(m); if (m.type === 'open' && !(m.name === srcName && headers)) PEND.clear();
   if ((m.type === 'import' || (m.type === 'open' && m.name && headers && m.name !== srcName)) && !/noflush/.test(location.hash)) { const f = rbFlush(true); if (f) return rbHold(f, e); }   /* a saved table opened before the imported one is stored (Dec 24): the store goes on behind it, as for a second import. Before, its helpers were ended: the imported table was never kept, and opening it again waited for good */
   if ((m.type === 'verify' || m.type === 'delete' || m.type === 'open') && m.name && ALIAS.has(m.name) && !(m.type === 'open' && m.name === srcName && headers)) {
     const st = ALIAS.get(m.name), it = st[st.length - 1];   /* the newest import with this file name (a delete takes it off, so an older one with the same name is found again) */
