@@ -407,13 +407,17 @@ static void qwide(QB*b,uint32_t m){ if(b->wd) return; b->wd=1;   /* a flag of it
   uint64_t g=0; if(b->hn) for(uint32_t i=0;i<m;i++){ uint64_t x=bitsat(b->p,i,b->w); if(x>g)g=x; } b->wnv=g; }
 /* one value of a block as a number, NaN = empty (number mode) */
 static inline double qnum(QB*b,uint32_t i){ if(b->tx==99) return ((const double*)b->p)[i]; uint64_t x=bitsat(b->p,i,b->w); if(b->hn&&x==b->wnv) return 0.0/0.0; int64_t y=b->mn+(int64_t)x; double v=(double)(y<0?-y:y)/P10[b->tx-1]; return y<0?-v:v; }
+/* 8 numbers of w bits (1..25) from p: two groups of 4; each number is moved to its own lane, pushed left so that it starts at bit 7, then back */
+static uint8_t uSh[26][32] __attribute__((aligned(16))); static uint32_t uMu[26][8] __attribute__((aligned(16))); static uint8_t uOk[26];
+static void uPrep(uint32_t w){ for(uint32_t i=0;i<8;i++){ uint32_t g=i&4, bit=i*w, b0=(g*w)>>3, a=(bit>>3)-b0; for(uint32_t k=0;k<4;k++) uSh[w][4*i+k]=(uint8_t)(a+k); uMu[w][i]=1u<<(7-(bit&7)); } uOk[w]=1; }
+/* writes whole groups of 8; may read up to 16 bytes past the block (every block has more bytes behind it: next block, or the padding at the end of a piece) */
+static void unp25(const uint8_t*p,uint32_t w,uint32_t m,uint32_t*v){ if(!uOk[w]) uPrep(w); v128_t s0=wasm_v128_load(uSh[w]),s1=wasm_v128_load(uSh[w]+16),m0=wasm_v128_load(uMu[w]),m1=wasm_v128_load(uMu[w]+4),K=wasm_i32x4_splat((int)((1u<<w)-1)); uint32_t h=w>>1;
+  for(uint32_t i=0;i<m;i+=8,p+=w,v+=8){ v128_t a=wasm_v128_load(p),b=wasm_v128_load(p+h); wasm_v128_store(v,wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(wasm_i8x16_swizzle(a,s0),m0),7),K)); wasm_v128_store(v+4,wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(wasm_i8x16_swizzle(b,s1),m1),7),K)); } }
 static void qunp(QB*b,uint32_t m){ if(b->done) return; if(b->w>32||b->tx){ qerr|=1; b->done=1; b->nv=0; return; } b->done=1; uint32_t w=b->w; uint32_t*v=b->v; const uint8_t*p=b->p;
   if(!w){ for(uint32_t i=0;i<m;i++) v[i]=0; b->nv=b->hn?0:0xffffffffu; return; }
   if(w==8){ for(uint32_t i=0;i<m;i++) v[i]=p[i]; }
   else if(w==16){ const uint16_t*q=(const uint16_t*)p; for(uint32_t i=0;i<m;i++) v[i]=q[i]; }
-  else if(w<=25){ uint32_t mask=(1u<<w)-1,bit=0; uint32_t i=0;
-    /* 4 at a time: bytes of 4 values gathered, shifted by multiply, masked */
-    for(;i<m;i++,bit+=w){ uint32_t x; __builtin_memcpy(&x,p+(bit>>3),4); v[i]=(x>>(bit&7))&mask; } }
+  else if(w<=25) unp25(p,w,m,v);
   else { uint64_t mask=(1ull<<w)-1; uint32_t bit=0; for(uint32_t i=0;i<m;i++,bit+=w){ uint64_t x; __builtin_memcpy(&x,p+(bit>>3),8); v[i]=(uint32_t)((x>>(bit&7))&mask); } }
   if(b->hn){ uint32_t g=0; for(uint32_t i=0;i<m;i++) g=v[i]>g?v[i]:g; b->nv=g; } else b->nv=0xffffffffu; }
 /* rows of this block that pass every filter, into qsel; returns the count (m and qall=1 when the whole block passes) */
@@ -522,6 +526,8 @@ __attribute__((export_name("lTab32"))) uint32_t lTab32(const int64_t*t,uint32_t 
 #define LX1(j) c[b0+(j)]
 #define LX2(j) ((const uint16_t*)c)[b0+(j)]
 #define LX3(j) codeat(c,W,b0+(j))
+/* the same kind of table for word columns: code 0 = none, code i = word i - 1 */
+__attribute__((export_name("lSame"))) void lSame(uint32_t n,uint32_t*tab){ int64_t a=0; __builtin_memcpy((uint8_t*)tab-8,&a,8); tab[0]=0xffffffffu; for(uint32_t i=0;i<n;i++) tab[i+1]=i; }
 __attribute__((export_name("lPackInt32"))) uint32_t lPackInt32(const uint8_t*c,uint32_t W,uint32_t rows,const uint32_t*tab,uint8_t*dst){ uint8_t*d0=dst; int64_t lo; __builtin_memcpy(&lo,(const uint8_t*)tab-8,8); const v128_t no=wasm_i32x4_const_splat(-1),one=wasm_i32x4_const_splat(1);
   for(uint32_t b0=0;b0<rows;b0+=1024){ uint32_t m=rows-b0<1024?rows-b0:1024,i=0,mn=0xffffffffu,mx=0,nn=0; v128_t a=no,z=wasm_i32x4_const_splat(0),k=z; if(W==1){ LG32(LX1) } else if(W==2){ LG32(LX2) } else { LG32(LX3) }
     uint32_t q[4]; wasm_v128_store(q,a); for(int j=0;j<4;j++) if(q[j]<mn)mn=q[j]; wasm_v128_store(q,z); for(int j=0;j<4;j++) if(q[j]>mx)mx=q[j]; wasm_v128_store(q,k); nn+=q[0]+q[1]+q[2]+q[3];
@@ -581,6 +587,13 @@ RX(rcNum) void rcNum(const uint8_t*o,uint32_t scale,uint32_t n,double*d){ QC c={
     qwide(b,m); for(uint32_t i=0;i<m;i++){ uint64_t x=bitsat(b->p,i,b->w); if(b->hn&&x==b->wnv){ d[i]=nan; continue; } d[i]=(double)((int64_t)x+mn)/q; } } }
 RX(rcOffs) void rcOffs(const uint32_t*w,uint32_t*o){ uint32_t n=w[0],a=4+4*n; for(uint32_t i=0;i<n;i++){ o[i]=a; if(w[1+i]!=0xffffffffu) a+=w[1+i]; } }
 RX(rcText) void rcText(const uint32_t*t,uint32_t n,uint32_t*L,uint32_t*O){ uint32_t a=4*n; for(uint32_t i=0;i<n;i++){ L[i]=t[i]; O[i]=a; if(t[i]!=0xffffffffu) a+=t[i]; } }
+/* numbers as the text the page shows (rc.js, shown): the digits, at least dp decimals, zeros in front up to pad. sc = decimals the column is stored with. 0xffffffff = a number this does not cover (more than 15 digits, too small for plain digits, not whole at sc): the caller then takes the slow way */
+RX(rcFmtCap) uint32_t rcFmtCap(const double*d,uint32_t n,uint32_t sc,uint32_t dp,uint32_t pad){ double m=0; for(uint32_t i=0;i<n;i++){ double a=__builtin_fabs(d[i]); if(a>m) m=a; } uint32_t k=1; while(m>=10&&k<20){ m/=10; k++; } if(sc>dp) dp=sc; k+=2+dp; return k<pad+1?pad+1:k; }
+RX(rcFmt) uint32_t rcFmt(const double*d,uint32_t n,uint32_t sc,uint32_t dp,uint32_t pad,uint32_t*L,uint32_t*O,uint8_t*base,uint32_t at){ static const uint64_t T[16]={1,10,100,1000,10000,100000,1000000,10000000,100000000,1000000000ull,10000000000ull,100000000000ull,1000000000000ull,10000000000000ull,100000000000000ull,1000000000000000ull};
+  if(sc>15) return 0xffffffffu; const uint64_t t=T[sc]; const double q=(double)t; uint8_t*w=base+at; uint8_t b[24];
+  for(uint32_t i=0;i<n;i++){ double x=d[i]; if(x!=x){ L[i]=0xffffffffu; O[i]=0; continue; } uint64_t bits; __builtin_memcpy(&bits,&x,8); uint32_t neg=bits>>63; double a=__builtin_fabs(x),y=a*q; if(!(y<1e15)) return 0xffffffffu; uint64_t v=(uint64_t)(y+.5); if((double)v/q!=a) return 0xffffffffu; if(v&&v*1000000<t) return 0xffffffffu;
+    uint64_t ip=sc?v/t:v,fp=sc?v-ip*t:0; uint32_t k=sc; if(!fp) k=0; else while(fp%10==0){ fp/=10; k--; } uint32_t f=k>dp?k:dp,nd=0; do{ b[nd++]='0'+(uint8_t)(ip%10); ip/=10; }while(ip); uint32_t len=nd+(f?f+1:0); uint8_t*s=w; O[i]=(uint32_t)(w-base); if(neg)*w++='-'; for(uint32_t z=len;z<pad;z++)*w++='0'; while(nd)*w++=b[--nd]; if(f){ *w++='.'; for(uint32_t j=k;j--;){ w[j]='0'+(uint8_t)(fp%10); fp/=10; } w+=k; for(uint32_t j=k;j<f;j++)*w++='0'; } L[i]=(uint32_t)(w-s); }
+  return (uint32_t)(w-base); }
 RX(rcWords) void rcWords(const double*d,uint32_t n,const uint32_t*w,const uint32_t*o,uint32_t*L,uint32_t*O){ for(uint32_t i=0;i<n;i++){ if(d[i]!=d[i]){ L[i]=0xffffffffu; O[i]=0; } else { uint32_t c=(uint32_t)d[i]; L[i]=w[1+c]; O[i]=o[c]; } } }
 RX(rcSumL) uint32_t rcSumL(const uint32_t*L,uint32_t n){ uint32_t s=0; for(uint32_t i=0;i<n;i++) if(L[i]!=0xffffffffu) s+=L[i]; return s; }
 typedef struct{ uint32_t t,a,b,c; } RP;
@@ -641,8 +654,8 @@ static void roZip(const uint8_t*src,uint32_t W,uint32_t rows,uint32_t n,uint8_t*
   else if(W==3){ const uint8_t*a=src,*b=a+rows,*c=b+rows; for(;i+16<=n;i+=16){ v128_t x=wasm_v128_load(a+i),y=wasm_v128_load(b+i),z=wasm_v128_load(c+i),p=wasm_i8x16_shuffle(x,y,0,16,1,17,2,18,3,19,4,20,5,21,6,22,7,23),q=wasm_i8x16_shuffle(x,y,8,24,9,25,10,26,11,27,12,28,13,29,14,30,15,31),r=wasm_i8x16_shuffle(p,q,10,11,12,13,14,15,16,17,18,19,20,21,0,0,0,0);
       wasm_v128_store(d+3*i,wasm_i8x16_shuffle(p,z,0,1,16,2,3,17,4,5,18,6,7,19,8,9,20,10)); wasm_v128_store(d+3*i+16,wasm_i8x16_shuffle(r,z,1,21,2,3,22,4,5,23,6,7,24,8,9,25,10,11)); wasm_v128_store(d+3*i+32,wasm_i8x16_shuffle(q,z,26,6,7,27,8,9,28,10,11,29,12,13,30,14,15,31)); } }
   for(;i<n;i++) for(uint32_t k=0;k<W;k++) d[i*W+k]=src[(uint64_t)k*rows+i]; }
-__attribute__((export_name("roUn"))) void roUn(const uint8_t*src,uint32_t W,uint32_t planes,uint32_t rows,const uint16_t*ord,uint32_t gap,uint8_t*dst){
-  for(uint32_t u0=0;u0<rows;u0+=65536){ uint32_t n=rows-u0<65536?rows-u0:65536; const uint16_t*o=ord?ord+u0:0; uint8_t*p=dst+(uint64_t)u0*W+(uint64_t)(u0>>10)*gap; const uint8_t*s=src+(uint64_t)u0*W;
+__attribute__((export_name("roUn"))) void roUn(const uint8_t*src,uint32_t W,uint32_t planes,uint32_t rows,const uint16_t*ord,uint32_t gap,uint8_t*dst,uint32_t from,uint32_t to){
+  for(uint32_t u0=from;u0<to;u0+=65536){ uint32_t n=rows-u0<65536?rows-u0:65536; const uint16_t*o=ord?ord+u0:0; uint8_t*p=dst+(uint64_t)u0*W+(uint64_t)(u0>>10)*gap; const uint8_t*s=src+(uint64_t)u0*W;
     if(planes&&W>1){ roZip(src+u0,W,rows,n,(uint8_t*)roA); s=(const uint8_t*)roA; }
     if(o){ uint8_t*t=gap?(uint8_t*)roB:p;
       if(W==1) for(uint32_t i=0;i<n;i++) t[o[i]]=s[i];
@@ -655,8 +668,8 @@ __attribute__((export_name("roUn"))) void roUn(const uint8_t*src,uint32_t W,uint
 /* roOrd and roUn in one go, for a key that orders one column only: row by row, the next stored cell of that row's key value. No list of places is written */
 #define ROGO(CELL) for(uint32_t r0=0;r0<n;r0+=1024){ uint32_t e=n-r0<1024?n-r0:1024; for(uint32_t i=0;i<e;i++){ uint32_t j=h[KEY(i)]++; CELL; } q+=e*kw+kgap; t+=e*W+gap; }
 #define ROALL { if(W==1) ROGO(t[i]=s[j]) else if(W==2) ROGO(__builtin_memcpy(t+2*i,s+2*j,2)) else if(W==4) ROGO(__builtin_memcpy(t+4*i,s+4*j,4)) else if(W==8) ROGO(__builtin_memcpy(t+8*i,s+8*j,8)) else ROGO(for(uint32_t d=0;d<W;d++) t[i*W+d]=s[j*W+d]) }
-__attribute__((export_name("roOne"))) void roOne(const uint8_t*key,uint32_t kw,uint32_t kgap,const uint8_t*src,uint32_t W,uint32_t planes,uint32_t rows,uint32_t gap,uint8_t*dst){ static uint32_t H[4][256],h2[65536];
-  for(uint32_t u0=0;u0<rows;u0+=65536){ uint32_t n=rows-u0<65536?rows-u0:65536,c=0; const uint8_t*q=key+(uint64_t)u0*kw+(uint64_t)(u0>>10)*kgap,*s=src+(uint64_t)u0*W; uint8_t*t=dst+(uint64_t)u0*W+(uint64_t)(u0>>10)*gap;
+__attribute__((export_name("roOne"))) void roOne(const uint8_t*key,uint32_t kw,uint32_t kgap,const uint8_t*src,uint32_t W,uint32_t planes,uint32_t rows,uint32_t gap,uint8_t*dst,uint32_t from,uint32_t to){ static uint32_t H[4][256],h2[65536];
+  for(uint32_t u0=from;u0<to;u0+=65536){ uint32_t n=rows-u0<65536?rows-u0:65536,c=0; const uint8_t*q=key+(uint64_t)u0*kw+(uint64_t)(u0>>10)*kgap,*s=src+(uint64_t)u0*W; uint8_t*t=dst+(uint64_t)u0*W+(uint64_t)(u0>>10)*gap;
     if(planes&&W>1){ roZip(src+u0,W,rows,n,(uint8_t*)roA); s=(const uint8_t*)roA; }
     if(kw==1){ uint32_t*h=H[0]; __builtin_memset(H,0,sizeof H); const uint8_t*p=q; for(uint32_t r0=0;r0<n;r0+=1024){ uint32_t e=n-r0<1024?n-r0:1024,i=0; for(;i+4<=e;i+=4){ H[0][p[i]]++; H[1][p[i+1]]++; H[2][p[i+2]]++; H[3][p[i+3]]++; } for(;i<e;i++) h[p[i]]++; p+=e+kgap; }
       for(int j=0;j<256;j++){ uint32_t x=H[0][j]+H[1][j]+H[2][j]+H[3][j]; h[j]=c; c+=x; }
@@ -669,6 +682,16 @@ __attribute__((export_name("roOne"))) void roOne(const uint8_t*key,uint32_t kw,u
       ROALL
 #undef KEY
     } } }
+/* the stored places of a few rows, without putting anything back: in its unit a row's cell comes after every smaller key and after the same key on earlier rows */
+static uint32_t roLow(const uint8_t*q,uint32_t W,uint32_t n,uint64_t lim){ uint32_t c=0,i=0;      /* keys below lim among n */
+  if(W==1){ if(lim>255) return n; const v128_t L=wasm_i8x16_splat((int8_t)lim); for(;i+16<=n;i+=16) c+=__builtin_popcount(wasm_i8x16_bitmask(wasm_u8x16_lt(wasm_v128_load(q+i),L))); for(;i<n;i++) c+=q[i]<lim; return c; }
+  if(W==2){ if(lim>65535) return n; const v128_t L=wasm_i16x8_splat((int16_t)lim); for(;i+8<=n;i+=8) c+=__builtin_popcount(wasm_i16x8_bitmask(wasm_u16x8_lt(wasm_v128_load(q+2*i),L))); for(;i<n;i++){ uint16_t x; __builtin_memcpy(&x,q+2*i,2); c+=x<lim; } return c; }
+  for(;i<n;i++){ uint32_t x=0; __builtin_memcpy(&x,q+W*i,W); c+=x<lim; } return c; }
+__attribute__((export_name("roPick"))) void roPick(const uint8_t*key,uint32_t W,uint32_t gap,uint32_t rows,const uint32_t*R,uint32_t k,uint32_t*J){
+  for(uint32_t i=0;i<k;i++){ uint32_t r=R[i],u0=r&~65535u,n=rows-u0<65536?rows-u0:65536,in=r-u0,c=0,v=0; const uint8_t*q=key+(uint64_t)u0*W+(uint64_t)(u0>>10)*gap; __builtin_memcpy(&v,q+(uint64_t)in*W+(uint64_t)(in>>10)*gap,W);
+    for(uint32_t r0=0;r0<n;r0+=1024){ uint32_t e=n-r0<1024?n-r0:1024,b=in<=r0?0:in-r0<e?in-r0:e; c+=roLow(q,W,b,(uint64_t)v+1)+roLow(q+b*W,W,e-b,v); q+=e*W+gap; } J[i]=u0+c; } }
+/* text cells: do the lengths fit the bytes? */
+__attribute__((export_name("roFits"))) uint32_t roFits(const uint32_t*L,uint32_t rows,uint32_t len){ uint64_t s=4ull*rows; if(s>len) return 0; for(uint32_t i=0;i<rows;i++) if(L[i]!=0xffffffffu) s+=L[i]; return s<=len; }
 /* the block heads around such cells: smallest value, bits, "has empty cells" (all ones), then the cells; returns the size */
 __attribute__((export_name("roHead"))) uint32_t roHead(uint8_t*d,uint32_t W,uint32_t rows,int64_t lo,uint32_t hn){ uint8_t*p=d; for(uint32_t r=0;r<rows;r+=1024){ uint32_t m=rows-r<1024?rows-r:1024,any=0; const uint8_t*q=p+16;
     if(hn){ if(W==1){ for(uint32_t i=0;i<m;i++) any|=q[i]==255; } else for(uint32_t i=0;i<m&&!any;i++){ uint32_t k=0; while(k<W&&q[i*W+k]==255) k++; any=k==W; } }
@@ -677,3 +700,54 @@ __attribute__((export_name("roHead"))) uint32_t roHead(uint8_t*d,uint32_t W,uint
 __attribute__((export_name("roText"))) uint32_t roText(const uint8_t*src,uint32_t len,uint32_t rows,const uint16_t*ord,uint32_t*O,uint8_t*dst){ uint32_t*L=(uint32_t*)dst; uint64_t at=4ull*rows; if(at>len) return 0xffffffffu; const uint32_t*sl=(const uint32_t*)src;
   for(uint32_t u0=0;u0<rows;u0+=65536){ uint32_t n=rows-u0<65536?rows-u0:65536; for(uint32_t i=0;i<n;i++){ uint32_t r=u0+ord[u0+i],l=sl[u0+i]; L[r]=l; O[r]=(uint32_t)at; if(l!=0xffffffffu){ at+=l; if(at>len) return 0xffffffffu; } } }
   uint8_t*p=dst+4*rows; for(uint32_t r=0;r<rows;r++){ uint32_t l=L[r]; if(l!=0xffffffffu){ const uint8_t*s=src+O[r]; for(uint32_t k=0;k<l;k++) p[k]=s[k]; p+=l; } } while((p-dst)&3) *p++=0; return (uint32_t)(p-dst); }
+
+/* ---- first page of a sort in one pass: each helper keeps its best K rows. s = the value turned so that small comes first (number mode: the order of the double). Ties keep row order. ---- */
+typedef struct { int64_t s; uint32_t r,z; } QT; static uint32_t tn,tk;
+static inline int tworse(int64_t a,uint32_t x,int64_t b,uint32_t y){ return a>b||(a==b&&x>y); }
+static void tdown(QT*H,int64_t s,uint32_t r){ uint32_t i=0; for(;;){ uint32_t c=2*i+1; if(c>=tn) break; if(c+1<tn&&tworse(H[c+1].s,H[c+1].r,H[c].s,H[c].r)) c++; if(!tworse(H[c].s,H[c].r,s,r)) break; H[i]=H[c]; i=c; } H[i].s=s; H[i].r=r; }
+static inline void tput(QT*H,int64_t s,uint32_t r){ if(tn<tk){ uint32_t i=tn++; while(i&&tworse(s,r,H[(i-1)/2].s,H[(i-1)/2].r)){ H[i]=H[(i-1)/2]; i=(i-1)/2; } H[i].s=s; H[i].r=r; } else if(tworse(H[0].s,H[0].r,s,r)) tdown(H,s,r); }
+__attribute__((export_name("qTopInit"))) void qTopInit(uint32_t k){ tk=k; tn=0; }
+__attribute__((export_name("qTopN"))) uint32_t qTopN(void){ return tn; }
+static inline int64_t dord(double y){ int64_t i; if(y==0) y=0; __builtin_memcpy(&i,&y,8); return i<0?i^0x7fffffffffffffffLL:i; }
+/* returns how many rows pass the filters (all rows when there are none) */
+__attribute__((export_name("qTop"))) uint32_t qTop(QC*C,uint32_t nc,const QF*F,uint32_t nf,uint32_t rows,uint32_t vc,uint32_t desc,uint32_t rowBase,QT*H){ uint32_t n=0;
+  for(uint32_t b0=0;b0<rows;b0+=1024){ uint32_t m=rows-b0<1024?rows-b0:1024; for(uint32_t c=0;c<nc;c++) qhead(&C[c],&qb[c],m); QB*V=&qb[vc]; int64_t f=C[vc].f; uint32_t rb=rowBase+b0;
+    /* a block that cannot hold anything better than the worst row kept is not opened */
+    int dead=0; if(tn==tk&&V->tx!=99){ if(!V->tx&&V->w<63){ int64_t e=desc?-(qtop(V)*f):V->mn*f; dead=tworse(e,rb,H[0].s,H[0].r); } }
+    if(dead&&!nf&&!qmask){ n+=m; qskip++; continue; }
+    uint32_t k=qpassm(F,nf,m,b0); if(qerr) return 0; if(!k) continue; n+=k; if(dead) continue; qopen++;
+    if(V->tx){ if(V->tx!=99) qwide(V,m); for(uint32_t j=0;j<k;j++){ uint32_t i=qall?j:qsel[j]; double y=qnum(V,i); if(y!=y) continue; int64_t s=dord(y); tput(H,desc?-1-s:s,rb+i); } continue; }
+    if(V->w>32){ qwide(V,m); for(uint32_t j=0;j<k;j++){ uint32_t i=qall?j:qsel[j]; uint64_t x=bitsat(V->p,i,V->w); if(V->hn&&x==V->wnv) continue; int64_t y=(V->mn+(int64_t)x)*f; tput(H,desc?-y:y,rb+i); } continue; }
+    qunp(V,m); const uint32_t*v=V->v; uint32_t nv=V->nv,hn=V->hn; int64_t mn=V->mn;
+    if(!qall){ for(uint32_t j=0;j<k;j++){ uint32_t i=qsel[j],x=v[i]; if(hn&&x==nv) continue; int64_t y=(mn+x)*f; tput(H,desc?-y:y,rb+i); } continue; }
+    for(uint32_t i=0;i<m;){ if(tn<tk){ uint32_t x=v[i]; if(!(hn&&x==nv)){ int64_t y=(mn+x)*f; tput(H,desc?-y:y,rb+i); } i++; continue; }
+      /* limit in this block's own numbers: rows at or past it are passed over 4 at a time. Later rows never replace an equal value kept earlier */
+      int64_t w=desc?-H[0].s:H[0].s; int64_t q=fdiv(w,f)-mn; int ex=(w==(q+mn)*f); uint32_t e=i+64<m?i+64:m;
+      if(desc){ /* keep x > w, or equal in an earlier row */ int64_t lim=q; int eq=ex&&rb+i<H[0].r; if(eq) lim--; if(lim<0){ for(;i<e;i++){ uint32_t x=v[i]; if(hn&&x==nv) continue; tput(H,-((mn+x)*f),rb+i); } continue; } if(lim>=0xffffffffLL) break;
+        v128_t L=wasm_i32x4_splat((int)(uint32_t)lim),N=wasm_i32x4_splat((int)nv); for(;i<e;i+=4){ v128_t x=wasm_v128_load(v+i),g=wasm_u32x4_gt(x,L); if(hn) g=wasm_v128_andnot(g,wasm_i32x4_eq(x,N)); uint32_t t=wasm_i32x4_bitmask(g); while(t){ uint32_t z=i+(uint32_t)__builtin_ctz(t); t&=t-1; if(z<m) tput(H,-((mn+v[z])*f),rb+z); } } if(i>m) i=m; }
+      else { int64_t lim=q+(ex?0:1); if(ex&&rb+i<H[0].r) lim++; if(lim<=0) break; if(lim>0xffffffffLL){ for(;i<e;i++){ uint32_t x=v[i]; if(hn&&x==nv) continue; tput(H,(mn+x)*f,rb+i); } continue; }
+        v128_t L=wasm_i32x4_splat((int)(uint32_t)lim),N=wasm_i32x4_splat((int)nv); for(;i<e;i+=4){ v128_t x=wasm_v128_load(v+i),g=wasm_u32x4_lt(x,L); if(hn) g=wasm_v128_andnot(g,wasm_i32x4_eq(x,N)); uint32_t t=wasm_i32x4_bitmask(g); while(t){ uint32_t z=i+(uint32_t)__builtin_ctz(t); t&=t-1; if(z<m) tput(H,(mn+v[z])*f,rb+z); } } if(i>m) i=m; } } }
+  return n; }
+
+/* ---- the cells of some rows, all columns, in one call. P[c] = column data, KS[c] = kind | scale<<8 (| 65536 = the column holds just these n rows, one after another), off[c*n+i] = where row i's block starts (text: where its bytes start behind the lengths).
+   Numbers go to out[c*n+i] (NaN = empty). Text: out holds its length in bytes (-1 = empty), the bytes go one after the other to tx. Returns the room the text needs; when that is over cap, nothing past cap is written. flag: 1 = a letter beyond plain ones, 2 = a cell that starts inside a letter ---- */
+static uint32_t cflag; __attribute__((export_name("qCellsFlag"))) uint32_t qCellsFlag(void){ return cflag; }
+__attribute__((export_name("qCells"))) uint32_t qCells(const uint32_t*P,const uint32_t*KS,const uint32_t*off,uint32_t nc,uint32_t rows,const uint32_t*ids,uint32_t n,double*out,uint8_t*tx,uint32_t cap){ uint32_t at=0; cflag=0;
+  for(uint32_t c=0;c<nc;c++,off+=n,out+=n){ const uint8_t*o=(const uint8_t*)P[c]; uint32_t kind=KS[c]&255,sc=KS[c]>>8&255,own=KS[c]>>16,R=own?n:rows; const uint8_t*lo=0; uint64_t nv=0; int have=0;
+    for(uint32_t i=0;i<n;i++){ uint32_t r=own?i:ids[i],b0=r&~1023u,m=R-b0<1024?R-b0:1024,q=r&1023;
+      if(kind==2){ out[i]=((const double*)o)[r]; continue; }
+      if(kind==3){ const uint32_t*L=(const uint32_t*)o+b0; uint32_t l=L[q]; if(l==0xffffffffu){ out[i]=-1; continue; } const uint8_t*s=o+4*R+off[i]+txsum(L,q); out[i]=l; if(at+l<=cap){ uint32_t any=0; for(uint32_t k=0;k<l;k++){ tx[at+k]=s[k]; any|=s[k]; } if(any&128){ cflag|=1; if((s[0]&0xc0)==0x80) cflag|=2; } } at+=l; continue; }
+      const uint8_t*b=o+off[i]; uint32_t w=b[8]; uint64_t x=bitsat(b+16,q,w); if(b[9]){ if(b!=lo){ lo=b; have=0; } if(!have){ have=1; nv=0; if(w&&w<=25){ static uint32_t t[1024+8]; unp25(b+16,w,m,t); uint32_t g=0; for(uint32_t k=0;k<m;k++) g=t[k]>g?t[k]:g; nv=g; } else for(uint32_t k=0;k<m;k++){ uint64_t y=bitsat(b+16,k,w); if(y>nv) nv=y; } } if(x==nv){ out[i]=0.0/0.0; continue; } }
+      double v=(double)(*(const int64_t*)b+(int64_t)x); out[i]=sc?v/P10[sc]:v; } }
+  return at; }
+
+/* ---- a whole column as plain numbers (NaN = empty) or, for word columns, as word numbers ---- */
+__attribute__((export_name("qColF64"))) void qColF64(const uint8_t*o,uint32_t kind,uint32_t scale,uint32_t rows,double*d){ if(kind==2){ memcpy(d,o,8ul*rows); return; } double p=P10[scale]; QC C={o,0,1}; QB*b=&qb[0];
+  for(uint32_t b0=0;b0<rows;b0+=1024,d+=1024){ uint32_t m=rows-b0<1024?rows-b0:1024; qhead(&C,b,m); if(b->w>32){ qwide(b,m); for(uint32_t i=0;i<m;i++){ uint64_t x=bitsat(b->p,i,b->w); d[i]=b->hn&&x==b->wnv?0.0/0.0:(double)(b->mn+(int64_t)x)/p; } continue; }
+    if(!b->w){ double y=b->hn?0.0/0.0:(double)b->mn/p; for(uint32_t i=0;i<m;i++) d[i]=y; continue; }
+    b->tx=0; qunp(b,m); const uint32_t*v=b->v; uint32_t nv=b->nv,hn=b->hn; int64_t mn=b->mn; int64_t top=qtop(b);
+    if(mn>-9007199254740992LL&&top<9007199254740992LL){ v128_t M=wasm_f64x2_splat((double)mn),S=wasm_f64x2_splat(p),N=wasm_i32x4_splat((int)nv),Q=wasm_f64x2_splat(0.0/0.0); int dv=scale!=0; uint32_t i=0; for(;i+2<=m;i+=2){ v128_t x=wasm_v128_load64_zero(v+i),y=wasm_f64x2_add(wasm_f64x2_convert_low_u32x4(x),M); if(dv) y=wasm_f64x2_div(y,S); if(hn) y=wasm_v128_bitselect(Q,y,wasm_i64x2_extend_low_i32x4(wasm_i32x4_eq(x,N))); wasm_v128_store(d+i,y); } for(;i<m;i++) d[i]=hn&&v[i]==nv?0.0/0.0:((double)v[i]+(double)mn)/p; }
+    else for(uint32_t i=0;i<m;i++) d[i]=hn&&v[i]==nv?0.0/0.0:(double)(mn+(int64_t)v[i])/p; } }
+__attribute__((export_name("qColU32"))) uint32_t qColU32(const uint8_t*o,uint32_t rows,uint32_t*d){ QC C={o,0,1}; QB*b=&qb[0]; for(uint32_t b0=0;b0<rows;b0+=1024,d+=1024){ uint32_t m=rows-b0<1024?rows-b0:1024; qhead(&C,b,m); if(b->w>32) return 1; b->tx=0; qunp(b,m); const uint32_t*v=b->v; uint32_t nv=b->nv,hn=b->hn,mn=(uint32_t)b->mn; if(hn) for(uint32_t i=0;i<m;i++) d[i]=v[i]==nv?0xffffffffu:v[i]+mn; else for(uint32_t i=0;i<m;i++) d[i]=v[i]+mn; } return 0; }
+/* text lengths in letters as JavaScript counts them (for one text cut into cells). Returns 1 when a cell starts inside a letter */
+__attribute__((export_name("qLen16"))) uint32_t qLen16(const uint32_t*L,uint32_t rows,const uint8_t*p,uint32_t*d){ uint32_t bad=0; for(uint32_t i=0;i<rows;i++){ uint32_t l=L[i]; if(l==0xffffffffu){ d[i]=l; continue; } uint32_t n=0,k=0; if(l&&(p[0]&0xc0)==0x80) bad=1; for(;k+16<=l;k+=16){ v128_t x=wasm_v128_load(p+k); if(!wasm_v128_any_true(wasm_v128_and(x,wasm_i8x16_splat(-128)))) n+=16; else n+=16-(uint32_t)__builtin_popcount(wasm_i8x16_bitmask(wasm_i8x16_lt(x,wasm_i8x16_splat(-64))))+(uint32_t)__builtin_popcount(wasm_i8x16_bitmask(wasm_u8x16_ge(x,wasm_i8x16_splat((char)0xf0)))); } for(;k<l;k++) n+=((p[k]&0xc0)!=0x80)+(p[k]>=0xf0); d[i]=n; p+=l; } return bad; }
