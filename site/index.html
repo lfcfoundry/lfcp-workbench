@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7uCPPpGPh46DRQWj2fbx2swbo+VTRTYSdnO6k0tS720=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UuZzvmKxjVAaWRzX9TAD8DrRlV6+FKoFd3QEjLmpFm0=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench (import)</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -34,7 +34,7 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}th,td{border-bottom:1p
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.24.0116</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.24.0332</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -7344,7 +7344,7 @@ return __M;
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0116 */
+/* build 2026.12.24.0332 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -7419,11 +7419,22 @@ let dateHurry = false;   // an op waits for a date column: the column being made
 // Maps keyed by names from the user's file have no prototype: a column called "constructor", "toString" or "__proto__" is an ordinary entry.
 const byName = () => Object.create(null);
 delete Object.prototype.__proto__;   // in this worker "__proto__" is then an ordinary name in plain objects too (lfc-pack's row objects)
+// A Save reads the open view over many turns, so a step that changes the view waits for it (and a Save waits for a step still running).
+let saving = 0, moving = null; const held = [];
+const CHANGES = new Set(['query', 'derive', 'open', 'import', 'delete']), READS = new Set(['export', 'groupby', 'exportSummary', 'exportLfcp']);
+const move = (p) => { const r = Promise.resolve(p).catch(() => {}); moving = moving ? Promise.all([moving, r]) : r; };
+async function saveTurn(m) {
+  saving++;
+  try { await moving; const w = dateGate && view && dateNeeds(m); if (w) { m.__d = performance.now(); await w; m.__d2 = performance.now(); } await exportLfcp(m); }
+  finally { if (!--saving) while (held.length && !saving) self.onmessage({ data: held.shift() }); }
+}
 self.onmessage = async (e) => {
   if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
   const m = e.data || {}; if (m.filters) m.filters = Object.assign(byName(), m.filters); if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
-  if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
+  if (saving && !m.dry && (CHANGES.has(m.type) || (held.length && READS.has(m.type)))) { held.push(m); return; }
+  if (m.type === 'cancel' && held.some((h) => h.id === m.id)) { held.splice(held.findIndex((h) => h.id === m.id), 1); send('cancelled', m.id, {}); }
+  else if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
   else if (m.type === 'attachPort') { /* handled above */ }
   else if (m.type === 'parseJob') parseJob(m);
@@ -7446,13 +7457,14 @@ self.onmessage = async (e) => {
   else if (m.type === 'verify') verify(m);
   else if (m.type === 'gen') genBig(m);
   else if (m.type === 'genclean') store.remove('scratch-big.csv').then(() => send('cleaned', m.id, {}));
+  else if (m.type === 'exportLfcp' && !m.dry && !(view && view.preview)) saveTurn(m);
   else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
   else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
-  else if (m.type === 'open') openView(m);
-  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; }); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
+  else if (m.type === 'open') move(openView(m));
+  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; move(queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; })); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'page') pageView(m);
   else if (m.type === 'export') exportView(m);
-  else if (m.type === 'derive') deriveColumn(m);
+  else if (m.type === 'derive') move(deriveColumn(m));
   else if (m.type === 'groupby') groupView(m);
   else if (m.type === 'exportSummary') exportSummary(m);
   else if (m.type === 'exportLfcp') exportLfcp(m);
@@ -9944,6 +9956,7 @@ async function importOnce(m) {
         await colFlush(); if (plen) await dispatch(take(plen));
         while ((emit < seq || done.size) && !failed) await new Promise((r) => { wake = r; });
         await wchain; if (failed) throw failed;
+        while (lendTo && !failed) await new Promise((r) => setTimeout(r, 4));   /* a Save that borrowed these workers gives them back first: taking them away left it waiting for good */
         self.__lend = null; keepWorkers(ws, t.wide, file.size > KEEP_MAX);
       };
       var packWorkersToStop = ws;
@@ -26819,6 +26832,8 @@ async function readTable(b) {
 // Plain decimals of up to 15 digits ("5.00", "-0.5") also become numbers: every such value is the double nearest to its text, so only trailing zeros of the spelling are not kept (older Workbench builds stored decimal columns as text).
 const PLAIN = /^-?\d+(\.\d+)?$/;
 function numsOf(a) { const o = new Float64Array(a.length); for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') { o[i] = NaN; continue; } if (typeof x === 'number') { o[i] = x; continue; } const v = Number(x); if (String(v) !== x && !(PLAIN.test(x) && x.replace(/[-.]/g, '').replace(/^0+(?=\d)/, '').length <= 15)) return a; o[i] = v; } return o; }
+// lfc-pack picks a plain list's kind from its first value: a list mixing numbers, text and true/false (JSON imports) is written as text, or values would be lost or changed.
+function oneKind(a) { let t = ''; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null) continue; const k = typeof x; if (!t) t = k; else if (k !== t) return a.map((y) => (y == null ? y : String(y))); } return a; }
 let warmed = null;
 self.onmessage = async (e) => {
   const m = e.data || {};
@@ -26841,6 +26856,7 @@ self.onmessage = async (e) => {
         if (ArrayBuffer.isView(v) && !(v instanceof Float64Array)) v = Float64Array.from(v);
         if (sc && v instanceof Float64Array) { const o = new Float64Array(v.length); for (let i = 0; i < v.length; i++) o[i] = v[i] / sc; v = o; }
         else if (Array.isArray(v) && num.has(k)) v = numsOf(v);
+        if (Array.isArray(v)) v = oneKind(v);
         out[k] = v;
       }
       // Firefox: pack on this thread. Background workers started from this worker can freeze there, and then the Save never ends (Dec 23, 2026: phone user agent, 1.5 million rows, 3 of 6). Same bytes.
@@ -27826,7 +27842,8 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
-  const call = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list' && msg.type !== 'ping') p.then(schedulePre, schedulePre); return p; };
+  let sending = null;   // from a Save tap until the Save has reached the worker: a step that changes the view waits, so the Save holds the rows that were on screen
+  const call = (msg) => { if (sending && VIEWMSG.has(msg.type)) return sending.then(() => call(msg)); if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list' && msg.type !== 'ping') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -28033,9 +28050,14 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
     });
   }
   async function saveLfcpRun(download) {
-    const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
-    const ready = download && pre && pre.g === viewSig() ? pre : null;
-    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
+    const w = settled(); if (w) await w; status('Saving LFCP…');
+    let sent, ready, asked; const gate = sending = new Promise((res) => { sent = res; });
+    try {
+      if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
+      ready = download && pre && pre.g === viewSig() ? pre : null;
+      asked = call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null });
+    } finally { if (sending === gate) sending = null; sent(); }
+    const r = await asked; if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0;
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
@@ -28350,7 +28372,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0116 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0332 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

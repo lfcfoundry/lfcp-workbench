@@ -5,6 +5,10 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
 ## December 24
+
+- 2026.12.24.0227: Public page: a filter or sort made while Save is running now waits for the Save, so the saved file always holds the rows you saved.
+- Live app (2026.12.24.0204): Save from JSON data no longer loses or changes values in a column that mixes numbers, text and true/false (text could come out empty, "00012" as 12).
+- Live app (2026.12.24.0142): in Chromium, a Save tapped while a just-opened file is still being stored now finishes (it could wait forever).
 - Live app (2026.12.24.0116): Summarize by a decimal column shows the group values with their decimal point again (304.75 was shown as 30475), also in the saved summary and the first-look chart.
 - Live app (2026.12.24.0051): a Save that is just finishing can no longer be deleted when the list of saved tables refreshes.
 - Live app (2026.12.24.0024): in Firefox, imports and Saves no longer get stuck when a background helper fails to start, and Save of a large table is faster (above about 500,000 rows).
