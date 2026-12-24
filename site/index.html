@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cnLT1DwCymH+5M25KoVDbzYVeN7B7uOBhOISLcueQvU=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RH33ZP9kJqPdUzoB6ikDara4omSfU/o8DSvJcY94BHM=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench (import)</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -34,7 +34,7 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}th,td{border-bottom:1p
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.23.1915</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.23.1939</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -7344,7 +7344,7 @@ return __M;
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.1915 */
+/* build 2026.12.23.1939 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -27830,8 +27830,11 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
   const table = (rows, keys) => rows.length ? '<div class="wrap"><table><thead><tr>' + keys.map((k) => '<th>' + esc(k) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + keys.map((k) => '<td title="' + esc(r[k]) + '">' + esc(r[k]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p>No rows.</p>';
 
+  // Nothing waits forever without saying so: while any call is unanswered the engine is asked every 5 s whether it is alive; after 45 s of silence the page says it stopped (Firefox can freeze the engine outright; only a reload brings it back).
+  let quiet = 0;
+  setInterval(() => { if (!waiters.size) { quiet = 0; return; } if (++quiet > 9) status('The browser stopped responding to this page, so this did not finish. Reload the page and try again. Tables already saved in this browser are kept.', true); worker.postMessage({ type: 'ping' }); }, 5000);
   worker.onmessage = (e) => {
-    const m = e.data || {};
+    const m = e.data || {}; quiet = 0;
     if (m.type === 'progress') { $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice') { encNote = m.text || ''; if (m.widths) fwGuess = m.widths; return; }
@@ -28337,7 +28340,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1915 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1939 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

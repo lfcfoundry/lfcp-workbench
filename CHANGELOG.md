@@ -5,6 +5,7 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
 ## December 23
+- Live app (2026.12.23.1939): if the browser ever stops answering during an import or anything else, the page now says so instead of waiting forever.
 - Live app (2026.12.23.1915): a Save in Firefox no longer freezes partway; if the browser ever stops answering during a Save, the page now says so.
 - Live app (2026.12.23.1846): two tabs that finish imports at the same moment no longer drop saved tables from the list.
 - Live app (2026.12.23.1816): tables with a date-time before 1970 can now be saved as LFCP (before, Save showed an error).
