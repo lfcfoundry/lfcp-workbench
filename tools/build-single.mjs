@@ -63,7 +63,9 @@ const PRE = `self.__ONE=1;self.__wasm=(n)=>Promise.resolve(new Response(Uint8Arr
 const PORT = `{let port=null;const pm=self.postMessage.bind(self);self.postMessage=(m,t)=>port?port.postMessage(m,t):pm(m,t);self.addEventListener('message',(e)=>{if(!port&&e.data&&e.data.t==='__rbport'){e.stopImmediatePropagation();port=e.ports[0];port.onmessage=(x)=>self.onmessage&&self.onmessage(x);}});}`;
 const appSrc = ['find-ui.js', 'why-ui.js', 'look-ui.js'].filter((n) => have('app/' + n)).map((n) => safe(rd('app/' + n)) + '\n;\n').join('') + safe(inline(rd('app/app.js'), 'app'));
 const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nreturn __M;\n})()');
-const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
+// lfc-pack 1.4.1 keeps some maps keyed by column names in plain objects, where a column called "constructor" or "toString" already "exists": they are made without a prototype here (the vendored file stays as released).
+const openMaps = (lib) => lib.replace(/(?<![\w.])(seen|cols|out|o|r|at|row|obj|m|map|idx|types|byKey|keyset|present)( = |=)\{\}(?=[,;])/g, '$1$2Object.create(null)');
+const lfc = openMaps(rd('vendor/lfcp/1.4.1/lfc-pack-format1.js'));
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + safe(rd('rb/find.js')) + '\n;\n' + safe(rd('rb/findold.js')) + '\n;\n' + worker;
 for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
