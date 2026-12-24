@@ -3,6 +3,7 @@
 importScripts('../vendor/lfcp/2.0.0/lfc-pack.js'); //@@IMPORT_LFC3@@
 /* Chromium (Chrome, Edge) lets one tab hold about 124 WebAssembly memories, and every helper takes 7 to 10 of them. When none was left, lfc-pack's reading helpers failed to start and never answered, so a whole-table Save of
    the taxi file never ended (Dec 23). There: at most 3 packing helpers, and format 1 bytes are read on this thread; rb/worker.js keeps room for these (F3MEM). */
+let WKFIRST = /AppleWebKit\//.test((self.navigator || {}).userAgent || '') && !/Chrome\/|Chromium\//.test(self.navigator.userAgent);   /* WebKit: the first Save, if small, is read on this thread: starting the reading helpers cost more than they saved */
 const V8F3 = /Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || ''), F3W = Math.max(1, Math.min(3, ((self.navigator || {}).hardwareConcurrency || 4) - 1));
 let ready = null; const init = () => ready || (ready = LfcPack.init());
 const enc = new TextEncoder();
@@ -58,7 +59,8 @@ self.onmessage = async (e) => {
       self.postMessage({ id: m.id, ok: true, parts: x.parts, rows: x.rows, columns: names.length, note, ms: Math.round(performance.now() - t0) }, x.parts.map((p) => p.buffer));
     } else if (m.type === 'save') {   // the Workbench's own Save (format 1 bytes, as kept in this browser) -> a format 3 file for the download
       const t0 = performance.now(), b = new Uint8Array(await m.blob.arrayBuffer());
-      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN', workers: V8F3 || m.alone ? -1 : undefined }), out = {}, t1 = performance.now();
+      const solo = V8F3 || m.alone || (WKFIRST && b.length < 6291456); WKFIRST = false;
+      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN', workers: solo ? -1 : undefined }), out = {}, t1 = performance.now();
       const num = new Set((m.cols || []).filter((c) => c.type === 'number' || c.type === 'integer').map((c) => c.name));
       const dec = new Map((m.cols || []).filter((c) => c.decimals > 0).map((c) => [c.name, Math.pow(10, c.decimals)]));
       const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => k in cols) : Object.keys(cols);
