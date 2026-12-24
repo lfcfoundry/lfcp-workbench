@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0024 */
+/* build 2026.12.24.0051 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -30,7 +30,7 @@ const opfsStore = {
   async remove(name) { try { await (await this.dir()).removeEntry(name); } catch {} },
   async catalog(edit) { try { return JSON.parse(await (await (await (await this.dir()).getFileHandle(CATALOG)).getFile()).text()); } catch (e) { if (edit && e && e.name !== 'NotFoundError' && e.name !== 'SyntaxError') throw e; return []; } },   // edit: a list that is there but could not be read is never replaced by an empty one
   async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const b = new TextEncoder().encode(JSON.stringify(list)); a.truncate(0); a.write(b, { at: 0 }); a.flush(); } finally { a.close(); } return; } } const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
-  async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n) && !(nextSave && nextSave.name === n)) { const size = (await h.getFile()).size; if (size) out.push({ name: n, bytes: size }); else d.removeEntry(n).catch(() => {}); } return out; },   // an empty file is a Save file made ready ahead (prepSave) that no Save used: removed, not listed
+  async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n) && !(nextSave && nextSave.name === n)) { const f = await h.getFile(); if (f.size) out.push({ name: n, bytes: f.size }); else if (Date.now() - f.lastModified > 864e5) d.removeEntry(n).catch(() => {}); } return out; },   // an empty file is not listed; it is removed only after a day: a younger one can be a Save still being written (here or in another tab)
 };
 const memStore = {
   async create(name) { const parts = []; return { write: async (p) => { parts.push(p.slice()); }, close: async () => { MEM.files.set(name, new Blob(parts)); }, abort: async () => {} }; },

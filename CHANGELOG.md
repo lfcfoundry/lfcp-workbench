@@ -5,6 +5,7 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
 ## December 24
+- Live app (2026.12.24.0051): a Save that is just finishing can no longer be deleted when the list of saved tables refreshes.
 - Live app (2026.12.24.0024): in Firefox, imports and Saves no longer get stuck when a background helper fails to start, and Save of a large table is faster (above about 500,000 rows).
 
 ## December 23
