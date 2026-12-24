@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1833 */
+/* build 2026.12.24.1842 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -24,8 +24,8 @@ let catQ = Promise.resolve();
 // A full browser storage, in plain words. The browsers name it differently (QuotaExceededError, "No space available for this operation").
 const isFull = (e) => !!e && (e.name === 'QuotaExceededError' || /quota|no space (available|left)/i.test(String(e.message || e)));
 const plain = (e) => (isFull(e) ? 'This browser has no storage left for the Workbench. Delete saved tables you no longer need, then try again.' : String(e && e.message || e));
-// All of p, or an error: a handle may write only a part when storage runs out, and the rest of the file would then sit in the wrong place.
-const putAt = (a, p, at) => { const n = a.write(p, { at }); if (n < p.byteLength) throw new DOMException('No space available for this operation', 'QuotaExceededError'); return n; };
+// All of p, or an error. When storage runs out a handle may write only a part, and Chromium 156 then answers a number that is too BIG (4294967288, minus 8), so anything but the exact size is a failure.
+const putAt = (a, p, at) => { const n = a.write(p, { at }); if (n !== p.byteLength) throw new DOMException('No space available for this operation', 'QuotaExceededError'); return n; };
 const oneTab = (job) => OPFS && navigator.locks ? navigator.locks.request('lfcp-library-list', job) : job();   // one tab at a time changes the list
 const catEdit = (fn, also) => { const p = catQ.then(() => oneTab(async () => { const [cat, x] = await Promise.all([store.catalog(true), also ? also() : null]); const out = fn(cat, x); if (out) await store.setCatalog(out); return x; })); catQ = p.catch(() => {}); return p; };
 const opfsStore = {
@@ -34,7 +34,7 @@ const opfsStore = {
   async file(name) { return (await (await this.dir()).getFileHandle(name)).getFile(); },
   async remove(name) { try { await (await this.dir()).removeEntry(name); } catch {} },
   async catalog(edit) { try { return JSON.parse(await (await (await (await this.dir()).getFileHandle(CATALOG)).getFile()).text()); } catch (e) { if (edit && e && e.name !== 'NotFoundError' && e.name !== 'SyntaxError') throw e; return []; } },   // edit: a list that is there but could not be read is never replaced by an empty one
-  async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const j = new TextEncoder().encode(JSON.stringify(list)), b = new Uint8Array(Math.max(j.length, a.getSize())).fill(32); b.set(j); putAt(a, b, 0); a.truncate(j.length); a.flush(); } finally { a.close(); } return; } }   /* written over the old list in one go (spaces fill the rest), cut after: emptied first, a full storage or a tab closed in between lost the whole list */ const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
+  async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const j = new TextEncoder().encode(JSON.stringify(list)), was = new Uint8Array(a.getSize()), b = new Uint8Array(Math.max(j.length, was.length)).fill(32); a.read(was, { at: 0 }); b.set(j); try { putAt(a, b, 0); } catch (e) { a.write(was, { at: 0 }); a.truncate(was.length); a.flush(); throw e; } a.truncate(j.length); a.flush(); } finally { a.close(); } return; } }   /* written over the old list in one go (spaces fill the rest), cut after; if they do not all fit, the old list goes back: emptied first, a full storage or a tab closed in between lost the whole list */ const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
   async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n) && !(nextSave && nextSave.name === n)) { const f = await h.getFile(); if (f.size) out.push({ name: n, bytes: f.size, at: f.lastModified }); else if (Date.now() - f.lastModified > 864e5) d.removeEntry(n).catch(() => {}); } return out; },   // an empty file is not listed; it is removed only after a day: a younger one can be a Save still being written (here or in another tab)
 };
 const memStore = {
