@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1706 */
+/* build 2026.12.24.1809 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -145,6 +145,7 @@ function makeFast(headers, plan, trackers, delimiter) {
       const k = b.indexOf(10, i); if (k < 0 || k >= lim) break;
       let e = k; if (e > i && b[e - 1] === 13) e--;
       let ok = e > i, col = 0, p = i; fs[0] = i;
+      if (n === 1 && e - i === 2 && b[i] === 34 && b[i + 1] === 34) fs[0] = p = e;   // one column, the line is "" (an empty row, see keepBlankRows): an empty cell, read here instead of handed back
       if (ok) for (; p < e; p++) { const c = b[p]; if (c === D) { fe[col] = p; if (++col >= n) { ok = false; break; } fs[col] = p + 1; } else if (c === 34 || c === 92 || c < 32 || c > 126) { ok = false; break; } }
       if (!ok || col !== n - 1) { if (++F.miss >= 64) F.off = true; break; }
       F.miss = 0; fe[n - 1] = e;
@@ -1154,6 +1155,7 @@ async function fixedWidthStage(m) {
   else {
     if (m.delimiter && m.delimiter !== 'auto' && !forced) return null;
     const ls = sample.split(/\r?\n/); ls.pop(); const probe = ls.filter((l) => l.trim()).slice(0, 12);
+    if (!forced && probe.length && !/\S\s+\S/.test(probe[0])) return null;   // the first line is one word: a table with one column ("name 12" in every row is text, not two columns)
     if (!forced) { await loadCore(); if (core.spaceDelimited(sample)) return null; }   // single-space separated fields with the same count on every line are a delimited file, not fixed-width
     if (probe.length < 5) { if (forced) throw new Error('Could not find fixed-width columns in this file. Type the column widths, such as 5,12,10,9.'); return null; }
     if (!forced) for (const d of [',', '\t', ';', '|']) { let tot = 0; for (const l of probe) { let q = false, k = 1; for (const c of l) { if (c === '"') q = !q; else if (c === d && !q) k++; } tot += k; } if (tot / probe.length >= 1.5) return null; }
@@ -2158,21 +2160,63 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
 let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
+// whether any line end is followed by another line end (a tight loop of its own, so a one-column file without empty lines pays very little)
+function hasEmptyLine(b, prev) {   // two line ends side by side: one of them sits on an even step, so only every second byte is looked at
+  const pair = (a, c) => (c === 10 || c === 13) && (a === 10 || (a === 13 && c === 13));
+  if (b.length && pair(prev, b[0])) return true;
+  for (let i = 1; i < b.length; i += 2) { const c = b[i]; if (c <= 13 && (pair(b[i - 1], c) || (i + 1 < b.length && pair(c, b[i + 1])))) return true; }
+  return false;
+}
+// A table with only one column: an empty value is an empty line, and the reader skips empty lines, so the row was lost without a word (SQLite NULLs, dBase and Stata
+// blanks, blank CSV lines). Each empty line after the header is written as "" first. Only one-column files are read through; blank lines inside quotes stay as they are.
+async function keepBlankRows(file, delim) {
+  await loadCore();
+  const head = new TextDecoder().decode(new Uint8Array(await file.slice(0, 65536).arrayBuffer())).replace(/^\uFEFF/, '');
+  const d = delim && delim !== 'auto' ? delim : core.detectDelimiter(head);
+  const one = (l) => { let q = false; for (const c of l) { if (c === '"') q = !q; else if (c === d && !q) return false; } return true; };
+  const lines = head.split(/\r\n|\n|\r/).filter(Boolean).slice(0, 50);
+  if (d === ' ' || !lines.length || !lines.every(one)) return null;
+  // each chunk that holds empty lines is copied once into a buffer with room for the added quotes (a slice and a Blob part per empty line made this 4 to 9 times slower)
+  { const look = file.stream().getReader(); let prev = 0, any = false;
+    while (!any) { const { done, value: b } = await look.read(); if (done) break; any = hasEmptyLine(b, prev); prev = b.length ? b[b.length - 1] : prev; }
+    if (!any) return null;
+    look.cancel().catch(() => {}); }
+  const parts = []; let n = 0, start = true, quoted = false, closed = false, seen = false, cr = false;
+  const rd = file.stream().getReader();
+  for (;;) {
+    const { done, value: b } = await rd.read(); if (done) break;
+    let from = 0, out = null, o = 0;
+    for (let i = 0; i < b.length; i++) {
+      const c = b[i];
+      if (cr) { cr = false; if (c === 10) continue; }
+      if (quoted) { if (c === 34) { quoted = false; closed = true; } continue; }
+      if (c === 34 && (start || closed)) { quoted = true; start = closed = false; continue; }
+      closed = false;
+      if (c !== 10 && c !== 13) { start = false; continue; }
+      if (!start) seen = true;
+      else if (seen) { if (!out) out = new Uint8Array(b.length * 3); out.set(b.subarray(from, i), o); o += i - from; out[o++] = 34; out[o++] = 34; from = i; n++; }
+      start = true; cr = c === 13;
+    }
+    if (out) { out.set(b.subarray(from), o); o += b.length - from; parts.push(new Blob([out.subarray(0, o)])); } else parts.push(new Blob([b]));
+  }
+  if (!n) return null;
+  return { file: new File(parts, String(file.name), { type: 'text/csv' }), n };
+}
 async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
   try {
     for (let hop = 0; hop < 2 && m.file; hop++) {   // a .zip or .gz is unpacked first (a .gz inside a .zip too); an unpack error is reported, not imported as text
-      if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
-      else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
+      if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
+      else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
       else if (isZip(m.file)) { const z = (!m.noStreamZip && await lazyZipFile(m.file, m.zipEntry)) || await unzipFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: z.file }); send('notice', m.id, { text: 'Opened ' + z.picked + ' from the zip file' + (z.entries.length > 1 ? ' (' + z.entries.length + ' files inside).' : '.') }); }
       else if (isGz(m.file)) { m = Object.assign({}, m, { file: await gunzipFile(m.file) }); send('notice', m.id, { text: 'This file was gzip-compressed, so it was unpacked first.' }); }
-      else if (await isArrowFile(m.file)) { const ap = m.noArrow || isFirefox ? null : await arrowPlan(m.file);   /* Firefox: reading Arrow columns directly could hang while the copy was stored (about 1 import in 5); the conversion to CSV does not */ if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
-      else if (await isDbfFile(m.file)) { const x = await dbfToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the dBase file' + (x.deleted ? ' (' + x.deleted.toLocaleString('en-US') + ' deleted rows skipped)' : '') + '.' + (x.left.length ? ' Left out (they cannot be read): ' + x.left.slice(0, 5).join(', ') + (x.left.length > 5 ? ', and ' + (x.left.length - 5) + ' more' : '') + '.' : '') }); break; }
-      else if (await isDtaFile(m.file)) { const x = await dtaToCsvFile(m.file); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Stata file' + (x.labels ? '; value labels are shown as text' : '') + (x.dates ? '; date columns are shown as dates' : '') + '.' }); break; }
-      else if (await xlsOpen(m.file)) { const x = await xlsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel 97-2003 workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); break; }
-      else if (await isSqliteFile(m.file)) { const x = await sqliteToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read table "' + x.table + '" from the SQLite database' + (x.tables > 1 ? ' (' + x.tables + ' tables).' : '.') + (x.blobs ? ' ' + x.blobs + ' binary (BLOB) cells were left empty.' : '') + (x.wal ? ' The database uses write-ahead logging, so changes still in its -wal file are not included.' : '') }); break; }
+      else if (await isArrowFile(m.file)) { const ap = m.noArrow || isFirefox ? null : await arrowPlan(m.file);   /* Firefox: reading Arrow columns directly could hang while the copy was stored (about 1 import in 5); the conversion to CSV does not */ if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
+      else if (await isDbfFile(m.file)) { const x = await dbfToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the dBase file' + (x.deleted ? ' (' + x.deleted.toLocaleString('en-US') + ' deleted rows skipped)' : '') + '.' + (x.left.length ? ' Left out (they cannot be read): ' + x.left.slice(0, 5).join(', ') + (x.left.length > 5 ? ', and ' + (x.left.length - 5) + ' more' : '') + '.' : '') }); break; }
+      else if (await isDtaFile(m.file)) { const x = await dtaToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Stata file' + (x.labels ? '; value labels are shown as text' : '') + (x.dates ? '; date columns are shown as dates' : '') + '.' }); break; }
+      else if (await xlsOpen(m.file)) { const x = await xlsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel 97-2003 workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); break; }
+      else if (await isSqliteFile(m.file)) { const x = await sqliteToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read table "' + x.table + '" from the SQLite database' + (x.tables > 1 ? ' (' + x.tables + ' tables).' : '.') + (x.blobs ? ' ' + x.blobs + ' binary (BLOB) cells were left empty.' : '') + (x.wal ? ' The database uses write-ahead logging, so changes still in its -wal file are not included.' : '') }); break; }
       else break;
     }
   } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
@@ -2183,6 +2227,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
   try { const xm = await xmlStage(m); if (xm) { m = Object.assign({}, m, { file: xm.file, delimiter: ',' }); send('notice', m.id, { text: xm.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file, cutRows: gj.cut }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const fx = await fixedWidthStage(m); if (fx) { m = Object.assign({}, m, { file: fx.file, delimiter: ',' }); send('notice', m.id, { text: fx.text, widths: fx.widths || undefined }); } else if (m.delimiter === 'fixed') m = Object.assign({}, m, { delimiter: 'auto' }); } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
+  if (m.file && !m.widths && !isNdjson(m.file)) try { const k = await keepBlankRows(m.file, m.delimiter); if (k) { m = Object.assign({}, m, { file: k.file }); send('notice', m.id, { text: k.n.toLocaleString('en-US') + (k.n === 1 ? ' empty line was kept as an empty row.' : ' empty lines were kept as empty rows.') }); } } catch { /* the normal import reports any real problem */ }
   return importFile(m);
 }
 // Files the Workbench cannot read, spotted by their first bytes (so they are refused with a plain message instead of being read as text).

@@ -26,7 +26,7 @@ async function open(file) {
   const put = (b) => { const p = X.in_ptr(b.length); if (!p) throw fallback(128); new Uint8Array(X.memory.buffer, p, b.length).set(b); };
   X.reset(1, arr); const L = first.subarray(0, Math.min(first.length, LEARN)); put(L); let e = X.run(L.length, L.length === first.length && first.length < PIECE ? 1 : 0, 0); if (e & ~(64)) throw fallback(e);
   if (!gz && file.size > LEARN * 2) for (const at of [0.25, 0.5, 0.75, 1]) { const s = Math.max(LEARN, Math.floor(file.size * at) - WIN); X.reset(1, arr); const w = new Uint8Array(await file.slice(s, s + WIN).arrayBuffer()); put(w); e = X.learn_at(w.length); if (e & (1 | 2 | 32 | 128)) throw fallback(e); }
-  const nc = X.ncols(); if (!nc) return null;
+  const nc = X.ncols(); if (!nc) return null; if (nc === 1) throw fallback(32);   /* one column: an empty value would be an empty line, which readers skip; the current engine keeps such rows (keepBlankRows) */
   const kb = new Uint8Array(X.memory.buffer, X.key_ptr(), X.key_off(nc)), dc = new TextDecoder(), heads = [], text = [];
   for (let c = 0; c < nc; c++) { let k = dc.decode(kb.subarray(X.key_off(c), X.key_off(c + 1))); try { k = JSON.parse('"' + k + '"'); } catch { /* kept as written */ } heads.push(k); const t = X.tmask(c); if (t & (1 | 32)) text.push(c); }   // a column with JSON strings (or whole numbers past 2^53) never becomes a number column, as in the current engine
   X.reset(0, arr);
