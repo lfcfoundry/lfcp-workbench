@@ -127,7 +127,9 @@
       try { const x = await f3Call({ type: 'open', file }); encNote = (x.note ? x.note + ' ' : '') + 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 3 file.'; if (!x.rows) throw new Error('This LFCP file has no rows.'); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
       catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
     }
-    if (!res) res = await new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });
+    const once = (id) => new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });    if (!res) { res = await once(id);
+      /* Chromium gives one process room for about 124 WebAssembly memories, and the Save helper that practised early holds up to 32. Two Workbench windows in one process: when a file finds no room, the early helpers (here and in the other windows) are ended and the file is read once more. */
+      if (F3Q && res.type === 'error' && /WebAssembly.*memory|ran out of memory/i.test(res.message) && active === id) { f3Free(); if (f3Bus) f3Bus.postMessage('free'); await new Promise((r) => setTimeout(r, 300)); if (active === id) { const id2 = 'j' + (++seq); active = id2; res = await once(id2); } } }
     if (h0) f3Hold(-1);
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('selftest').disabled = false; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
@@ -289,6 +291,8 @@
   /* Dec 24: the Save helper practises once. Chromium: 1.2 s after the page starts, before a file is picked, so the practice is out of the way of the first steps (started 0.5 s after a file opened, it made a first sort or summary
      tapped about 1 s after opening take 0.05 to 0.14 s longer). A file picked before that: 1.5 s after the table opened or after the last step (at most 4 s after opening). #f3late = never before a file is open */
   const F3Q = REB && /Chrome\/|Chromium\//.test(navigator.userAgent); let f3T = 0, f3At = 0, f3Pre = false, f3In = 0;
+  const f3Free = () => { if (!f3Pre || !F3 || f3Busy) return; f3End('its memory was needed for a file'); f3Pre = false; }; let f3Busy = 0, f3Bus = null;
+  if (F3Q) try { f3Bus = new BroadcastChannel('lfcp-workbench-room'); f3Bus.onmessage = (e) => { if (e.data === 'free') f3Free(); }; } catch {}
   if (F3Q && !/f3late/.test(location.hash)) setTimeout(() => { if (f3In || f3At || F3 || document.visibilityState === 'hidden') return; f3Pre = true; f3Later(0, 1); }, 1200);
   const f3Later = (ms, first) => { if (first) f3At = performance.now(); else if (!f3T || performance.now() - f3At > 2500) return; clearTimeout(f3T); f3T = setTimeout(() => { f3T = 0; try { f3W = F3Q && !/nof3hold/.test(location.hash); f3Once({ type: 'warm', noread: /nof3read/.test(location.hash) }).catch(() => {}).then(() => { f3W = false; }); } catch {} }, ms); };
   /* while the practice run goes on (f3W), a step stops it, and it goes on 0.15 s after the answer */
@@ -301,7 +305,8 @@
     if (ms) t = setTimeout(() => { f3wait.delete(id); f3End('it stopped answering'); rej(new Error('its helper stopped answering. Please tap Save again.')); }, ms); }); }
   function f3End(why) { if (!F3) return; F3.terminate(); F3 = null; const l = [...f3wait.values()]; f3wait.clear(); for (const p of l) p.rej(new Error('The format 3 helper was ended: ' + why)); }
   const f3Limit = (b) => window.__f3limit || 20000 + (b && b.size || 0) / 1048576 * 2000;   // 20 s and 2 s more for each MB: about ten times what the taxi table takes
-  async function f3Call(msg) { const lim = f3Limit(msg.blob || msg.file); try { return await f3Once(msg, lim); } catch (e) { if (/not an LFCP|old LFCP format 2|holds no table/.test(e.message)) throw e; console.warn('Format 3 helper: ' + e.message + '; trying once more on one thread'); f3End(e.message); return f3Once(Object.assign({ alone: true }, msg), lim * 3); } }
+  async function f3Call(msg) { f3Busy++; try { return await f3Call0(msg); } finally { f3Busy--; } }
+  async function f3Call0(msg) { const lim = f3Limit(msg.blob || msg.file); try { return await f3Once(msg, lim); } catch (e) { if (/not an LFCP|old LFCP format 2|holds no table/.test(e.message)) throw e; console.warn('Format 3 helper: ' + e.message + '; trying once more on one thread'); f3End(e.message); return f3Once(Object.assign({ alone: true }, msg), lim * 3); } }
   async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   async function toFormat3(r) { if (REB) worker.postMessage({ type: 'outside', on: true }); try { const d = await f3Call({ type: 'save', blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); r.f3split = d.split; return d.bytes; } finally { if (REB) worker.postMessage({ type: 'outside', on: false }); } }
@@ -631,7 +636,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1123 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1706 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
