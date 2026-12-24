@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0931 */
+/* build 2026.12.24.1112 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -2170,6 +2170,43 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
 let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
+// whether any line end is followed by another line end (a tight loop of its own, so a one-column file without empty lines pays very little)
+function hasEmptyLine(b, prev) { for (let i = 0; i < b.length; i++) { const c = b[i]; if ((c === 10 || c === 13) && (prev === 10 || (prev === 13 && c === 13))) return true; prev = c; } return false; }
+// A table with only one column: an empty value is an empty line, and the reader skips empty lines, so the row was lost without a word (SQLite NULLs, dBase and Stata
+// blanks, blank CSV lines). Each empty line after the header is written as "" first. Only one-column files are read through; blank lines inside quotes stay as they are.
+async function keepBlankRows(file, delim) {
+  await loadCore();
+  const head = new TextDecoder().decode(new Uint8Array(await file.slice(0, 65536).arrayBuffer())).replace(/^\uFEFF/, '');
+  const d = delim && delim !== 'auto' ? delim : core.detectDelimiter(head);
+  const one = (l) => { let q = false; for (const c of l) { if (c === '"') q = !q; else if (c === d && !q) return false; } return true; };
+  const lines = head.split(/\r\n|\n|\r/).filter(Boolean).slice(0, 50);
+  if (d === ' ' || !lines.length || !lines.every(one)) return null;
+  // each chunk that holds empty lines is copied once into a buffer with room for the added quotes (a slice and a Blob part per empty line made this 4 to 9 times slower)
+  { const look = file.stream().getReader(); let prev = 0, any = false;
+    while (!any) { const { done, value: b } = await look.read(); if (done) break; any = hasEmptyLine(b, prev); prev = b.length ? b[b.length - 1] : prev; }
+    if (!any) return null;
+    look.cancel().catch(() => {}); }
+  const parts = []; let n = 0, start = true, quoted = false, closed = false, seen = false, cr = false;
+  const rd = file.stream().getReader();
+  for (;;) {
+    const { done, value: b } = await rd.read(); if (done) break;
+    let from = 0, out = null, o = 0;
+    for (let i = 0; i < b.length; i++) {
+      const c = b[i];
+      if (cr) { cr = false; if (c === 10) continue; }
+      if (quoted) { if (c === 34) { quoted = false; closed = true; } continue; }
+      if (c === 34 && (start || closed)) { quoted = true; start = closed = false; continue; }
+      closed = false;
+      if (c !== 10 && c !== 13) { start = false; continue; }
+      if (!start) seen = true;
+      else if (seen) { if (!out) out = new Uint8Array(b.length * 3); out.set(b.subarray(from, i), o); o += i - from; out[o++] = 34; out[o++] = 34; from = i; n++; }
+      start = true; cr = c === 13;
+    }
+    if (out) { out.set(b.subarray(from), o); o += b.length - from; parts.push(new Blob([out.subarray(0, o)])); } else parts.push(new Blob([b]));
+  }
+  if (!n) return null;
+  return { file: new File(parts, String(file.name), { type: 'text/csv' }), n };
+}
 async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
@@ -2195,6 +2232,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
   try { const xm = await xmlStage(m); if (xm) { m = Object.assign({}, m, { file: xm.file, delimiter: ',' }); send('notice', m.id, { text: xm.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file, cutRows: gj.cut }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const fx = await fixedWidthStage(m); if (fx) { m = Object.assign({}, m, { file: fx.file, delimiter: ',' }); send('notice', m.id, { text: fx.text, widths: fx.widths || undefined }); } else if (m.delimiter === 'fixed') m = Object.assign({}, m, { delimiter: 'auto' }); } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
+  if (m.file && !m.widths && !isNdjson(m.file)) try { const k = await keepBlankRows(m.file, m.delimiter); if (k) { m = Object.assign({}, m, { file: k.file }); send('notice', m.id, { text: k.n.toLocaleString('en-US') + (k.n === 1 ? ' empty line was kept as an empty row.' : ' empty lines were kept as empty rows.') }); } } catch { /* the normal import reports any real problem */ }
   return importFile(m);
 }
 // Files the Workbench cannot read, spotted by their first bytes (so they are refused with a plain message instead of being read as text).
