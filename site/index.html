@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9Vf3NgCgi9wvdHpge5M8XZftQ+cp15k2LKkc6/Q0M34=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cnLT1DwCymH+5M25KoVDbzYVeN7B7uOBhOISLcueQvU=' 'wasm-unsafe-eval'; style-src 'sha256-pSvYjTCq+R2qFLufYecvTO+OXd3wrKJsSWoIAyDk2bk='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench (import)</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -34,7 +34,7 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}th,td{border-bottom:1p
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.23.1846</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.23.1915</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -7344,7 +7344,7 @@ return __M;
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.1846 */
+/* build 2026.12.23.1915 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -7411,6 +7411,7 @@ const dateNeeds = (m) => { if (!dateWait || !dateWait.size) return null; const n
 let dateHurry = false;   // an op waits for a date column: the column being made is finished without turns for other messages
 // A Save made ahead (dry) is not a user step: idle work keeps waiting for the user, not for it, so it does not count in msgEpoch.
 self.onmessage = async (e) => {
+  if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
   const m = e.data || {}; if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
   if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
@@ -11024,10 +11025,10 @@ async function exportLfcp(m) {
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS || (isChromium && view.live) ? 2 : 13) ? self.__keep : null;
-    const SP = self.__spare, parOK = !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
+    const SP = self.__spare, parOK = !/Firefox\//.test(self.navigator.userAgent) && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
-    let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
-    lent = null; if (!parOK && !npool && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
+    let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || isFirefox || !(kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
+    lent = null; if (!parOK && !npool && !isFirefox && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
     if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
     const drain = async () => { while (results.has(emit)) { const r = results.get(emit); results.delete(emit); emit++; await write(packer2.pushPacked(r)); } };
@@ -27812,7 +27813,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
-  const call = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
+  const call = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list' && msg.type !== 'ping') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -28010,7 +28011,14 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   // Firefox: a second file read in the same helper goes to its own background workers, which can freeze there (the Save then never ends), so each Save gets a fresh helper, started and warmed right away.
   function freshF3() { if (!/Firefox\//.test(navigator.userAgent)) return; setTimeout(() => { if (!F3 || f3wait.size) return; F3.terminate(); F3 = null; try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 0); }
   function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); freshF3(); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
-  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await saveLfcpRun(download); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await watched(saveLfcpRun(download)); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  // A Save never waits forever: while it runs the engine is asked every 5 s whether it is alive, and after 30 s without an answer the Save is reported as failed (Firefox has frozen the engine outright; only a reload brings it back).
+  function watched(p) {
+    return new Promise((res, rej) => {
+      let quiet = 0; const t = setInterval(() => { if (++quiet > 6) { clearInterval(t); const message = 'Save did not finish: the browser stopped responding to this page. Reload the page and Save again. Tables already saved in this browser are kept.'; status(message, true); res({ type: 'error', message }); return; } call({ type: 'ping' }).then(() => { quiet = 0; }); }, 5000);
+      p.then((r) => { clearInterval(t); res(r); }, (e) => { clearInterval(t); rej(e); });
+    });
+  }
   async function saveLfcpRun(download) {
     const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
     const ready = download && pre && pre.g === viewSig() ? pre : null;
@@ -28329,7 +28337,7 @@ window.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src")
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1846 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1915 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
