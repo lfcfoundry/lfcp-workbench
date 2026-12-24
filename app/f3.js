@@ -1,6 +1,7 @@
 /* Workbench format 3 helper (LFCP format 3, lfc-pack 2.0). Started only when a format 3 file is opened or a Save is written, so the app's start-up and browsing engine (format 1) are unchanged. */
 'use strict';
 importScripts('../vendor/lfcp/2.0.0/lfc-pack.js'); //@@IMPORT_LFC3@@
+delete Object.prototype.__proto__;   // "__proto__" is an ordinary column name here
 let ready = null; const init = () => ready || (ready = LfcPack.init());
 const enc = new TextEncoder();
 const OLD2 = 'This file is in the old LFCP format 2, which this Workbench no longer opens; open it with lfc-pack 1.8.9, save it again, and open the new file here.'
@@ -46,10 +47,10 @@ self.onmessage = async (e) => {
       self.postMessage({ id: m.id, ok: true, parts: x.parts, rows: x.rows, columns: names.length, note, ms: Math.round(performance.now() - t0) }, x.parts.map((p) => p.buffer));
     } else if (m.type === 'save') {   // the Workbench's own Save (format 1 bytes, as kept in this browser) -> a format 3 file for the download
       const t0 = performance.now(), b = new Uint8Array(await m.blob.arrayBuffer());
-      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN' }), out = {}, t1 = performance.now();
+      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN' }), out = Object.create(null), t1 = performance.now();
       const num = new Set((m.cols || []).filter((c) => c.type === 'number' || c.type === 'integer').map((c) => c.name));
       const dec = new Map((m.cols || []).filter((c) => c.decimals > 0).map((c) => [c.name, Math.pow(10, c.decimals)]));
-      const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => k in cols) : Object.keys(cols);
+      const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => Object.hasOwn(cols, k)) : Object.keys(cols);
       for (const k of order) {   // a decimal column is kept by the Workbench as whole numbers scaled by 10^decimals: divided back here (n / 10^d gives the same number as reading the decimal text), so every reader sees 1.25, not 125
         let v = cols[k]; const sc = dec.get(k);
         if (ArrayBuffer.isView(v) && !(v instanceof Float64Array)) v = Float64Array.from(v);

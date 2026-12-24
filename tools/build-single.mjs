@@ -31,10 +31,12 @@ const safe = (code) => code.replace(/<!--/g, '<\\!--');
 const worker = safe(inline(rd('app/worker.js').replace(/^importScripts\(.*$/m, ''), 'app'));
 const appSrc = safe(inline(rd('app/app.js'), 'app'));
 const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nreturn __M;\n})()');
-const lfc = rd('vendor/lfcp/1.4.1/lfc-pack-format1.js');
+// lfc-pack 1.4.1 keeps some maps keyed by column names in plain objects, where a column called "constructor" or "toString" already "exists": they are made without a prototype here (the vendored file stays as released).
+const openMaps = (lib) => lib.replace(/(?<![\w.])(seen|cols|out|o|r|at|row|obj|m|map|idx|types|byKey|keyset|present)( = |=)\{\}(?=[,;])/g, '$1$2Object.create(null)');
+const lfc = openMaps(rd('vendor/lfcp/1.4.1/lfc-pack-format1.js'));
 const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + worker;
 for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--|import\(\s*['"]\.|\bimportScripts\(['"]/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
-const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
+const f3Src = safe(openMaps(rd('vendor/lfcp/2.0.0/lfc-pack.js')) + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
 if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
 const css = rd('app/app.css').trim();
 const app = 'window.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\nwindow.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src").textContent], { type: "text/javascript" }));\n' + appSrc
