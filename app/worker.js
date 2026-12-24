@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0349 */
+/* build 2026.12.24.0405 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -4051,8 +4051,7 @@ const isParquet = async (f) => { if (!f || f.size < 12) return false; const h = 
     for (i = 0; i < n; i++) { st[i] = o; s = strs[i]; for (j = 0; j < s.length; j++) bytes[o++] = s.charCodeAt(j); en[i] = o; }
     return { bytes: bytes, start: st, end: en };
   }
-  var BOOLLB = null;
-  function boolLabels() { if (!BOOLLB) { var te = new TextEncoder(), a = te.encode('false'), b = te.encode('true'), bytes = new Uint8Array(9); bytes.set(a, 0); bytes.set(b, 5); BOOLLB = { bytes: bytes, start: Int32Array.of(0, 5, 9), end: Int32Array.of(5, 9, 9), n: 3 }; } return BOOLLB; }
+  function boolLabels() { var te = new TextEncoder(), a = te.encode('false'), b = te.encode('true'), bytes = new Uint8Array(9); bytes.set(a, 0); bytes.set(b, 5); return { bytes: bytes, start: Int32Array.of(0, 5, 9), end: Int32Array.of(5, 9, 9), n: 3 }; }   /* new arrays for every column (Dec 24): they are handed from thread to thread, and one set shared by two true/false columns was refused ("ArrayBuffer is a duplicate") */
   function assemble(col, parts, total, dict, isText) {
     var k, i, o = 0;
     if (col.type === TY.BOOL) {   // booleans arrive as a dictionary text chunk "false" / "true" (null = empty), as the CSV path sees them

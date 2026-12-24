@@ -58,7 +58,7 @@ async function readPqFooter(file) {   // Parquet footer: columns and row groups 
 const pqOk = (ft) => ft.cols.length && ft.groups.length && ft.cols.every((c) => !c.nested && c.kind !== 'other' && c.kind !== 'decimal' && !c.tz);
 const pqWidest = (a, b) => (!a ? b : a.kind === 'date' && b.kind === 'date' && (a.fmt & 15) === (b.fmt & 15) ? ((a.fmt >> 8) & 15) >= ((b.fmt >> 8) & 15) ? a : b : RbParse.widest(a, b));   // Parquet dates are the same epoch ms in every group: only the shown fraction can differ
 let B0 = null, B0tok = 0;   /* block 0's columns, kept after a lazy open: page rows in block 0 come from here, not from a helper decoding the whole wide block again (#nob0rows = old way) */
-async function doImport(m, src, qs) { tsNeg = null; B0 = null; B0tok++; IMP0 = true; if (/pwnow/.test(location.hash)) setTimeout(() => warmMerge().catch(() => {}), 0);   /* qs: quote state at each range start, known after a first pass found a cut inside quotes */   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
+async function doImport(m, src, qs) { if (m.id != null && CANC.delete(m.id)) return send('cancelled', m.id, {}); tsNeg = null; B0 = null; B0tok++; IMP0 = true; if (/pwnow/.test(location.hash)) setTimeout(() => warmMerge().catch(() => {}), 0);   /* qs: quote state at each range start, known after a first pass found a cut inside quotes */   // src: an unpacked zip entry or .gz (RbUnpack.open), streamed to the owners range by range; else a plain CSV the owners read themselves
   LISTPRE.clear(); impId = m.id; const tImp0 = performance.now(), tok = impTok = {}; const cut = () => impTok !== tok;
   let file = m.file, rd = null, acc = null; const pq = src && src.pq ? src.pq : null, lfc = !!(pq && pq.lfc); let lazy = lfc && LAZY() && !m.eager; lzOpen = lazy; if (pq) src = null; if (pq && !lfc) memExtra = Math.max(memExtra, 9);   /* each helper's Parquet decoder takes a WebAssembly memory too */ srcFmt = lfc ? 'lfcp' : pq ? 'parquet' : 'csv'; if (src) { srcName = src.name; rd = src.stream.getReader(); acc = new RbUnpack.Acc(); } else { srcName = file.name; srcSize = file.size; } tmark('boot');
   let head; if (pq) head = new Uint8Array(0); else if (src) { while (acc.n < 65536) { const { done, value } = await readSrc(rd, src); if (done) { acc.done = true; break; } acc.push(value); } head = acc.bytes(0, Math.min(acc.n, 65536)); } else head = new Uint8Array(await file.slice(0, 65536).arrayBuffer()); if (cut()) return;
@@ -297,7 +297,7 @@ const LAZY = () => !/nolazyopen/.test(location.hash);   /* saved files open lazi
 let REDO = null, REDON = 0; const DLOG = [];   /* DLOG: columns added to the table now open */
 async function lzRedo(m, f) {
   if (!REDO && lzOpen) { REDON++; const name = srcName, view = lastQ, add = DLOG.slice(), rl = rulLast && rulLast.gen === importGen ? rulLast : null; lzOpen = false; rbBusy = true; REDO = (async () => {
-    owners.forEach((w) => w.terminate()); owners = []; const hung = [...qwait.values()]; if (LZP && LZP.gen === importGen) await reopenParked(LZP, true, true); else
+    const hung = [...qwait.values()]; qwait.clear(); owners.forEach((w) => w.terminate()); owners = []; if (LZP && LZP.gen === importGen) await reopenParked(LZP, true, true); else
     await (PICKF && PICKF.name === name ? pickLfc({ id: m.id, file: PICKF.file, eager: true, quiet: true }) : openSaved({ id: m.id, name, eager: true, quiet: true }));
     if (rl) rl.gen = importGen; for (const d of add) await doDerive(Object.assign({}, d, { id: null, quietD: true }));
     if (f !== doQuery && view && (view.sort || Object.values(view.filters || {}).some((v) => v !== ''))) await doQuery(Object.assign({}, view, { id: null, quietQ: true }));
@@ -465,10 +465,16 @@ async function doSave0(m) {
 }
 // ---- queries: every owner answers for its own shards; the coordinator merges small partials
 let lastFk = null, derivedN = 0; let qseq = 0; const qwait = new Map(); let parseFilter = null, order = null, viewCount = 0, filtered = false;
-function hookOwners() { owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { const x = e.data; if (x.t === 'part') { const g = qwait.get(x.qid); if (g) g(x); } else if (prev) prev(e); }; }); }
-const ask = (o, msg, tr) => new Promise((res, rej) => { const qid = ++qseq; qwait.set(qid, (x) => { qwait.delete(qid); x.error ? rej(new Error(x.error)) : res(x.part); }); owners[o].postMessage(Object.assign({ t: 'q', qid }, msg), tr || []); });
+/* Steps and helpers that end (Dec 24): a filter, summary or added column tapped just after another file is picked was sent to helpers that were ending or still starting. It never got an answer,
+   the next filter on the new table waited behind it for up to 60 s, and an added column could stop the import. Now such a step is told at once; steps tapped once the import has begun wait for its end
+   (impWait below): told then if the new table is there, run on the old table if the file was refused. #nostepend = as before */
+const GONE = 'Another file was opened before this step ran.', STEPEND = !/nostepend/.test(location.hash), VIEWOPS = new Set(['filter', 'sort', 'group', 'derive', 'merge', 'unmerge']);
+const endAsks = (ws, ops) => { if (STEPEND) for (const g of [...qwait.values()]) if (ws.includes(g.w) && (!ops || ops.has(g.op))) g({ error: GONE }); };
+function hookOwners() { owners.forEach((w) => { if (w.hooked) return; w.hooked = true; const end = w.terminate; w.terminate = function () { end.call(w); w.ended = true; endAsks([w]); }; });
+  owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { const x = e.data; if (x.t === 'part') { const g = qwait.get(x.qid); if (g) g(x); } else if (prev) prev(e); }; }); }
+const ask = (o, msg, tr) => new Promise((res, rej) => { if (STEPEND && (!owners[o] || !owners[o].hooked || owners[o].ended)) return rej(new Error(GONE)); const qid = ++qseq; const g = (x) => { qwait.delete(qid); x.error ? rej(new Error(x.error)) : res(x.part); }; g.w = owners[o]; g.op = msg.op; qwait.set(qid, g); owners[o].postMessage(Object.assign({ t: 'q', qid }, msg), tr || []); });
 const ASKREV = /askrev/.test(location.hash);   /* test switch: the helpers are asked last to first; tells a slow first message from a helper that is itself busy */
-const askAll = (msg) => { ncHand(msg); if (ASKREV) { const ps = new Array(owners.length); for (let o = owners.length - 1; o >= 0; o--) ps[o] = ask(o, msg); return Promise.all(ps); } return Promise.all(owners.map((w, o) => ask(o, msg))); };
+const askAll = (msg) => { if (STEPEND && !owners.length) return Promise.reject(new Error(GONE)); ncHand(msg); if (ASKREV) { const ps = new Array(owners.length); for (let o = owners.length - 1; o >= 0; o--) ps[o] = ask(o, msg); return Promise.all(ps); } return Promise.all(owners.map((w, o) => ask(o, msg))); };
 /* (Dec 18) a reopened file whose number columns this tab still remembers (NUMC): the first step that reads such a column hands each helper
    its rows of it, so the helper does not unpack that column from the file (taxi sort after a reopen waited on that unpack). Same numbers as the file. #noncin = off */
 let NCIN = null; function ncHand(msg) { if (/noncin/.test(location.hash) || !lzOpen || !msg || !headers || !owners.length || !shardOwner) return; const e = NUMC.get(srcName); if (!e) return; const sig = headers.join('\u0001') + '|' + totalRows(); if (e.sig !== sig) return;
@@ -1118,7 +1124,7 @@ function sqKeepOthers(m, src) { (SQKEEP || []).forEach((w) => w.terminate()); SQ
 let legacy = null; const legacyWait = new Map();
 function toLegacy(m) { if (!legacy) { legacy = HOST2 && (FFX || self.__ONE) && !/nolegacyhost/.test(location.hash) ? mkW('../app/worker.js', true) : new Worker('../app/worker.js');   /* Firefox: the page starts the current engine too and it talks over a port (its attachPort mode), so this worker never calls new Worker() itself; the saved-files list at page start made one here (#nolegacyhost = old way) */ legacy.onmessage = (e) => { let x = e.data || {}; if (x.id != null && legacyWait.has(x.id)) { const f = legacyWait.get(x.id); if (!['progress', 'preview', 'previewGrow', 'notice'].includes(x.type)) { legacyWait.delete(x.id); if (typeof f === 'function') x = f(x); } } if (PEND.size && PEND.has(x.id)) impEnd(x.type, x.id); self.postMessage(x); }; }
   if (LEGNOT[m.type]) return send('error', m.id, { message: LEGNOT[m.type] });   /* a step the current engine does not know would never be answered */
-  legacyWait.set(m.id, m.type === 'list' && MEMF.size ? (x) => (Array.isArray(x.datasets) ? Object.assign({}, x, { datasets: x.datasets.concat([...MEMF.values()].map((v) => v.entry).filter((e) => !x.datasets.some((d) => d.name === e.name))) }) : x) : 1); legacy.postMessage(m); if (m.type === 'open') legacyOpen = m.name; }   // the list: saves the rebuild keeps in this tab join the current engine's
+  legacyWait.set(m.id, m.type === 'list' && MEMF.size ? (x) => (Array.isArray(x.datasets) ? Object.assign({}, x, { datasets: x.datasets.concat([...MEMF.values()].map((v) => v.entry).filter((e) => !x.datasets.some((d) => d.name === e.name))) }) : x) : 1); legacy.postMessage(m); if (m.id != null && CANC.delete(m.id)) legacy.postMessage({ type: 'cancel', id: m.id }); if (m.type === 'open') legacyOpen = m.name; }   // the list: saves the rebuild keeps in this tab join the current engine's
 let legacyOpen = null; const LEGNOT = { exportParquet: 'Save as Parquet does not work yet for tables read from this kind of file. Export CSV, open that file, then save it as Parquet.', rules: 'This check is not available for this kind of file yet.', merge: 'This check is not available for this kind of file yet.', unmerge: 'This check is not available for this kind of file yet.', why: 'This comparison is not available for this kind of file yet.', mem: 'Not known for this kind of file.' };
 const FMT = { 19: 'YYYY-MM-DD HH:MM:SS', 23: 'YYYY-MM-DD HH:MM:SS.fff', 26: 'YYYY-MM-DD HH:MM:SS.ffffff' };
 /* Dec 22 (lead 9): while the stored copy is made, workers of their own do its packing (packAway in owner.js), so the table's helpers stay free for tapped steps. They end when the copy is made.
@@ -1172,8 +1178,8 @@ function warmSummarySave() { if (summaryWarm || /nowarm/.test(location.hash)) re
 const IDLE_MS = 300; let lzbT = 0; const LZBGQ = /nolzbgq/.test(location.hash) ? -1 : +((/lzbgq=(\d+)/.exec(location.hash) || [])[1] || 100);   /* (Dec 12) after a step on a reopened saved file the helpers read the file's remaining blocks LZBGQ ms later (150; not at the quiet moment, 300 ms; 30 made a step taken at once in the timing flow slower): a sort clicked 0.3 s after a reopen no longer reads ~20 blocks for its first page. #nolzbgq = old way */   // storing waits until nothing was asked for this long: the user's steps never queue behind it
 /* Steps wait (lzWait) while a saved file is being opened. A new file picked before that is done ends the helpers of that open, so it never finishes: the wait must end there too.
    Before (Dec 24), every later step in the tab then waited for good: a Save "gave no answer". An open that was overtaken no longer clears the newer table either. */
-let lzFree = null;
-function lzHold(op) { let on = true, end; const gone = new Promise((r) => { end = r; }); if (LAZY()) { const p = Promise.race([op.then(() => false, () => false), gone]); lzWait = p; p.then((g) => { if (g || lzWait !== p) return; lzWait = null; lzEarly = null; lzFree = null; }); }
+let lzFree = null, LZOP = null, LZCUT = false;   /* LZOP: the open that steps wait for; LZCUT: a file was picked before it was done */
+function lzHold(op) { let on = true, end; LZOP = op; const gone = new Promise((r) => { end = r; }); if (LAZY()) { const p = Promise.race([op.then(() => false, () => false), gone]); lzWait = p; p.then((g) => { if (g || lzWait !== p) return; lzWait = null; lzEarly = null; lzFree = null; }); }
   lzFree = () => { on = false; lzFree = null; if (LAZY()) { lzWait = null; lzEarly = null; } end(true); }; return () => on; }
 /* A step that changes what is shown (filter, sort, new column, merged spellings) runs alone: steps that arrive meanwhile wait for it, in their order (Dec 24). Before, a filter sent while
    another query was still running could lose to it: right count, rows of the older one. Steps still waiting when another table is opened end with a message. */
@@ -1223,7 +1229,7 @@ const rbMain = self.onmessage; let rbBusy = false, rbDone = null; const rbQ = []
    behind the new import (packing at once, no quiet-time jobs) and close when the store is done; the new import gets other helpers. Only when the threads fit (Chromium's
    per-tab limit) and the file is under 600 MB (WebKitGTK closes a tab above 8 GB). #noshed = old way (wait for the store) */
 const rbDetach = () => { if (/noshed/.test(location.hash) || !storeP || storeDone || !headers || DETACH.size || srcSize > 600 * 1048576 || 2 * owners.length > memRoom()) return false;
-  const old = owners, p = storeP; DETACH.set(importGen, ownColumns()); const g = importGen; DETN = old.length; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; dropPk();
+  const old = owners, p = storeP; DETACH.set(importGen, ownColumns()); const g = importGen; DETN = old.length; old.forEach((w) => w.postMessage({ t: 'drain' })); owners = []; endAsks(old, VIEWOPS); dropPk();
   p.catch(() => null).then(() => { DETACH.delete(g); DETN = 0; old.forEach((w) => w.terminate()); }); return true; };
 const rbFlush = (imp) => { if (!storeP || storeDone || !headers || rbDone === storeP) return null; if (imp && rbDetach()) { rbDone = storeP; return null; } relLate(); if (typeof stepRel === "function") stepRel(); const p = rbDone = storeP; storeUrgent = true; owners.forEach((w) => w.postMessage({ t: 'idle', on: true })); return Promise.race([p, new Promise((r) => setTimeout(r, 120000))]).catch(() => null); };
 const rbHold = (p, e) => { rbBusy = true; rbQ.unshift(e); Promise.resolve(p).catch(() => null).then(() => { rbBusy = false; while (rbQ.length && !rbBusy) self.onmessage(rbQ.shift()); }); };
@@ -1311,15 +1317,21 @@ async function unpark() {
 /* A refused or cancelled file (Dec 24): the table shown before it keeps answering, with its filter, sort and added columns, as on the public page. Before, every later step went to the current engine,
    which had no table or an older one: "No dataset is open" or another table's rows. If the table's helpers were untouched it just goes on; if they were ended, it is opened again from its stored copy
    (steps sent meanwhile wait). #norefuse = as before */
-const impSnap = () => ({ own: owners, hd: headers, tok: B0tok, gen: importGen, legacy: legacyOpen, name: srcName, storeP, sd: storeDone, pick: PICKF && PICKF.name === srcName ? PICKF : null, lzp: LZP && LZP.gen === importGen ? LZP : null, q: lastQ, add: DLOG.slice(), merged: mergeGen === importGen && mergeLog.length > 0, busy: INFL > 0 });
+const impSnap = () => ({ own: owners, hd: headers, tok: B0tok, gen: importGen, legacy: legacyOpen, name: srcName, storeP, sd: storeDone, pick: PICKF && PICKF.name === srcName ? PICKF : null, lzp: LZP && LZP.gen === importGen ? LZP : null, q: lastQ, add: DLOG.slice(), merged: mergeGen === importGen && mergeLog.length > 0, busy: INFL > 0 || LZCUT || !!EFP, efp: EFP });
 let PLAST = null;   /* the newest import: only its refusal brings the table back (an older one it cut off may never answer) */
-function impBegin(m) { const S = PLAST != null && PEND.get(PLAST) || impSnap(); PEND.clear(); PEND.set(PLAST = m.id, S); lastQ = null; DLOG.length = 0; }
-function impEnd(type, id) {
+function impBegin(m) { const S = PLAST != null && PEND.get(PLAST) || impSnap(); PEND.clear(); PEND.set(PLAST = m.id, S); lastQ = null; DLOG.length = 0; LZCUT = false; }
+const IMPQ = [], CANC = new Set();   /* steps tapped while a picked file is being read */
+const IMPSTEP = new Set(['query', 'groupby', 'derive', 'merge', 'unmerge', 'rules', 'find', 'why', 'export', 'exportParquet', 'exportSummary', 'exportLfcp']);
+/* a table the current engine shows keeps answering there */
+const impHeld = (t) => { const S = PEND.get(PLAST); if (!S) return false; if (S.legacy) return (t === 'page' || IMPSTEP.has(t)) && !legacyHold && !legacyOpen; return t === 'page' || IMPSTEP.has(t); };
+function impWait(gone) { const q = IMPQ.splice(0); if (!q.length) return; if (gone) { for (const e of q) send('error', e.data.id, { message: e.data.type === 'page' ? '' : GONE }); return; } rbQ.unshift(...q); if (!rbBusy) setTimeout(() => { if (!rbBusy) drainQ(); }, 0); }
+function impEnd(type, id) { impEnd1(type, id); if (type === 'done') impWait(true); else if (type === 'error' || type === 'cancelled') impWait(false); }
+function impEnd1(type, id) {
   if (type === 'done') { PEND.delete(id); return; }
   if (type !== 'error' && type !== 'cancelled') return; const S = PEND.get(id); PEND.delete(id); if (/norefuse/.test(location.hash)) return;
   legacyOpen = S.legacy; legacyHold = null; if (S.legacy) return; if (!S.hd) { legacyOpen = null; return; }
   const again = S.q && (S.q.sort || Object.values(S.q.filters || {}).some((v) => v !== '')) ? Object.assign({}, S.q, { id: null, quietQ: true }) : null;
-  if (S.own === owners && owners.length && S.hd === headers && S.tok === B0tok) { lastQ = S.q; DLOG.push(...S.add); if (S.busy && again) { rbBusy = true; doQuery(again).catch(() => null).then(drainQ); } return; }
+  if (S.own === owners && owners.length && S.hd === headers && S.tok === B0tok) { lastQ = S.q; DLOG.push(...S.add); if (S.busy && again) { rbBusy = true; Promise.resolve(S.efp).catch(() => null).then(() => doQuery(again)).catch(() => null).then(drainQ); } return; }
   const drop = () => { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; };
   const open = async (eager) => { drop(); srcName = null; if (S.lzp) await reopenParked(S.lzp, eager, true); else if (S.pick) await pickLfc({ id: null, file: S.pick.file, eager, quiet: true }); else { const sd = S.sd || await S.storeP; await openSaved({ type: 'open', id: null, name: (sd && sd.name) || S.name, eager, quiet: true }); }
     lastQ = S.q; DLOG.length = 0; DLOG.push(...S.add); for (const d of S.add) await doDerive(Object.assign({}, d, { id: null, quietD: true })); if (again) await doQuery(again); };
@@ -1333,6 +1345,8 @@ self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'query') lastQ = m; else if (m.type === 'open' && !(m.name === srcName && headers)) { lastQ = null; DLOG.length = 0; }
   if (m.type === 'import' || m.type === 'open') BACK = false;
   if (m.type === 'recover') { doRecover(m); return; }
+  if (m.type === 'cancel' && STEPEND && PEND.has(m.id) && impId !== m.id && !legacyWait.has(m.id) && !rbQ.some((x) => x.data && x.data.id === m.id)) { CANC.add(m.id); return; }   /* Cancel tapped while the kind of file is still being found out: before, the file opened all the same */
+  if (PEND.size && STEPEND && !lzWait && impHeld(m.type)) { IMPQ.push(e); return; }
   if ((m.type === 'rules' || m.type === 'merge' || m.type === 'unmerge') && legacyOpen) { send('error', m.id, { message: 'This check is not available for this kind of file yet.' }); return; }
   if (m.type === 'whyahead') { if (!legacyOpen && !rbBusy) doWhyAhead(m).catch((err) => send('whyahead', m.id, { error: String(err && err.message || err) })); else send('whyahead', m.id, { off: true }); return; }
   if (m.type === 'why' && legacyOpen) { send('error', m.id, { message: 'This comparison is not available for this kind of file yet.' }); return; }
@@ -1341,8 +1355,9 @@ self.onmessage = (e) => { const m = e.data || {};
   if (WIN) { if (m.type === 'page') { if (fromWin(m) || fromFar(m)) { if (PARK && !rbBusy) rbHold(unpark(), { data: { type: 'noop' } }); return; } } else if (!['shown', 'hidden', 'noop', 'list', 'mem', 'recover'].includes(m.type)) WIN = null; }   /* a step that may change the view: the kept rows are no longer used */
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
   if (m.type === 'import' && rbCancelled.delete(m.id)) return;
-  if (m.type === 'import' && (EFP || lzWait) && !PEND.size && !/norefuse/.test(location.hash)) return rbHold(Promise.race([EFP || lzWait, new Promise((r) => setTimeout(r, 10000))]), e);   /* a file picked while a saved table is still opening: the open is finished first, so a refused file leaves a whole table */
-  if (m.type === 'import' && m.id != null && !PEND.has(m.id)) impBegin(m); if (m.type === 'open' && !(m.name === srcName && headers)) PEND.clear();
+  if (m.type === 'import' && lzWait && LZOP && !/norefuse/.test(location.hash)) { const op = LZOP; LZOP = null; LZCUT = true; if (EFR) { EFR.dead = true; EFR = null; } if (lzFree) lzFree();   /* a file picked while a saved table is still opening: the open is finished first, so a refused file leaves a whole table; steps waiting for that open are answered as before ("Another file was opened") */
+    return rbHold(Promise.race([op.catch(() => { owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; }), new Promise((r) => setTimeout(r, 10000))]), e); }
+  if (m.type === 'import' && m.id != null && !PEND.has(m.id)) { impWait(true); impBegin(m); } if (m.type === 'open' && !(m.name === srcName && headers)) { PEND.clear(); impWait(true); }
   if ((m.type === 'import' || (m.type === 'open' && m.name && headers && m.name !== srcName)) && !/noflush/.test(location.hash)) { const f = rbFlush(true); if (f) return rbHold(f, e); }   /* a saved table opened before the imported one is stored (Dec 24): the store goes on behind it, as for a second import. Before, its helpers were ended: the imported table was never kept, and opening it again waited for good */
   if ((m.type === 'verify' || m.type === 'delete' || m.type === 'open') && m.name && ALIAS.has(m.name) && !(m.type === 'open' && m.name === srcName && headers)) {
     const st = ALIAS.get(m.name), it = st[st.length - 1];   /* the newest import with this file name (a delete takes it off, so an older one with the same name is found again) */
