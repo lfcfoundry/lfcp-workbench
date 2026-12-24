@@ -1240,6 +1240,28 @@ async function keepRows() {
   const at = Math.min(lastAt, Math.max(0, n - 1)), big = Math.min(4100, Math.max(600, Math.floor(100000 / Math.max(1, headers.length))));   /* wide tables keep fewer rows */
   PAGECOLS = null; await grab(Math.max(0, at - (big >> 1)), big); if (at > (big >> 1)) await grab(0, 300); return { n, out };
 }
+/* Rows anywhere in the view while the helpers are gone or coming back: read straight from the packed copy (only the asked rows of their blocks), so a long jump right after return does not wait for the whole table.
+   Kept for it: the open packed copy and, for a filtered or sorted view, one row number per kept row. Before it is trusted, sample pages are read both ways and must be the same. #nofar = off (a long jump waits) */
+async function viewMap() {
+  if (!order && !filtered) return null; const n = viewCount, base = [0]; for (const k of shardRows) base.push(base[base.length - 1] + k); if (n > 3e7 || base[base.length - 1] > 4294967295) return undefined;
+  const G = new Uint32Array(n); if (!order) fileOrd ||= await fileOrder(); const w = order || fileOrd;
+  if (order && order.ready) await order.ready(n); if (order && order.need) order.need(n);
+  for (let a = 0; a < n; a += 65536) { const b = Math.min(n, a + 65536), x = order && order.range ? order.range(a, b) : { S: w.S.subarray(a, b), R: w.R.subarray(a, b) }; for (let i = 0; i < b - a; i++) G[a + i] = base[x.S[i]] + x.R[i]; if (rbQ.length) throw new Error('asked for'); await new Promise((r) => setTimeout(r, 0)); }
+  return G; }
+async function farRows(F, a, b, vc) {
+  const k = Math.max(0, b - a), rows = new Array(k), nums = new Array(k), by = new Map(), nc = F.cols.length, c0 = vc ? Math.max(0, vc[0] | 0) : 0, c1 = vc ? Math.min(nc, vc[1] | 0) : nc, keys = c1 > c0 && c1 - c0 < nc ? F.cols.slice(c0, c1).map((c) => c.name) : undefined;
+  for (let i = 0; i < k; i++) { const g = F.G ? F.G[a + i] : a + i; let lo = 0, hi = F.base.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (F.base[m] <= g) lo = m; else hi = m - 1; } let l = by.get(lo); if (!l) by.set(lo, (l = [])); l.push([g - F.base[lo], i]); nums[i] = g + 1; }
+  await Promise.all([...by].map(async ([blk, l]) => { l.sort((x, y) => x[0] - y[0]); const objs = await F.R.block(blk, keys ? { rows: l.map((x) => x[0]), keys } : { rows: l.map((x) => x[0]) }); l.forEach((x, j) => { const o = objs[j]; rows[x[1]] = F.cols.map((c, ci) => (keys && (ci < c0 || ci >= c1) ? '' : earlyCell(c, o[c.name]))); }); }));
+  return { rows, nums }; }
+async function farMake(R, cols, win) {   /* undefined = not sure of it: a long jump waits, as before */
+  if (/nofar/.test(location.hash)) return undefined; const G = await viewMap(); if (G === undefined) return undefined;
+  const base = []; let t = 0; for (const b of R.blocks) { base.push(t); t += b.rows; } const F = { R, cols, G, base }, n = win.n, same = (x, y) => x.rows.length === y.rows.length && x.rows.every((r, i) => r.length === y.rows[i].length && r.every((v, c) => v === y.rows[i][c])) && x.nums.every((v, i) => v === y.numbers[i]);
+  for (const w of [...win.out.map((x) => ({ a: x.a, rows: x.rows.slice(0, 200), numbers: x.numbers.slice(0, 200) }))]) if (!same(await farRows(F, w.a, w.a + w.rows.length), w)) return undefined;
+  for (let q = 0; q < 12 && n; q++) { const a = Math.max(0, Math.min(n - 20, Math.floor(n * (q + .5) / 12))), v = await viewSlice(a, 20); if (rbQ.length) throw new Error('asked for'); if (!same(await farRows(F, a, a + v.rows.length), { rows: v.rows, numbers: v.numbers() })) return undefined; }
+  return F; }
+function fromFar(m) {
+  const W = WIN, F = W && W.far; if (!F) return false; const a = Math.max(0, m.start | 0), b = Math.min(W.n, a + (m.count | 0)); if (b <= a || b - a > 1000) return false;
+  farRows(F, a, b, Array.isArray(m.cols) && m.cols.length === 2 ? m.cols : null).then((x) => send('paged', m.id, { start: a, rows: x.rows, numbers: x.nums }), () => { W.far = null; self.onmessage({ data: m }); }); return true; }
 const viewCountNow = () => (filtered || order ? viewCount : totalRows());
 let lastAt = 0;
 const fromWin = (m) => {
@@ -1255,12 +1277,12 @@ async function park() {
     const bytes = await src.arrayBuffer(), file = new File([bytes], sd.name), rdc = (o, n) => file.slice(o, o + n).arrayBuffer().then((b) => new Uint8Array(b)); rdc.size = file.size;
     await LfcPack.init(); const R = await LfcPack.open(rdc), rows = totalRows();
     if (bytes.byteLength !== src.size || R.blocks.reduce((a, b) => a + (b.rows || 0), 0) !== rows || R.blocks.some((b) => b.kind !== 'f' || b.table) || sd.columns.map((c) => c.name).join('\u0001') !== headers.join('\u0001')) throw new Error('the stored copy does not match the table');
-    const win = await keepRows();
+    const win = await keepRows(); win.far = await farMake(R, sd.columns.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0, fmt: c.fmt || 0 })), win).catch((e) => { if (String(e && e.message) === 'asked for') throw e; });
     why = !pageHidden || rbQ.length ? 'asked for' : gen !== importGen || sd !== storeDone ? 'changed' : parkWhy(); if (why) throw new Error(why);
     clearTimeout(idleT); clearTimeout(preT); if (PRE && PRE.ctl.stop) PRE.ctl.stop(); PRE = null; setIdle(false); viewGen++; dropPk(); if (PACKERS) { PACKERS.forEach((w) => w.terminate()); PACKERS = null; }
     PARK = { win, sd, file, srcName, srcSize, srcFmt, colEmpty, rows, tsNeg, numText: plan.map((p) => (p.numText ? 1 : 0)) };
     owners.forEach((w) => w.terminate()); owners = []; SPARE.forEach((w) => w.terminate()); SPARE.length = 0; spareQ = null; NUMC.clear(); NCUR = null; FPC.clear(); FPCUR = null; B0 = null; OPF = null; OPC = null; SAVEPRE = null; LISTPRE.clear(); lastFk = null; lastGroup = null; order = null;
-    WIN = PARK.win; send('parked', null, { ok: true, bytes: file.size, rows });
+    WIN = PARK.win; send('parked', null, { ok: true, bytes: file.size, rows, far: !!win.far });
   } catch (err) { send('parked', null, { ok: false, why: String(err && err.message || err) }); parkArm(5000); }
   drainQ();
 }
@@ -1297,7 +1319,7 @@ self.onmessage = (e) => { const m = e.data || {};
   if (m.type === 'why' && legacyOpen) { send('error', m.id, { message: 'This comparison is not available for this kind of file yet.' }); return; }
   if (m.type === 'cancel' && m.id != null && rbQ.some((x) => x.data && x.data.id === m.id)) { rbCancelled.add(m.id); send('cancelled', m.id, {}); return; }   /* an import still waiting behind the store */
   if (m.type === 'list') listPre();
-  if (WIN) { if (m.type === 'page') { if (fromWin(m)) { if (PARK && !rbBusy) rbHold(unpark(), { data: { type: 'noop' } }); return; } } else if (!['shown', 'hidden', 'noop', 'list', 'mem', 'recover'].includes(m.type)) WIN = null; }   /* a step that may change the view: the kept rows are no longer used */
+  if (WIN) { if (m.type === 'page') { if (fromWin(m) || fromFar(m)) { if (PARK && !rbBusy) rbHold(unpark(), { data: { type: 'noop' } }); return; } } else if (!['shown', 'hidden', 'noop', 'list', 'mem', 'recover'].includes(m.type)) WIN = null; }   /* a step that may change the view: the kept rows are no longer used */
   if (rbBusy && m.type !== 'cancel') { rbQ.push(e); return; }
   if (m.type === 'import' && rbCancelled.delete(m.id)) return;
   if ((m.type === 'import' || (m.type === 'open' && m.name && headers && m.name !== srcName)) && !/noflush/.test(location.hash)) { const f = rbFlush(true); if (f) return rbHold(f, e); }   /* a saved table opened before the imported one is stored (Dec 24): the store goes on behind it, as for a second import. Before, its helpers were ended: the imported table was never kept, and opening it again waited for good */
