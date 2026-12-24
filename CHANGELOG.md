@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 24
 
+- **2026.12.24.0931**: Export CSV now waits for a filter or sort that is still running. Before, an Export started at almost the same instant could write an older view, or a file where most rows were copies of one row. "Add column: first few letters" now keeps an emoji whole.
 - Tester page (2026.12.24.0843): /format4-tester/ times how fast trial format 4 files open, on your own device.
 - Live app (2026.12.24.0437): if the browser stops answering, or an import makes no progress for two minutes, the page says so and you can keep waiting or reload. A slow Save is no longer reported as failed after 30 seconds.
 - Live app (2026.12.24.0432): a JSON or GeoJSON list that is cut off or broken at the end now says so and how many rows were read (it used to load without a word). Parquet files with two or more true/false columns now open instead of being refused.

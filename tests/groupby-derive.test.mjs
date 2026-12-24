@@ -41,4 +41,5 @@ import { groupBy2 } from '../src/query/groupby.mjs';
   const f = groupBy2(c, 6, sel, { key: 'A', key2: 'B', aggs, cache }), g = groupBy2(c, 6, sel, { key: 'A', key2: 'B', aggs });
   assert.deepEqual(f.keys, g.keys); assert.deepEqual(f.keys2, g.keys2); assert.deepEqual(Array.from(f.counts), Array.from(g.counts));
 }
+assert.deepEqual(Array.from(derive(['🍎x', 'é', ''], 3, 'first')), ['🍎', 'é', '']);   // a whole character, never half an emoji
 console.log('groupby-derive: PASS');

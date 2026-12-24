@@ -367,7 +367,7 @@
           await openGrid(dr.dataset.name);
           const d1 = await call({ type: 'derive', source: 'title', fn: 'first', name: 'f1' }), d2 = await call({ type: 'derive', source: 'title', fn: 'length', name: 'n1' });
           const pg = await call({ type: 'page', start: 0, count: 400 });
-          for (let i = 0; i < 400 && ok; i++) { const t = ws[i % ws.length], row = pg.rows[i]; if (String(row[2]) !== t.charAt(0) || String(row[3]) !== String(t.length)) { ok = false; det = 'row ' + i + ': ' + JSON.stringify(row) + ' for ' + JSON.stringify(t); } }
+          for (let i = 0; i < 400 && ok; i++) { const t = ws[i % ws.length], row = pg.rows[i]; if (String(row[2]) !== (t ? String.fromCodePoint(t.codePointAt(0)) : '') || String(row[3]) !== String(t.length)) { ok = false; det = 'row ' + i + ': ' + JSON.stringify(row) + ' for ' + JSON.stringify(t); } }
           if (d1.type === 'error' || d2.type === 'error') { ok = false; det = d1.message || d2.message; }
         }
         add('first letter and length come out the same from stored bytes as from strings', ok, det);
@@ -540,7 +540,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0437 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0931 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
