@@ -1,5 +1,6 @@
 /* Workbench format 3 helper (LFCP format 3, lfc-pack 2.0). Started only when a format 3 file is opened or a Save is written, so the app's start-up and browsing engine (format 1) are unchanged. */
 'use strict';
+delete Object.prototype.__proto__;   /* a column may be named __proto__: with this switch gone, { } keeps it as an ordinary name (a kept table with such a column opened again with empty cells) */
 importScripts('../vendor/lfcp/2.0.0/lfc-pack.js'); //@@IMPORT_LFC3@@
 /* Chromium (Chrome, Edge) lets one tab hold about 124 WebAssembly memories, and every helper takes 7 to 10 of them. When none was left, lfc-pack's reading helpers failed to start and never answered, so a whole-table Save of
    the taxi file never ended (Dec 23). There: at most 3 packing helpers, and format 1 bytes are read on this thread; rb/worker.js keeps room for these (F3MEM). */
@@ -46,6 +47,8 @@ const PLAIN = /^-?\d+(\.\d+)?$/;
 function numsOf(a) { const o = new Float64Array(a.length); for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') { o[i] = NaN; continue; } if (typeof x === 'number') { o[i] = x; continue; } const v = Number(x); if (String(v) !== x && !(PLAIN.test(x) && x.replace(/[-.]/g, '').replace(/^0+(?=\d)/, '').length <= 15)) return a; o[i] = v; } return o; }
 // The same count of decimals in every filled cell of a text-kept number column (0 = they differ, or none).
 function sameDecimals(a) { let d = -1; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') continue; if (typeof x !== 'string') return 0; const p = x.indexOf('.'), k = p < 0 ? 0 : x.length - p - 1; if (d < 0) d = k; else if (d !== k) return 0; if (!k) return 0; } return d < 0 ? 0 : d; }
+/* Columns named constructor, toString, __proto__ and so on: lfc-pack 2.0.0's column reader leaves them out (reported Dec 23), its row reader keeps them. So such a table is read as rows. */
+function byRows(b, meta) { const rows = LfcPack.unpackRows(b), o = Object.create(null); for (const c of meta) { const k = c.name, a = rows.map((r) => (Object.prototype.hasOwnProperty.call(r, k) && r[k] != null ? r[k] : null)); o[k] = a.every((x) => x === null || typeof x === 'number') && a.some((x) => x !== null) ? Float64Array.from(a, (x) => (x === null ? NaN : x)) : a; } return o; }
 let warmed = null;
 self.onmessage = async (e) => {
   const m = e.data || {};
@@ -60,10 +63,10 @@ self.onmessage = async (e) => {
     } else if (m.type === 'save') {   // the Workbench's own Save (format 1 bytes, as kept in this browser) -> a format 3 file for the download
       const t0 = performance.now(), b = new Uint8Array(await m.blob.arrayBuffer());
       const solo = V8F3 || m.alone || (WKFIRST && b.length < 6291456); WKFIRST = false;
-      const cols = await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN', workers: solo ? -1 : undefined }), out = {}, t1 = performance.now();
+      const cols = (m.cols || []).some((c) => c.name in Object.prototype) ? byRows(b, m.cols) : await LfcPack.unpackColumnsParallel(b, { nulls: 'NaN', workers: solo ? -1 : undefined }), out = Object.create(null), t1 = performance.now();
       const num = new Set((m.cols || []).filter((c) => c.type === 'number' || c.type === 'integer').map((c) => c.name));
       const dec = new Map((m.cols || []).filter((c) => c.decimals > 0).map((c) => [c.name, Math.pow(10, c.decimals)]));
-      const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => k in cols) : Object.keys(cols);
+      const order = m.cols && m.cols.length ? m.cols.map((c) => c.name).filter((k) => Object.prototype.hasOwnProperty.call(cols, k)) : Object.keys(cols);
       for (const k of order) {   // a decimal column is kept by the Workbench as whole numbers scaled by 10^decimals: divided back here (n / 10^d gives the same number as reading the decimal text), so every reader sees 1.25, not 125
         let v = cols[k]; const sc = dec.get(k);
         if (ArrayBuffer.isView(v) && !(v instanceof Float64Array)) v = Float64Array.from(v);

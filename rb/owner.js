@@ -1,5 +1,6 @@
 // LFCP Workbench rebuild: shard owner. Parses its byte ranges into shards it keeps, packs them at idle, answers queries on its own rows.
 'use strict';
+delete Object.prototype.__proto__;   /* a column may be named __proto__: with this switch gone, { } keeps it as an ordinary name (a kept table with such a column opened again with empty cells) */
 if ((/Android/.test((self.navigator || {}).userAgent || '') || /[#,&]wmax/.test(location.hash)) && !/nowmax/.test(location.hash)) importScripts(new URL('memcap.js', self.location.href).href);   // Android: small memory maximums, see memcap.js
 /* #busylog (test switch, for device runs): a 4 ms beat in this helper notes every gap of 12 ms or more as [start on the shared clock, ms, the jobs begun inside it, each with how many ms into the gap],
    and sends the list with the next timing line. A gap with no job begun inside it means the helper had no processor time or the browser held it. */
@@ -27,7 +28,7 @@ function parseShard(id, bytes, curPlan, range) {
   if (r.shard.badUtf8 && enc === 'utf-8') { enc = 'windows-1252'; r = P.parseRange(bytes, curPlan, String.fromCharCode(delim), enc); }   // not UTF-8 after all: this owner reads Windows-1252 from here on; the coordinator tells the others (replan)
   const s = r.shard, n = s.n;
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
-  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh, bad: (s.padded || 0) + (s.truncated || 0), open: s.open };   /* bad: rows filled or cut to the header's width */
+  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh, bad: (s.padded || 0) + (s.truncated || 0), extra: s.extra, open: s.open };   /* bad: rows filled or cut to the header's width */
   shards.set(id, sh); return sh;
 }
 // Parquet row group -> shard (same kinds as a parsed CSV range). Unsupported column kinds throw 'pqfallback' and the coordinator hands the file to the current engine.
@@ -658,7 +659,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
-    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, open: sh.open, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
+    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra, open: sh.open, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
     if (!ST.noPrepack) packQ.push(m.id);
   } else if (m.t === 'zpiece') {   // a piece of a zip entry: find a block start (pieces after the first), unpack to the first block boundary at/after 'stop' (rb/pinf.c; method of pugz and rapidgzip)
     const t0 = performance.now(), X = (await WebAssembly.instantiate(m.pmod)).exports, fb = Math.floor(m.from / 8), lb = Math.min(m.csz, Math.ceil(Math.min(m.stop, m.csz * 8) / 8) + (4 << 20));
@@ -686,7 +687,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       const s = Z.cuts[k], e = k + 1 < Z.cuts.length ? Z.cuts[k + 1] : n; let bytes = Z.txt.subarray(s, e);
       if (k + 1 === Z.cuts.length && m.next && m.next.length) { const c = new Uint8Array(bytes.length + m.next.length); c.set(bytes); c.set(m.next, bytes.length); bytes = c; }
       const id = m.base + k; RAW.set(id, bytes); const p = performance.now(); const sh = parseShard(id, bytes, ST.curPlan, [Z.T + s, Z.T + e]); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;
-      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0 });
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra });
       if (!ST.noPrepack) packQ.push(id); }
   } else if (m.t === 'end') {
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp, at0: performance.timeOrigin + ST.t0, at1: performance.timeOrigin + performance.now(), born: performance.timeOrigin, boot: BOOTMS }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
@@ -698,7 +699,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
       if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]), next.catch(() => {});   /* its error is met at the await above */
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1, m.ranges[k][3], m.ranges[k][4]]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
-      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, open: sh.open, at: [b0 + rd.s, b0 + rd.e], b0 });
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra, open: sh.open, at: [b0 + rd.s, b0 + rd.e], b0 });
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
     } } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }   /* a read that failed used to leave the import waiting for ever */

@@ -24,7 +24,7 @@
   // imported or setting the same filter again keeps it, and every real change (filter, sort, new column, delete, import) leaves it unused.
   const VIEWMSG = new Set(['open', 'query', 'derive', 'delete', 'gen', 'genclean', 'import']);
   let viewGen = 0, pre = null, preT = 0, preBusy = null, dataGen = 0, openName = null, qState = '', saveBusy = 0;   // preBusy: the Save made ahead now running ({ g, p })
-  const qKey = (m) => { const f = {}; for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
+  const qKey = (m) => { const f = Object.create(null); for (const k of Object.keys(m.filters || {}).sort()) if (m.filters[k]) f[k] = m.filters[k]; return JSON.stringify({ f, s: m.sort && m.sort.col != null ? m.sort : null }); };
   const viewSig = () => dataGen + '|' + openName + '|' + qState;
   function schedulePre() { clearTimeout(preT); if (REB || /[?&]noprepack=1/.test(location.search)) return;   /* the rebuild does not answer a dry Save (it would keep a file every time); it has its own Save made ahead */ preT = setTimeout(prePack, 2000); }
   async function prePack() {
@@ -128,7 +128,7 @@
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
-  const ROW = 28, WINDOW = 60; const G = { cols: [], filters: {}, sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
+  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
   // Browsers cap element height (Firefox about 17.8M px), so a very long list scales the scrollbar instead of using real row heights.
   const MAXH = 10000000;
   const scaled = () => G.count * ROW > MAXH, spaceHeight = () => Math.min(G.count * ROW, MAXH);
@@ -159,7 +159,7 @@
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
   function previewOpen(m) {
-    Object.assign(G, { preview: true, cols: m.columns, filters: {}, sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
+    Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
   function previewGrow(m) {
@@ -175,7 +175,7 @@
     const r = await call({ type: 'query', filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
     if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
-    G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = r.errors[c.name] || ''; });
+    G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.prototype.hasOwnProperty.call(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
     gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); await loadWindow();
     return r;
@@ -199,7 +199,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: {}, sort: null }); fillTools(); findReset(); lookReset(); setTimeout(() => { try { f3Once({ type: 'warm' }).catch(() => {}); } catch {} }, REB && f3Soon ? 50 : 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); setTimeout(() => { try { f3Once({ type: 'warm' }).catch(() => {}); } catch {} }, REB && f3Soon ? 50 : 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -245,7 +245,7 @@
   let whyJs = null; async function whyRun() {
     const b = $('whygo'), t = whyText(), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('whymsg').textContent = 'Comparing…'; }, 150);
     try { whyJs = whyJs || new Promise((res, rej) => { if (self.WhyPanel) return res(); const s = document.createElement('script'); s.src = 'why-ui.js'; s.onload = res; s.onerror = () => rej(new Error('The panel could not be read')); document.head.appendChild(s); });
-      const [r] = await Promise.all([call({ type: 'why', filters: Object.assign({}, G.filters) }), whyJs]); if (r.type === 'error') { status(r.message, true); return r; }
+      const [r] = await Promise.all([call({ type: 'why', filters: Object.assign(NOF(), G.filters) }), whyJs]); if (r.type === 'error') { status(r.message, true); return r; }
       if (t !== whyText()) return r; WhyPanel.draw($('why'), r, t, { filters: G.filters, file: ($('gridtitle').textContent || '').replace(/^Data: /, '') }); G.whyFor = t; clearTimeout(slow); $('whymsg').textContent = Math.round(performance.now() - t0) + ' ms'; return r;
     } finally { clearTimeout(slow); b.disabled = false; if ($('whymsg').textContent === 'Comparing…') $('whymsg').textContent = ''; }
   }
@@ -401,7 +401,7 @@
           const a = await run({ id: '>=19990' }, { col: 'id', dir: 'asc' }, false), b2 = await run({ id: '>=19990' }, { col: 'id', dir: 'asc' }, true);
           const c = await run({ id: '=777' }, null, false), d2 = await run({ id: '<3' }, { col: 'id', dir: 'desc' }, false), e2 = await run({ id: '>5', name: 'x' }, null, false), e3 = await run({ id: '>5', name: 'x' }, null, true);
           add('number filter skips blocks and gives the same rows', a.q.zoneBlocks > 0 && a.q.zoneBlocks * 5 <= a.q.blocks && a.ids === b2.ids && a.ids === want((r) => +r.id >= 19990) && c.ids === '777' && d2.ids === '2,1,0' && e2.q.count === e3.q.count, 'kept ' + a.q.zoneBlocks + ' of ' + a.q.blocks + ' blocks ' + JSON.stringify(a.q).slice(0, 200) + '; ' + a.q.count + ' rows');
-          await call({ type: 'delete', name: zr.dataset.name }); G.filters = {}; G.sort = null;
+          await call({ type: 'delete', name: zr.dataset.name }); G.filters = NOF(); G.sort = null;
         } else add('number filter skips blocks and gives the same rows', false, zr.message);
       }
       {   // awkward text: quotes, backslash, tab, non-BMP, line separator, and column names that are special to objects
@@ -550,11 +550,11 @@
       add('live: first rows are right', sm(G.rows[0], 0) && sm(G.rows[7], 7));
       G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); let e0 = performance.now(); const q1 = await applyQuery(); T.liveFilterMs = Math.round(performance.now() - e0); T.liveFilterAtMs = Math.round(performance.now() - s);
       add('live: filter finds the last 10 rows', q1.count === 10 && sm(G.rows[0], g.rows - 10) && sm(G.rows[9], g.rows - 1), JSON.stringify(q1).slice(0, 200));
-      G.filters = {}; G.sort = { col: 'score', dir: 'asc' }; buildHead(); e0 = performance.now(); const q2 = await applyQuery(); T.liveSortScoreMs = Math.round(performance.now() - e0); T.liveSortAtMs = Math.round(performance.now() - s);
+      G.filters = NOF(); G.sort = { col: 'score', dir: 'asc' }; buildHead(); e0 = performance.now(); const q2 = await applyQuery(); T.liveSortScoreMs = Math.round(performance.now() - e0); T.liveSortAtMs = Math.round(performance.now() - s);
       T.liveScoreFirst = JSON.stringify(G.rows[0]);
       G.sort = { col: 'note', dir: 'asc' }; buildHead(); e0 = performance.now(); await applyQuery(); T.liveSortTextMs = Math.round(performance.now() - e0); T.liveTextFirst = JSON.stringify(G.rows[0]);
       G.filters = { note: 'note 7000' }; G.sort = null; buildHead(); e0 = performance.now(); const q3 = await applyQuery(); T.liveTextFilterMs = Math.round(performance.now() - e0); T.liveTextCount = q3.count; T.liveTextFirstRow = JSON.stringify(G.rows[0]);
-      G.filters = {}; G.sort = null; buildHead(); await applyQuery();
+      G.filters = NOF(); G.sort = null; buildHead(); await applyQuery();
     };
     if (g.type === 'generated') { s = performance.now(); res = await runImport(g.file, false, (() => { const o = {}; const b = /[?&]bb=(\d+)/.exec(location.search), l = /[?&]lv=(\d+)/.exec(location.search); if (/[?&]untyped=1/.test(location.search)) o.untyped = true; if (liveOn) o.live = true; { const mp = /[?&]mp=(\d+)/.exec(location.search); if (mp) o.morePack = +mp[1]; } if (/[?&]livexfer=1/.test(location.search)) o.liveXfer = true; if (b) o.blockBytes = +b[1]; const sg = /[?&]seg=(\d+)/.exec(location.search); if (sg) o.segBytes = +sg[1]; const cb = /[?&]cb=(\d+)/.exec(location.search); if (cb) o.colBlockBytes = +cb[1]; const pw = /[?&]pw=(\d+)/.exec(location.search); if (pw) o.packWorkers = +pw[1]; if (l) o.level = +l[1]; return Object.keys(o).length ? o : undefined; })()); T.importMs = Math.round(performance.now() - s); }
     add('import finished', res && res.type === 'done', res && res.message);
@@ -567,12 +567,12 @@
         G.sort = { col: 'score', dir: 'asc' }; buildHead(); await applyQuery(); add('live: score sort first row equals the saved file', JSON.stringify(G.rows[0]) === T.liveScoreFirst, T.liveScoreFirst + ' | ' + JSON.stringify(G.rows[0]));
         G.sort = { col: 'note', dir: 'asc' }; buildHead(); await applyQuery(); add('live: text sort first row equals the saved file', JSON.stringify(G.rows[0]) === T.liveTextFirst, T.liveTextFirst + ' | ' + JSON.stringify(G.rows[0]));
         G.filters = { note: 'note 7000' }; G.sort = null; buildHead(); const qa = await applyQuery(); add('live: text filter count and first row equal the saved file', qa.count === T.liveTextCount && JSON.stringify(G.rows[0]) === T.liveTextFirstRow, qa.count + ' vs ' + T.liveTextCount);
-        G.filters = {}; G.sort = null; buildHead(); await applyQuery();
+        G.filters = NOF(); G.sort = null; buildHead(); await applyQuery();
       }
       const same = (row, i) => JSON.stringify(row) === JSON.stringify(cells(i));
       add('first rows are right', same(G.rows[0], 0) && same(G.rows[7], 7));
       { const t1 = performance.now(); for (const f of [0.11, 0.37, 0.52, 0.73, 0.94]) await call({ type: 'page', start: Math.floor(g.rows * f), count: 30 }); T.pageColdMs = Math.round((performance.now() - t1) / 5 * 10) / 10; }   // average time to fetch 30 rows from far apart places
-      { G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); const e0 = performance.now(); const qq = await applyQuery(); T.earlyFilterMs = Math.round(performance.now() - e0); add('first filter, right after opening, finds the last 10 rows', qq.count === 10, JSON.stringify(qq)); G.filters = { score: '>=99.9' }; buildHead(); const e1 = performance.now(); await applyQuery(); T.earlyScoreMs = Math.round(performance.now() - e1); G.filters = {}; buildHead(); await applyQuery(); }   // while the background warm-up is still running; the score column is a decimal that needs decoding
+      { G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); const e0 = performance.now(); const qq = await applyQuery(); T.earlyFilterMs = Math.round(performance.now() - e0); add('first filter, right after opening, finds the last 10 rows', qq.count === 10, JSON.stringify(qq)); G.filters = { score: '>=99.9' }; buildHead(); const e1 = performance.now(); await applyQuery(); T.earlyScoreMs = Math.round(performance.now() - e1); G.filters = NOF(); buildHead(); await applyQuery(); }   // while the background warm-up is still running; the score column is a decimal that needs decoding
       const sc = $('gridscroll'), jump = async (frac) => { sc.scrollTop = Math.round((sc.scrollHeight - sc.clientHeight) * frac); await new Promise((r) => setTimeout(r, 600)); };
       s = performance.now(); await jump(1); T.lastPageMs = Math.round(performance.now() - s - 600);
       const lastRow = G.rows[G.rows.length - 1]; add('scrolling to the end shows the last row', lastRow && same(lastRow, g.rows - 1), lastRow && lastRow[0] + ' vs ' + (g.rows - 1));
@@ -592,7 +592,7 @@
       add('range filter on half the rows', qr.count === g.rows - Math.floor(g.rows * 0.5), String(qr.count));
       G.filters = { id: '>=' + (g.rows - 10) }; buildHead(); await applyQuery();
       add('the filtered rows are the last 10', G.rows.length === 10 && same(G.rows[0], g.rows - 10) && same(G.rows[9], g.rows - 1), G.rows[0] && G.rows[0][0]);
-      G.filters = {}; G.sort = { col: 'id', dir: 'desc' }; buildHead(); s = performance.now(); const q2 = await applyQuery(); T.sortMs = Math.round(performance.now() - s);
+      G.filters = NOF(); G.sort = { col: 'id', dir: 'desc' }; buildHead(); s = performance.now(); const q2 = await applyQuery(); T.sortMs = Math.round(performance.now() - s);
       add('sorting the whole file high to low puts the last row first', q2.count === g.rows && same(G.rows[0], g.rows - 1) && same(G.rows[5], g.rows - 6), G.rows[0] && G.rows[0][0]);
       G.sort = { col: 'score', dir: 'asc' }; buildHead(); await new Promise((r) => setTimeout(r, 4000)); s = performance.now(); const q3 = await applyQuery(); T.sortScoreMs = Math.round(performance.now() - s); T.scoreLoadMs = q3.loadMs; T.scoreParts = { workerMs: q3.ms, loadMs: q3.loadMs, selMs: q3.selMs };   // where the time goes: worker total, column load, selection
       G.sort = { col: 'note', dir: 'asc' }; buildHead(); await new Promise((r) => setTimeout(r, 6000)); s = performance.now(); const q4 = await applyQuery(); T.sortTextMs = Math.round(performance.now() - s); T.textLoadMs = q4.loadMs; T.textParts = { workerMs: q4.ms, loadMs: q4.loadMs, selMs: q4.selMs }; add('sorting by a text column (note) works', q4.count === g.rows && !!G.rows[0], G.rows[0] && G.rows[0][4]);
@@ -603,7 +603,7 @@
         s = performance.now(); const f2 = await applyQuery(); const warm = Math.round(performance.now() - s);
         T.fullMatch[ni ? 'perRow' : 'shortcut'] = [cold, warm]; add('a filter every row satisfies keeps all rows (' + (ni ? 'tested per row' : 'shortcut') + ')', f1.count === g.rows && f2.count === g.rows && !!G.rows[0] && same(G.rows[0], 0), f1.count + ' rows' + (f1.allInside ? ', no per-row test' : ''));
       }
-      G.noInside = false; G.filters = {};
+      G.noInside = false; G.filters = NOF();
       G.sort = { col: 'score', dir: 'asc' }; buildHead(); await applyQuery();
       add('sorting by score keeps empty scores last', q3.count === g.rows && G.rows[0] && G.rows[0][2] !== '', G.rows[0] && G.rows[0][2]);
       $('gridbox').hidden = true; await call({ type: 'delete', name: d.name });

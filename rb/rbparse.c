@@ -217,7 +217,7 @@ EXPORT("parse") u32 parse(u32 len){
       u32 fs, fe, nx; int esc = 0;
       if (s[p] == 34) {   // quoted cell
         u32 q = p + 1; fs = q;
-        for (;;) { q = find1(s, q, 34); if (q >= len) { g_open = 1; fe = len; nx = len; goto cell; } if (s[q + 1] == 34) { esc = 1; q += 2; continue; } break; }
+        for (;;) { q = find1(s, q, 34); if (q >= len) { g_open |= 1; fe = len; nx = len; goto cell; } if (s[q + 1] == 34) { esc = 1; q += 2; continue; } break; }
         fe = q; nx = q + 1;
         if (s[nx] != D && s[nx] != 10 && !(s[nx] == 13 && s[nx + 1] == 10)) {   // text after the closing quote joins the cell as plain text: keep the raw cell as text (no quote handling)
           u32 e2 = find2(s, nx, D, 10); if (e2 > len) e2 = len; fs = p; fe = e2; if (fe > fs && s[fe - 1] == 13 && s[fe] == 10) fe--; nx = fe; esc = 0;
@@ -229,6 +229,7 @@ EXPORT("parse") u32 parse(u32 len){
       }
     cell:
       if (c < n) { if (!put(c, r, s + fs, fe - fs, esc)) { g_rows = r; return 0; } }
+      else if (fe > fs) g_open |= 2;   // a filled cell past the last column (read by open_quote(), bit 1): the caller must not drop it
       c++;
       if (nx < len && s[nx] == 13 && s[nx + 1] == 10) nx++;
       if (nx >= len || s[nx] == 10) { p = nx + 1; break; }
