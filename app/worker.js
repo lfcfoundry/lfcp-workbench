@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.2212 */
+/* build 2026.12.24.0024 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -51,7 +51,13 @@ function portWorker(p) {
   return w;
 }
 function mkWorker() {
-  try { return new Worker(self.location.href); } catch (e) { if (!POOL.length) throw e; return portWorker(POOL.shift()); }
+  try { return calmStop(new Worker(self.location.href)); } catch (e) { if (!POOL.length) throw e; return portWorker(POOL.shift()); }
+}
+// Firefox 158: when helpers are stopped the moment they finish, a helper started around then sometimes never starts, with no error, and the import or Save waits for it forever (stress page: 9 of 9 runs stuck; 0 of 9 when stopped 0.4 s later). So there a stop takes effect at once for this thread, and the browser is asked 0.4 s later.
+function calmStop(w) {
+  if (!/Firefox\//.test((self.navigator && navigator.userAgent) || '')) return w;
+  let stopped = false; w.terminate = () => { if (stopped) return; stopped = true; w.onmessage = null; w.onerror = null; w.postMessage = () => {}; setTimeout(() => Worker.prototype.terminate.call(w), 400); };
+  return w;
 }
 if (self.origin === 'null' && /^blob:/.test(self.location.href)) { let blocked = false; try { new Worker(self.location.href).terminate(); } catch { blocked = true; } if (blocked) self.postMessage({ type: 'helperPool', n: 8 }); }   // opaque origin (a page opened from a file): ask the page for helpers
 self.addEventListener('message', (e) => {   // a helper made by the page: talk to the importing worker over the port
@@ -3684,11 +3690,12 @@ async function exportLfcp(m) {
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS || (isChromium && view.live) ? 2 : 13) ? self.__keep : null;
-    const SP = self.__spare, parOK = !/Firefox\//.test(self.navigator.userAgent) && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
+    const ffFew = isFirefox && Math.ceil(count / BATCH) < 32;   // Firefox, up to about 500,000 rows: helpers save no faster (first Save level, second Save 50 ms slower at 200,000 and 400,000 rows), so this thread packs; above that they win (700,000 rows: 2.0 to 1.5 s, second Save 1.04 to 0.48 s)
+    const SP = self.__spare, parOK = !ffFew && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
-    let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || isFirefox || !(kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
-    lent = null; if (!parOK && !npool && !isFirefox && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
-    if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
+    let pool = null; const npool = parOK || ffFew || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
+    lent = null; if (!parOK && !npool && !ffFew && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
+    if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(mkWorker()); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
     const drain = async () => { while (results.has(emit)) { const r = results.get(emit); results.delete(emit); emit++; await write(packer2.pushPacked(r)); } };
     const hpT = new Map();   // per-helper Save timing for the raw line (blocks answered, first and last answer, ms from the Save's own clock)

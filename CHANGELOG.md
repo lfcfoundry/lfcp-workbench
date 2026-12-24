@@ -4,6 +4,9 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## December 24
+- Live app (2026.12.24.0024): in Firefox, imports and Saves no longer get stuck when a background helper fails to start, and Save of a large table is faster (above about 500,000 rows).
+
 ## December 23
 - Live app (2026.12.23.2212): a number filter on a whole-number column no longer keeps rows with an empty cell.
 - Live app (2026.12.23.2001): columns named like "constructor" or "toString" keep their data in exports, filters, sorts, summaries and Save, including "__proto__".
