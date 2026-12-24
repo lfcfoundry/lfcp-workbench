@@ -34,6 +34,8 @@ async function readTable(b) {
 // Plain decimals of up to 15 digits ("5.00", "-0.5") also become numbers: every such value is the double nearest to its text, so only trailing zeros of the spelling are not kept (older Workbench builds stored decimal columns as text).
 const PLAIN = /^-?\d+(\.\d+)?$/;
 function numsOf(a) { const o = new Float64Array(a.length); for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') { o[i] = NaN; continue; } if (typeof x === 'number') { o[i] = x; continue; } const v = Number(x); if (String(v) !== x && !(PLAIN.test(x) && x.replace(/[-.]/g, '').replace(/^0+(?=\d)/, '').length <= 15)) return a; o[i] = v; } return o; }
+// lfc-pack picks a plain list's kind from its first value: a list mixing numbers, text and true/false (JSON imports) is written as text, or values would be lost or changed.
+function oneKind(a) { let t = ''; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null) continue; const k = typeof x; if (!t) t = k; else if (k !== t) return a.map((y) => (y == null ? y : String(y))); } return a; }
 let warmed = null;
 self.onmessage = async (e) => {
   const m = e.data || {};
@@ -56,6 +58,7 @@ self.onmessage = async (e) => {
         if (ArrayBuffer.isView(v) && !(v instanceof Float64Array)) v = Float64Array.from(v);
         if (sc && v instanceof Float64Array) { const o = new Float64Array(v.length); for (let i = 0; i < v.length; i++) o[i] = v[i] / sc; v = o; }
         else if (Array.isArray(v) && num.has(k)) v = numsOf(v);
+        if (Array.isArray(v)) v = oneKind(v);
         out[k] = v;
       }
       // Firefox: pack on this thread. Background workers started from this worker can freeze there, and then the Save never ends (Dec 23, 2026: phone user agent, 1.5 million rows, 3 of 6). Same bytes.
