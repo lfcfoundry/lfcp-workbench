@@ -28,11 +28,14 @@
   }
   const table = (rows, keys) => rows.length ? '<div class="wrap"><table><thead><tr>' + keys.map((k) => '<th>' + esc(k) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + keys.map((k) => '<td title="' + esc(r[k]) + '">' + esc(r[k]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p>No rows.</p>';
 
-  // Nothing waits forever without saying so: while any call is unanswered the engine is asked every 5 s whether it is alive; after 45 s of silence the page says it stopped (Firefox can freeze the engine outright; only a reload brings it back).
-  let quiet = 0;
-  setInterval(() => { if (!waiters.size) { quiet = 0; return; } if (++quiet > 9) status('The browser stopped responding to this page, so this did not finish. Reload the page and try again. Tables already saved in this browser are kept.', true); worker.postMessage({ type: 'ping' }); }, 5000);
+  // Nothing waits forever without saying so. While a call is unanswered the engine is asked every 5 s whether it is alive. After 45 s of silence, or 2 minutes of an import
+  // with no progress (a helper that never starts), the page says so, offers to keep waiting, and takes the words back when the engine gets on again.
+  const STUCK = 'No answer for a while. With a very large file you can keep waiting. If nothing changes, reload the page and try again; tables already saved in this browser are kept.';
+  let quiet = 0, idle = 0, before = null;
+  const unstick = () => { if (before !== null && $('status').textContent === STUCK) status(before[0], before[1]); before = null; };
+  setInterval(() => { if (!waiters.size) { quiet = idle = 0; unstick(); return; } quiet++; idle = $('prog').hidden ? 0 : idle + 1; if ((quiet > 9 || idle > 24) && before === null) { before = [$('status').textContent, $('status').classList.contains('bad')]; status(STUCK, true); } worker.postMessage({ type: 'ping' }); }, 5000);
   worker.onmessage = (e) => {
-    const m = e.data || {}; quiet = 0;
+    const m = e.data || {}; quiet = 0; if (m.type !== 'pong') { idle = 0; unstick(); } else if (idle <= 24) unstick();
     if (m.type === 'progress') { $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice') { encNote = m.text || ''; if (m.widths) fwGuess = m.widths; return; }
@@ -212,14 +215,7 @@
   // Firefox: a second file read in the same helper goes to its own background workers, which can freeze there (the Save then never ends), so each Save gets a fresh helper, started and warmed right away.
   function freshF3() { if (!/Firefox\//.test(navigator.userAgent)) return; setTimeout(() => { if (!F3 || f3wait.size) return; F3.terminate(); F3 = null; try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 0); }
   function toFormat3(r) { return new Promise((res, rej) => { const id = ++f3seq; f3wait.set(id, { res: (d) => { r.f3split = d.split; res(d.bytes); freshF3(); }, rej }); f3().postMessage({ type: 'save', id, blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); }); }
-  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await watched(saveLfcpRun(download)); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
-  // A Save never waits forever: while it runs the engine is asked every 5 s whether it is alive, and after 30 s without an answer the Save is reported as failed (Firefox has frozen the engine outright; only a reload brings it back).
-  function watched(p) {
-    return new Promise((res, rej) => {
-      let quiet = 0; const t = setInterval(() => { if (++quiet > 6) { clearInterval(t); const message = 'Save did not finish: the browser stopped responding to this page. Reload the page and Save again. Tables already saved in this browser are kept.'; status(message, true); res({ type: 'error', message }); return; } call({ type: 'ping' }).then(() => { quiet = 0; }); }, 5000);
-      p.then((r) => { clearInterval(t); res(r); }, (e) => { clearInterval(t); rej(e); });
-    });
-  }
+  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await saveLfcpRun(download); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
   async function saveLfcpRun(download) {
     const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
     const ready = download && pre && pre.g === viewSig() ? pre : null;
@@ -538,7 +534,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1939 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.2006 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
