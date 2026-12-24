@@ -10,7 +10,7 @@ const NUM_FNS = {
   minute: (s) => (s.length >= 16 ? two(s, 14) : NaN),
   length: (s) => s.length,
 };
-const TEXT_FNS = { upper: (s) => s.toUpperCase(), lower: (s) => s.toLowerCase(), trim: (s) => s.trim(), first: (s) => s.charAt(0) };
+const TEXT_FNS = { upper: (s) => s.toUpperCase(), lower: (s) => s.toLowerCase(), trim: (s) => s.trim(), first: (s) => (s ? String.fromCodePoint(s.codePointAt(0)) : '') };
 export const DERIVE_FUNCTIONS = [...Object.keys(NUM_FNS), ...Object.keys(TEXT_FNS)];
 export const isNumberDerive = (fn) => fn in NUM_FNS;
 export function derive(src, n, fn) {

@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0437 */
+/* build 2026.12.24.0931 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -81,7 +81,14 @@ const move = (p) => { const r = Promise.resolve(p).catch(() => {}); moving = mov
 async function saveTurn(m) {
   saving++;
   try { await moving; const w = dateGate && view && dateNeeds(m); if (w) { m.__d = performance.now(); await w; m.__d2 = performance.now(); } await exportLfcp(m); }
-  finally { if (!--saving) while (held.length && !saving) self.onmessage({ data: held.shift() }); }
+  finally { release(); }
+}
+// Export (CSV) reads the open view over many turns too: it waits for a filter or sort still running, and later changes wait for it.
+const release = () => { if (!--saving) while (held.length && !saving) self.onmessage({ data: held.shift() }); };
+async function exportTurn(m) {
+  saving++;
+  try { await moving; await exportView(m); }
+  finally { release(); }
 }
 self.onmessage = async (e) => {
   if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
@@ -118,7 +125,7 @@ self.onmessage = async (e) => {
   else if (m.type === 'open') move(openView(m));
   else if (m.type === 'query') { const v = view, c0 = v && v.cgen; move(queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; })); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'page') pageView(m);
-  else if (m.type === 'export') exportView(m);
+  else if (m.type === 'export') exportTurn(m);
   else if (m.type === 'derive') move(deriveColumn(m));
   else if (m.type === 'groupby') groupView(m);
   else if (m.type === 'exportSummary') exportSummary(m);
@@ -3440,12 +3447,13 @@ function mergeDicts(blocks, rows) {
 const ASCII1 = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
 // first code unit and length in UTF-16 units of the text at b[s..e), the same answers as String charAt(0) and length on the decoded text (valid UTF-8: a 4-byte character counts 2 units)
 const CP1 = new Map();
+const firstChar = (t) => (t ? String.fromCodePoint(t.codePointAt(0)) : '');   // a whole character: an emoji is two units long
 function firstUnit(b, s, e, dec) {
   if (s >= e) return ''; const c = b[s]; if (c < 128) return ASCII1[c];
   let cp = -1;   // well-formed 2 and 3 byte sequences are decoded by hand (a decoder call per row costs about 100 ns); anything else (4 byte, damaged) goes to the decoder
   if (c >= 0xC2 && c < 0xE0) { if (s + 1 < e && (b[s + 1] & 0xC0) === 0x80) cp = ((c & 31) << 6) | (b[s + 1] & 63); }
   else if (c >= 0xE0 && c < 0xF0) { if (s + 2 < e && (b[s + 1] & 0xC0) === 0x80 && (b[s + 2] & 0xC0) === 0x80) { cp = ((c & 15) << 12) | ((b[s + 1] & 63) << 6) | (b[s + 2] & 63); if (cp < 0x800 || (cp >= 0xD800 && cp < 0xE000)) cp = -1; } }
-  if (cp < 0) return dec.decode(b.subarray(s, Math.min(e, s + 4))).charAt(0);
+  if (cp < 0) return firstChar(dec.decode(b.subarray(s, Math.min(e, s + 4))));
   let r = CP1.get(cp); if (r === undefined) { r = String.fromCharCode(cp); CP1.set(cp, r); } return r;
 }
 function unitLength(b, s, e) { let n = 0; for (let i = s; i < e; i++) { const c = b[i]; if ((c & 0xC0) !== 0x80) n += c >= 0xF0 ? 2 : 1; } return n; }
@@ -3456,7 +3464,7 @@ async function deriveFromBytes(fn, name, total) {
     if (view !== v) throw new Error('The data changed.');
     const x = e.cols[name], n = e.n;
     if (x == null) { for (let i = 0; i < n; i++) out[at + i] = num ? NaN : ''; }
-    else if (Array.isArray(x)) { for (let i = 0; i < n; i++) { const t = x[i]; out[at + i] = typeof t === 'string' ? (num ? t.length : t.charAt(0)) : (num ? NaN : ''); } }
+    else if (Array.isArray(x)) { for (let i = 0; i < n; i++) { const t = x[i]; out[at + i] = typeof t === 'string' ? (num ? t.length : firstChar(t)) : (num ? NaN : ''); } }
     else if (x.kind === 'dict') { const lb = x.labels, nl = lb.start.length, lab = num ? new Float64Array(nl) : new Array(nl); for (let q = 0; q < nl; q++) lab[q] = one(lb.bytes, lb.start[q], lb.end[q]); const ids = x.ids; for (let i = 0; i < n; i++) out[at + i] = lab[ids[i]]; }
     else { const b = x.bytes, st = x.start, en = x.end; for (let i = 0; i < n; i++) out[at + i] = one(b, st[i], en[i]); }
     at += n; if (++k % 8 === 0) await yieldNow();
