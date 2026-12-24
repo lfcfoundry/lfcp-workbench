@@ -165,7 +165,9 @@ function apply(){const t=performance.now();const ks=Object.keys(F);ord=null;
   $('#sb').textContent=(len()===N?nf(N)+' rows':nf(len())+' of '+nf(N)+' rows')+(H.made?' \u00b7 made '+H.made:'');document.querySelectorAll('#hd .h').forEach((d,i)=>d.dataset.s=S&&S.i===i?(S.d>0?'up':'down'):'');
   $('#sp').style.height=Math.min(len()*RH,8e6)+'px';$('#g').scrollTop=0;draw();if(window.P!=null)panel(P);window.applied=performance.now()-t}
 function mk(h,f){if(h.k==='n'){const m=/^\s*(>=|<=|>|<|=)?\s*(-?[\d.]+)\s*$/.exec(f);if(!m)return[h.c,new Uint8Array(0)];const v=Math.round(+m[2]*10**h.d*1e6)/1e6-h.mn+1,o=m[1]||'=';return[h.c,null,Math.max(1,o==='>'?Math.floor(v)+1:o==='>='||o==='='?Math.ceil(v):1),o==='<'?Math.ceil(v)-1:o==='<='||o==='='?Math.floor(v):Infinity]}
-  const m=new Uint8Array(h.words.length),ex=f[0]==='=',s=(ex?f.slice(1):f).toLowerCase();h.words.forEach((w,i)=>{const l=w.toLowerCase();m[i]=ex?l===s:l.includes(s)});return[h.c,m]}
+  const m=new Uint8Array(h.words.length),q=/^\s*(>=|<=|>|<)\s*(-?[\d.]+)\s*$/.exec(f),nr=/^-?\d+(\.\d+)?$/;
+  if(q&&h.words.every(w=>w===''||nr.test(w))){const v=+q[2],o=q[1];h.words.forEach((w,i)=>{const x=+w;m[i]=w!==''&&(o==='>'?x>v:o==='<'?x<v:o==='>='?x>=v:x<=v)?1:0});return[h.c,m]} // numbers kept as text (mixed decimals)
+  const ex=f[0]==='=',s=(ex?f.slice(1):f).toLowerCase();h.words.forEach((w,i)=>{const l=w.toLowerCase();m[i]=ex?l===s:l.includes(s)});return[h.c,m]}
 function bycode(o,c,d){if(c instanceof Float64Array)return o.slice().sort((x,y)=>d*(c[x]-c[y]));let a=o,b=new Uint32Array(o.length),mx=0;for(let i=0;i<o.length;i++)if(c[o[i]]>mx)mx=c[o[i]];for(let s=0;s<32&&(s===0||mx>>>s);s+=16){const k=new Uint32Array(65537);for(let i=0;i<a.length;i++){const x=(c[a[i]]>>>s)&65535;k[(d>0?x:65535-x)+1]++}for(let i=0;i<65536;i++)k[i+1]+=k[i];for(let i=0;i<a.length;i++){const x=(c[a[i]]>>>s)&65535;b[k[d>0?x:65535-x]++]=a[i]}[a,b]=[b,a]}return a}
 function draw(){const g=$('#g'),n=len(),hh=$('#hd').offsetHeight,vis=Math.ceil(g.clientHeight/RH)+1,full=n*RH,sh=Math.min(full,8e6),max=Math.max(1,sh+hh-g.clientHeight),top=g.scrollTop,first=full<=8e6?Math.floor(top/RH):Math.floor(top/max*Math.max(0,n-vis+2)),y=full<=8e6?first*RH:top;
   const f=document.createDocumentFragment();for(let k=first;k<Math.min(n,first+vis);k++){const i=at(k),r=el('div','r'+(k&1?' o':''));r.style.top=y+(k-first)*RH+'px';const nb=el('button','nt',notes[i]?'\u25cf':'+');nb.title=notes[i]||'Add a note to this row';nb.setAttribute('aria-label','Note');nb.onclick=()=>note(i);if(notes[i])r.classList.add('has');r.append(nb);C.forEach((h,j)=>{const d=el('div',h.k==='n'?'num':'',cell(h,i));d.style.width=W[j]+'px';r.append(d)});f.append(r)}$('#rw').replaceChildren(f)}
@@ -285,7 +287,10 @@ function open(ctx) {
   const close = () => { if (w) w.terminate(); if (url) URL.revokeObjectURL(url); d.remove(); };
   q('.pgx').onclick = close; d.addEventListener('cancel', close);
   q('.pgti').value = ctx.name; d.showModal();
-  const ask = (x, tr) => new Promise((ok, no) => { w.onerror = (e) => no(Error(e.message)); w.onmessage = (e) => (e.data.err ? no(Error(e.data.err)) : ok(e.data)); w.postMessage(x, tr || []); });
+  /* one step at a time: the worker's next answer always belongs to the step that asked (a press during the link suggestions took their answer for the page and wrote an empty one) */
+  let turn = Promise.resolve();
+  const ask = (x, tr) => { const p = turn.then(() => ask1(x, tr)); turn = p.catch(() => {}); return p; };
+  const ask1 = (x, tr) => new Promise((ok, no) => { w.onerror = (e) => no(Error(e.message)); w.onmessage = (e) => (e.data.err ? no(Error(e.data.err)) : ok(e.data)); w.postMessage(x, tr || []); });
   const say = (t, bad) => { st.textContent = t; st.classList.toggle('bad', !!bad); };
   const ready = (async () => {
     say('Reading the ' + nf(ctx.count) + ' rows now shown...');
