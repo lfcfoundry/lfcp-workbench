@@ -2,7 +2,7 @@
 'use strict';
 importScripts('../vendor/lfcp/0.14.10/lfc-pack.js'); //@@IMPORT_LFC@@
 
-const DIR = 'lfcfoundry-workbench', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
+const DIR = 'lt-workbench-test', CATALOG = 'catalog.json', SLICE = 256 * 1024, FLUSH = 256 * 1024;
 const enc = new TextEncoder(), jobs = new Map();
 let core = null;
 let NOQ = false;   // this import reads a space-separated list whose quote marks are ordinary characters (see spaceNoQuote)

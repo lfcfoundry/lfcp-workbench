@@ -129,7 +129,7 @@ const panel = () => {
   setBar(ST.jobs.length ? ST.results.length / ST.jobs.length : 0);
 };
 setInterval(() => { if (ST && ST.running) panel(); }, 500);
-async function wipe() { try { const d = await navigator.storage.getDirectory(); await d.removeEntry('lfcfoundry-workbench', { recursive: true }).catch(() => {}); await d.removeEntry('lt-unzip.csv').catch(() => {}); } catch (e) { /* none */ } }
+async function wipe() { try { const d = await navigator.storage.getDirectory(); await d.removeEntry('lt-workbench-test', { recursive: true }).catch(() => {}); await d.removeEntry('lt-unzip.csv').catch(() => {}); } catch (e) { /* none */ } }
 // ---- test files: downloaded from this site (the public Wikimedia and NASA servers do not allow downloads from other sites), unpacked in the browser, kept in browser storage ----
 async function hosted(name, parts, header, label, plain) {
   const dir = await navigator.storage.getDirectory();
