@@ -11,7 +11,8 @@
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
-  const call = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list' && msg.type !== 'ping') p.then(schedulePre, schedulePre); return p; };
+  let sending = null;   // from a Save tap until the Save has reached the worker: a step that changes the view waits, so the Save holds the rows that were on screen
+  const call = (msg) => { if (sending && VIEWMSG.has(msg.type)) return sending.then(() => call(msg)); if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq); waiters.set(id, resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list' && msg.type !== 'ping') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -218,9 +219,14 @@
     });
   }
   async function saveLfcpRun(download) {
-    const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
-    const ready = download && pre && pre.g === viewSig() ? pre : null;
-    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
+    const w = settled(); if (w) await w; status('Saving LFCP…');
+    let sent, ready, asked; const gate = sending = new Promise((res) => { sent = res; });
+    try {
+      if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
+      ready = download && pre && pre.g === viewSig() ? pre : null;
+      asked = call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null });
+    } finally { if (sending === gate) sending = null; sent(); }
+    const r = await asked; if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0;
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
@@ -535,7 +541,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0204 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0227 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

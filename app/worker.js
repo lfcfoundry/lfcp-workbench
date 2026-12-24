@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0204 */
+/* build 2026.12.24.0227 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -74,11 +74,22 @@ let dateHurry = false;   // an op waits for a date column: the column being made
 // Maps keyed by names from the user's file have no prototype: a column called "constructor", "toString" or "__proto__" is an ordinary entry.
 const byName = () => Object.create(null);
 delete Object.prototype.__proto__;   // in this worker "__proto__" is then an ordinary name in plain objects too (lfc-pack's row objects)
+// A Save reads the open view over many turns, so a step that changes the view waits for it (and a Save waits for a step still running).
+let saving = 0, moving = null; const held = [];
+const CHANGES = new Set(['query', 'derive', 'open', 'import', 'delete']), READS = new Set(['export', 'groupby', 'exportSummary', 'exportLfcp']);
+const move = (p) => { const r = Promise.resolve(p).catch(() => {}); moving = moving ? Promise.all([moving, r]) : r; };
+async function saveTurn(m) {
+  saving++;
+  try { await moving; const w = dateGate && view && dateNeeds(m); if (w) { m.__d = performance.now(); await w; m.__d2 = performance.now(); } await exportLfcp(m); }
+  finally { if (!--saving) while (held.length && !saving) self.onmessage({ data: held.shift() }); }
+}
 self.onmessage = async (e) => {
   if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
   const m = e.data || {}; if (m.filters) m.filters = Object.assign(byName(), m.filters); if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
-  if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
+  if (saving && !m.dry && (CHANGES.has(m.type) || (held.length && READS.has(m.type)))) { held.push(m); return; }
+  if (m.type === 'cancel' && held.some((h) => h.id === m.id)) { held.splice(held.findIndex((h) => h.id === m.id), 1); send('cancelled', m.id, {}); }
+  else if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
   else if (m.type === 'attachPort') { /* handled above */ }
   else if (m.type === 'parseJob') parseJob(m);
@@ -101,13 +112,14 @@ self.onmessage = async (e) => {
   else if (m.type === 'verify') verify(m);
   else if (m.type === 'gen') genBig(m);
   else if (m.type === 'genclean') store.remove('scratch-big.csv').then(() => send('cleaned', m.id, {}));
+  else if (m.type === 'exportLfcp' && !m.dry && !(view && view.preview)) saveTurn(m);
   else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
   else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
-  else if (m.type === 'open') openView(m);
-  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; }); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
+  else if (m.type === 'open') move(openView(m));
+  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; move(queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; })); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'page') pageView(m);
   else if (m.type === 'export') exportView(m);
-  else if (m.type === 'derive') deriveColumn(m);
+  else if (m.type === 'derive') move(deriveColumn(m));
   else if (m.type === 'groupby') groupView(m);
   else if (m.type === 'exportSummary') exportSummary(m);
   else if (m.type === 'exportLfcp') exportLfcp(m);
