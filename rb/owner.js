@@ -28,7 +28,7 @@ function parseShard(id, bytes, curPlan, range) {
   if (r.shard.badUtf8 && enc === 'utf-8') { enc = 'windows-1252'; r = P.parseRange(bytes, curPlan, String.fromCharCode(delim), enc); }   // not UTF-8 after all: this owner reads Windows-1252 from here on; the coordinator tells the others (replan)
   const s = r.shard, n = s.n;
   for (let c = 0; c < s.cols.length; c++) if (r.plan[c].kind === 'text') { const x = s.cols[c]; x.start = x.off.subarray(0, n); x.end = x.off.subarray(1); }
-  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, q: null, enc, hasHigh: s.hasHigh, bad: (s.padded || 0) + (s.truncated || 0), extra: s.extra, open: s.open };   /* bad: rows filled or cut to the header's width */
+  const sh = { id, r0: 0, n, cols: s.cols, kind: r.plan.map((p) => QKIND[p.kind]), plan: r.plan, meta: r.meta, buf: s.buf, range, widened: r.widened, flags: r.plan.some((p, c) => !!p.numText !== !!(curPlan[c] && curPlan[c].numText) || !!p.blank !== !!(curPlan[c] && curPlan[c].blank)), q: null, enc, hasHigh: s.hasHigh, bad: (s.padded || 0) + (s.truncated || 0), extra: s.extra, open: s.open };   /* bad: rows filled or cut to the header's width */
   shards.set(id, sh); return sh;
 }
 // Parquet row group -> shard (same kinds as a parsed CSV range). Unsupported column kinds throw 'pqfallback' and the coordinator hands the file to the current engine.
@@ -659,7 +659,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - t0, readMs: tr, parseMs: tp }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
   } else if (m.t === 'bytes') {
     RAW.set(m.id, m.bytes); const p = performance.now(); const sh = parseShard(m.id, m.bytes, ST.curPlan, m.range); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;   // the range's bytes are kept until the final plan, for any range parsed again (no Blob copies: those cost ~0.7 s on taxi in Chromium)
-    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra, open: sh.open, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
+    self.postMessage({ t: 'meta', id: m.id, n: sh.n, plan: sh.widened.length || sh.flags ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra, open: sh.open, crc: m.crc ? RbUnpack.crc32(m.bytes) : null, len: m.bytes.length });   // zip: this range's CRC-32, combined in order by the coordinator
     if (!ST.noPrepack) packQ.push(m.id);
   } else if (m.t === 'zpiece') {   // a piece of a zip entry: find a block start (pieces after the first), unpack to the first block boundary at/after 'stop' (rb/pinf.c; method of pugz and rapidgzip)
     const t0 = performance.now(), X = (await WebAssembly.instantiate(m.pmod)).exports, fb = Math.floor(m.from / 8), lb = Math.min(m.csz, Math.ceil(Math.min(m.stop, m.csz * 8) / 8) + (4 << 20));
@@ -687,7 +687,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       const s = Z.cuts[k], e = k + 1 < Z.cuts.length ? Z.cuts[k + 1] : n; let bytes = Z.txt.subarray(s, e);
       if (k + 1 === Z.cuts.length && m.next && m.next.length) { const c = new Uint8Array(bytes.length + m.next.length); c.set(bytes); c.set(m.next, bytes.length); bytes = c; }
       const id = m.base + k; RAW.set(id, bytes); const p = performance.now(); const sh = parseShard(id, bytes, ST.curPlan, [Z.T + s, Z.T + e]); ST.tp += performance.now() - p; if (sh.widened.length) ST.curPlan = sh.plan;
-      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra });
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length || sh.flags ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra });
       if (!ST.noPrepack) packQ.push(id); }
   } else if (m.t === 'end') {
     labelCounts(); self.postMessage({ t: 'parsed', ms: performance.now() - ST.t0, readMs: 0, parseMs: ST.tp, at0: performance.timeOrigin + ST.t0, at1: performance.timeOrigin + performance.now(), born: performance.timeOrigin, boot: BOOTMS }); spareWarm(); loadQ().then(() => setTimeout(warmFilter, 0)).catch(() => { qLoad = null; });
@@ -699,7 +699,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       const [b0, b1, id] = m.ranges[k]; const a = performance.now(); const rd = await next; tr += performance.now() - a;
       if (k + 1 < m.ranges.length) next = readRange(m.file, m.ranges[k + 1][0], m.ranges[k + 1][1], m.ranges[k + 1][0] === m.dataStart, m.ranges[k + 1][3], m.ranges[k + 1][4]), next.catch(() => {});   /* its error is met at the await above */
       const p = performance.now(); const sh = parseShard(id, rd.buf.subarray(rd.s, rd.e), curPlan, [b0, b1, m.ranges[k][3], m.ranges[k][4]]); tp += performance.now() - p; if (sh.widened.length) curPlan = sh.plan;
-      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra, open: sh.open, at: [b0 + rd.s, b0 + rd.e], b0 });
+      self.postMessage({ t: 'meta', id, n: sh.n, plan: sh.widened.length || sh.flags ? sh.plan : null, meta: sh.meta, enc: sh.enc, bad: sh.bad || 0, extra: sh.extra, open: sh.open, at: [b0 + rd.s, b0 + rd.e], b0 });
       if (!m.noPrepack) packQ.push(id);
       if (MEMB < Infinity) await maybeCold();
     } } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }   /* a read that failed used to leave the import waiting for ever */
@@ -712,6 +712,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
     for (const sh of shards.values()) {
       if (sh.enc !== enc && sh.hasHigh) { lcDrop(sh.id); await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
+      for (let c = 0; c < plan.length; c++) if (!diff.includes(c) && (!!sh.plan[c].numText !== !!plan[c].numText || sh.plan[c].blank)) { sh.plan[c] = plan[c]; sh.q = null; }   /* same storage, but the whole column turned out to be plain numbers or not: every shard must agree, or sort and filter mix values and words */
       if (!diff.length) continue;
       lcDrop(sh.id);
       if (sh.cold) uncold(sh);   /* only a shard whose plan changes is unpacked (it is packed again below once over the budget) */
@@ -847,7 +848,7 @@ function wCmp(sh, c, f) {   // [kind, column, op, value] when rb/filt.c gives th
   if (f.op === 'find') return null; const raw = shards.get(sh.id), rk = raw.kind[c];
   if (exactTest(raw, c, f) || (CMASK && coldRef(sh.id, c))) return null; f = fixedTest(raw, c, f); if (f.op === 'none' || f.op === 'all') return null;
   if (rk === 'whole') { const x = raw.cols[c]; let op, val; if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; } else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); } else op = null;
-    if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val]; }
+    if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val, x.nullBits]; }   /* an empty cell is stored as 0: wFilterShard takes the empty rows out again */
   if (rk === 'dict') return null;
   const k = sh.kind[c], x = sh.cols[c]; if (!(x instanceof Float64Array)) return null;
   if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) return [0, x, WOP[f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'], f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1)];
@@ -865,7 +866,7 @@ function wFilterShard(sh, filters) {   // kept rows of one shard, or null (plain
   const pM = (X.base() + 15) & ~15, pO = (pM + n + 15) & ~15, pX = (pO + n * 4 + 15) & ~15, need = pX + n * 8 + 64; const have = X.memory.buffer.byteLength; if (need > have) X.memory.grow(Math.ceil((need - have) / 65536));
   const buf = X.memory.buffer, mask = new Uint8Array(buf, pM, n); mask.fill(1);
   for (let i = 0; i < filters.length; i++) { const w = W[i]; if (!w) { maskFor(sh, filters[i][0], filters[i][1], mask); continue; }
-    if (w[0]) { new Int32Array(buf, pX, n).set(w[1].length === n ? w[1] : w[1].subarray(0, n)); X.maskI32(pX, n, w[2], w[3], pM); } else { new Float64Array(buf, pX, n).set(w[1].length === n ? w[1] : w[1].subarray(0, n)); X.maskF64(pX, n, w[2], w[3], pM); } }
+    if (w[0]) { new Int32Array(buf, pX, n).set(w[1].length === n ? w[1] : w[1].subarray(0, n)); X.maskI32(pX, n, w[2], w[3], pM); const nb = w[4]; if (nb) for (let b = 0, B = (n + 7) >> 3; b < B; b++) { const t = nb[b]; if (t) for (let q = 0, r = b << 3; q < 8 && r < n; q++, r++) if ((t >> q) & 1) mask[r] = 0; } } else { new Float64Array(buf, pX, n).set(w[1].length === n ? w[1] : w[1].subarray(0, n)); X.maskF64(pX, n, w[2], w[3], pM); } }
   const k = X.rows(pM, n, pO); return new Int32Array(buf, pO, k).slice();
 }
 function applyFilter(filters) {   // filters: [[colIndex, parsedFilter]]
@@ -1450,20 +1451,22 @@ function gatherSorted(key, sid, row, idx, spare, n, text = null) { const ipm = /
 let SORTUQ = null; const rankFor = (ds, used, at) => { const a = new Float64Array(ds.length); for (let k = 0; k < a.length; k++) if (!used || used[k]) a[k] = at.get(ds[k]); return a; };
 /* Dec 10: text and label sorts run in their own function; number and file-order sorts run the unchanged earlier function (one bigger function made the
    taxi number sort slower in Chromium, 43.5-48 vs 50.5-55.5 ms over 8 rounds) */
-function sortPart(col, dir) { if (dir !== 'none') { const c = colIdx(col); for (const raw of shards.values()) if (raw.kind[c] === 'dict' || qview(raw).kind[c] === 'text') return sortPartText(col, dir); } return sortPartNum(col, dir); }
+/* a label column whose labels are all plain numbers (numText) sorts by value like any number column: the query view holds the values */
+const isLab = (raw, c) => raw.kind[c] === 'dict' && !(raw.plan && raw.plan[c] && raw.plan[c].numText);
+function sortPart(col, dir) { if (dir !== 'none') { const c = colIdx(col); for (const raw of shards.values()) if (isLab(raw, c) || qview(raw).kind[c] === 'text') return sortPartText(col, dir); } return sortPartNum(col, dir); }
 function sortPartText(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row). Whole numbers and dict codes read directly.
   const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = shards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
-  if (dir !== 'none' && !/nobigsort/.test(location.hash)) { const bm = /sortinplace=(\d+)/.exec(location.hash); if (n > (bm ? +bm[1] : 4000000) && ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'whole' || (raw.kind[c] !== 'dict' && qview(raw).kind[c] !== 'text'); })) return sortBigNum(c, ids, n, dir === 'desc' ? -1 : 1); }
+  if (dir !== 'none' && !/nobigsort/.test(location.hash)) { const bm = /sortinplace=(\d+)/.exec(location.hash); if (n > (bm ? +bm[1] : 4000000) && ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'whole' || (!isLab(raw, c) && qview(raw).kind[c] !== 'text'); })) return sortBigNum(c, ids, n, dir === 'desc' ? -1 : 1); }
   const key = new Float64Array(n), sid = new Int32Array(n), row = new Int32Array(n); let textKeys = null, rank = null, i = 0;
-  const allDict = ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'dict' || qview(raw).kind[c] !== 'text'; });
-  let rankOf = null, UQ = null; const usedBy = new Map(); if (allDict && dir !== 'none' && ids.some((id) => shards.get(id).kind[c] === 'dict')) {   // one sorted list of the distinct entries: rows sort by rank (same order as comparing the strings)
+  const allDict = ids.every((id) => { const raw = shards.get(id); return isLab(raw, c) || qview(raw).kind[c] !== 'text'; });
+  let rankOf = null, UQ = null; const usedBy = new Map(); if (allDict && dir !== 'none' && ids.some((id) => isLab(shards.get(id), c))) {   // one sorted list of the distinct entries: rows sort by rank (same order as comparing the strings)
     /* only the entries the kept rows use are ranked (Dec 10): SEC sort by tag after a filter ranked every tag of the table, 26-28 ms per helper in Firefox; #nouseddict = all entries */
-    const u = new Set(); for (const id of ids) { const raw = shards.get(id); if (raw.kind[c] !== 'dict') continue; const x = raw.cols[c], rows = rowsOf(raw); if (!rows || /nouseddict/.test(location.hash)) { const ds = dictStr(x); for (const t of ds) u.add(t); usedBy.set(id, { used: null, str: ds }); continue; }
+    const u = new Set(); for (const id of ids) { const raw = shards.get(id); if (!isLab(raw, c)) continue; const x = raw.cols[c], rows = rowsOf(raw); if (!rows || /nouseddict/.test(location.hash)) { const ds = dictStr(x); for (const t of ds) u.add(t); usedBy.set(id, { used: null, str: ds }); continue; }
       const N = x.dict.off.length - 1, cd = x.codes, used = new Uint8Array(N), str = x._s || new Array(N), v = x._s ? null : { bytes: x.dict.bytes, start: x.dict.off, end: x.dict.off.subarray(1) }; for (let q = 0; q < rows.length; q++) used[cd[rows[q]]] = 1;
       for (let k = 0; k < N; k++) if (used[k]) { if (v) str[k] = cellText(v, k); u.add(str[k]); } usedBy.set(id, { used, str }); }
     const L = [...u].sort(), at = new Map(); L.forEach((t, j) => at.set(t, t ? j : NaN)); rankOf = at; rank = new Float64Array(n);
-    if (!/nouq/.test(location.hash) && ids.every((id) => shards.get(id).kind[c] === 'dict')) UQ = L; }   /* every shard a label column: send the sorted entries once and a rank per row, not a string per row */
-  for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c];
+    if (!/nouq/.test(location.hash) && ids.every((id) => isLab(shards.get(id), c))) UQ = L; }   /* every shard a label column: send the sorted entries once and a rank per row, not a string per row */
+  for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c] === 'dict' && !isLab(raw, c) ? 'num' : raw.kind[c];
     if (dir === 'none') { for (let q = 0; q < m; q++, i++) { sid[i] = id; row[i] = rows ? rows[q] : q; } continue; }   /* file order: no keys read */
     if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
     if (rk === 'dict' && UQ) { const ub = usedBy.get(id), cd = raw.cols[c].codes, rr = rankFor(ub.str, ub.used, rankOf); for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; rank[i] = rr[cd[r]]; } continue; }
@@ -1493,7 +1496,7 @@ function sortPartText(col, dir) {   // this owner's kept rows, sorted: keys + (s
 }
 function sortTopNum(col, dir, T, skip) {   // (Dec 12) only this owner's first T rows of the sorted order, in one pass with a small heap: the first page needs no more. Number and whole columns only; null = sort it all
   const c = colIdx(col), ids = [...shards.keys()].sort((a, b) => a - b), sign = dir === 'desc' ? -1 : 1;
-  for (const id of ids) { if (skip && skip.has(id)) continue; const raw = shards.get(id); if (raw.kind[c] === 'dict' || qview(raw).kind[c] === 'text') return null; }
+  for (const id of ids) { if (skip && skip.has(id)) continue; const raw = shards.get(id); if (isLab(raw, c) || qview(raw).kind[c] === 'text') return null; }
   const HK = new Float64Array(T), HS = new Int32Array(T), HR = new Int32Array(T); let h = 0, n = 0;
   const worse = (k1, s1, r1, k2, s2, r2) => { const e1 = k1 !== k1, e2 = k2 !== k2; if (e1 !== e2) return e1; if (!e1 && k1 !== k2) return sign > 0 ? k1 > k2 : k1 < k2; return s1 > s2 || (s1 === s2 && r1 > r2); };   /* true: entry 1 comes after entry 2 */
   const up = (i) => { while (i > 0) { const p = (i - 1) >> 1; if (!worse(HK[i], HS[i], HR[i], HK[p], HS[p], HR[p])) return; let t = HK[i]; HK[i] = HK[p]; HK[p] = t; t = HS[i]; HS[i] = HS[p]; HS[p] = t; t = HR[i]; HR[i] = HR[p]; HR[p] = t; i = p; } };
@@ -1516,7 +1519,7 @@ function gsWarm(x, sign) {   /* the gather and the 11-bit sort practised on made
   const b0 = X.base(), kp = b0, ap = kp + 8 * m, bp = ap + 8 * m, sp = bp + 8 * m, rp = sp + 4 * m, iap = rp + 4 * m, ibp = iap + 4 * m, cp = ibp + 4 * m, xp = cp + 4 * 6 * 2048, ip = xp + 8 * n, need = ip + 4 * m + 64, mem = X.memory;
   if (mem.buffer.byteLength < need) mem.grow(Math.ceil((need - mem.buffer.byteLength) / 65536)); const B = mem.buffer; new Float64Array(B, xp, n).set(x); const ix = new Int32Array(B, ip, m); for (let q = 0; q < m; q++) ix[q] = 2 * q;
   X.gat(xp, ip, m, 0, kp, sp, rp, 0); X.rsort11(kp, sp, rp, m, sign, ap, bp, iap, ibp, cp); if (RSDROP && !rsPrac) RSX = null; else RSX = X; }
-function gsortW(c, ids, n, sign) { let mx = 0, mm = 0; for (const id of ids) { const raw = shards.get(id), q = qview(raw); if (raw.kind[c] === 'dict' || raw.kind[c] === 'whole' || q.kind[c] !== 'num') return null; const x = q.cols[c]; if (!(x instanceof Float64Array) || x.length < raw.n) return null; const rows = rowsOf(raw); mx = Math.max(mx, raw.n); mm = Math.max(mm, rows ? rows.length : 0); }
+function gsortW(c, ids, n, sign) { let mx = 0, mm = 0; for (const id of ids) { const raw = shards.get(id), q = qview(raw); if (isLab(raw, c) || raw.kind[c] === 'whole' || q.kind[c] !== 'num') return null; const x = q.cols[c]; if (!(x instanceof Float64Array) || x.length < raw.n) return null; const rows = rowsOf(raw); mx = Math.max(mx, raw.n); mm = Math.max(mm, rows ? rows.length : 0); }
   const X = rsInst(); if (!X || !X.gat) return null;
   const b0 = X.base(), kp = b0, ap = kp + 8 * n, bp = ap + 8 * n, sp = bp + 8 * n, rp = sp + 4 * n, iap = rp + 4 * n, ibp = iap + 4 * n, cp = ibp + 4 * n, xp = cp + 4 * 6 * 2048, ip = xp + 8 * mx, need = ip + 4 * mm + 64, mem = X.memory;
   if (mem.buffer.byteLength < need) mem.grow(Math.ceil((need - mem.buffer.byteLength) / 65536)); const B = mem.buffer; let at = 0;
@@ -1543,14 +1546,14 @@ function rsWarmHalf(job, next) { bzAt('sort practice'); if (busy || opQ.length) 
 let RSWARM = false; function rsWarm() { if (!RSON || RSWARM || /norswarm/.test(location.hash)) return; RSWARM = true; if (RSPIECE) { (RSM ? Promise.resolve() : WebAssembly.compile(Uint8Array.from(atob(RS64), (c) => c.charCodeAt(0))).then((m) => { RSM ||= m; })).then(() => setTimeout(() => rsWarmStep(0), 0), () => {}); return; } try { for (let k = 0; k < 3; k++) { const n = 8192, key = Float64Array.from({ length: n }, (_, i) => ((i * 2654435761) % 100003) / 7 - 5000 + (i % 13 === 0 ? NaN : 0)); rsortW(key, new Int32Array(n), new Int32Array(n), k & 1 ? -1 : 1); if (GSORT) gsWarm(key, k & 1 ? -1 : 1); } } catch (e) {} }   /* (Dec 17) compile the WebAssembly sort and run it a few times on small made-up keys while the tab is quiet: WebKitGTK runs new WebAssembly code slowly at first (lead 5's filter warm-up found the same). #norswarm = no warm-up */
 function sortPartNum(col, dir) {   // this owner's kept rows, sorted: keys + (shard, row); empties last; ties in file order (shard id, row). Whole numbers and dict codes read directly.
   const c = colIdx(col); let n = 0; const ids = [...shards.keys()].sort((a, b) => a - b); for (const id of ids) { const sh = shards.get(id), rows = rowsOf(sh); n += rows ? rows.length : sh.n; }
-  if (dir !== 'none' && !/nobigsort/.test(location.hash)) { const bm = /sortinplace=(\d+)/.exec(location.hash); if (n > (bm ? +bm[1] : 4000000) && ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'whole' || (raw.kind[c] !== 'dict' && qview(raw).kind[c] !== 'text'); })) return sortBigNum(c, ids, n, dir === 'desc' ? -1 : 1); }
+  if (dir !== 'none' && !/nobigsort/.test(location.hash)) { const bm = /sortinplace=(\d+)/.exec(location.hash); if (n > (bm ? +bm[1] : 4000000) && ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'whole' || (!isLab(raw, c) && qview(raw).kind[c] !== 'text'); })) return sortBigNum(c, ids, n, dir === 'desc' ? -1 : 1); }
   if (GSORT && dir !== 'none' && n >= 4096 && n <= 4000000 && typeof WebAssembly === 'object') { const g = gsortW(c, ids, n, dir === 'desc' ? -1 : 1); if (g) return g; }
   const key = new Float64Array(n), sid = new Int32Array(n), row = new Int32Array(n); let textKeys = null, rank = null, i = 0;
-  const allDict = ids.every((id) => { const raw = shards.get(id); return raw.kind[c] === 'dict' || qview(raw).kind[c] !== 'text'; });
-  let rankOf = null; if (allDict && dir !== 'none' && ids.some((id) => shards.get(id).kind[c] === 'dict')) {   // one sorted list of the distinct entries: rows sort by rank (same order as comparing the strings)
-    const u = new Set(); for (const id of ids) { const raw = shards.get(id); if (raw.kind[c] === 'dict') for (const t of dictStr(raw.cols[c])) u.add(t); }
+  const allDict = ids.every((id) => { const raw = shards.get(id); return isLab(raw, c) || qview(raw).kind[c] !== 'text'; });
+  let rankOf = null; if (allDict && dir !== 'none' && ids.some((id) => isLab(shards.get(id), c))) {   // one sorted list of the distinct entries: rows sort by rank (same order as comparing the strings)
+    const u = new Set(); for (const id of ids) { const raw = shards.get(id); if (isLab(raw, c)) for (const t of dictStr(raw.cols[c])) u.add(t); }
     const L = [...u].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)), at = new Map(); L.forEach((t, j) => at.set(t, t ? j : NaN)); rankOf = at; rank = new Float64Array(n); }
-  for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c];
+  for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c] === 'dict' && !isLab(raw, c) ? 'num' : raw.kind[c];
     if (dir === 'none') { for (let q = 0; q < m; q++, i++) { sid[i] = id; row[i] = rows ? rows[q] : q; } continue; }   /* file order: no keys read */
     if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
     if (rk === 'dict') { const ds = dictStr(raw.cols[c]), cd = raw.cols[c].codes, tk = textKeys ||= new Array(n), rr = rankOf ? Float64Array.from(ds, (t) => rankOf.get(t)) : null; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; const k = cd[r]; tk[i] = ds[k]; if (rr) rank[i] = rr[k]; } continue; }

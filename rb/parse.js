@@ -39,6 +39,7 @@ function makeParser(mod) {
     }
     for (let c = 0; c < n; c++) if (plan[c].kind === 'dict' && plan[c].tryDict && meta[c].distinct > Math.max(256, R / 4)) {   // tried as labels but too varied here: plain text from now on
       const t = dictToText(cols[c], R); cols[c] = t.col; meta[c] = { nulls: t.nulls }; plan[c] = plan[c].numText ? { kind: 'text', fmt: 0, numText: 1 } : { kind: 'text', fmt: 0 }; widened.push(c); }
+    for (let c = 0; c < n; c++) if (plan[c].blank && meta[c].nulls !== R) delete plan[c].blank;
     for (let c = 0; c < n; c++) if (plan[c].numText && !plainNums(cols[c], R)) delete plan[c].numText;   /* every cell of this range must be a plain number (no 007, no N/A), as live Workbench keeps such a column as text */
     return { shard: { n: R, buf, cols, padded: X.padded(),  truncated: X.truncated(), open: X.open_quote() & 1, extra: X.open_quote() >> 1, hasHigh: !!X.had_high(), badUtf8: !!X.bad_utf8() }, meta, plan, widened };
   }
@@ -105,7 +106,7 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
   const headers = rows[0] || [], body = rows.slice(1), n = headers.length, plan = [];
   for (let c = 0; c < n; c++) {
     const vals = body.map((r) => (r[c] == null ? '' : r[c])), ne = vals.filter((v) => v !== '');
-    if (!ne.length) { plan.push({ kind: 'text', fmt: 0 }); continue; }
+    if (!ne.length) { plan.push({ kind: 'text', fmt: 0, numText: 1, blank: 1 }); continue; }   /* nothing filled in yet: each range decides (blank = still nothing filled), so numbers that start far down the file sort and filter by value */
     if (ne.every((v) => RE_WHOLE.test(v) && Math.abs(+v) <= 2147483647)) { plan.push({ kind: 'whole', fmt: 0 }); continue; }
     if (ne.every((v) => RE_FREE.test(v) && v.replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: 0 }); continue; }
     const dd = /\.(\d+)$/.exec(ne[0]); if (dd && ne.every((v) => /^-?(0|[1-9]\d*)\.\d+$/.test(v) && v.length - v.indexOf('.') - 1 === dd[1].length && v.replace(/0+$/, '').replace(/[-.]/g, '').length <= 15)) { plan.push({ kind: 'number', fmt: dd[1].length }); continue; }
@@ -146,10 +147,11 @@ function dictToText(x, R) {   // label codes -> text { bytes, off(n+1) } (one ne
 function widenInPlace(sh, plan, c, to) {
   if (plan[c].kind === 'dict' && to.kind === 'text') { sh.cols[c] = dictToText(sh.cols[c], sh.n).col; return true; }
   if (plan[c].kind === 'whole' && to.kind === 'number' && !to.fmt) { const x = sh.cols[c], v = new Float64Array(sh.n); for (let r = 0; r < sh.n; r++) v[r] = x.nullBits && (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; sh.cols[c] = v; return true; }
+  if (plan[c].kind === 'number' && to.kind === 'text') { const x = sh.cols[c], n = sh.n; for (let r = 0; r < n; r++) if (x[r] === x[r]) return false; const off = new Int32Array(n + 1); sh.cols[c] = { bytes: new Uint8Array(0), off, start: off.subarray(0, n), end: off.subarray(1) }; return true; }   /* a saved block with no filled cell in a column that later blocks keep as text */
   return false;
 }
 const WIDTH = { whole: 1, number: 2, date: 2, dict: 3, text: 4 };
-function widest(a, b) { const w = widest0(a, b); if (w.kind === 'text' || w.kind === 'dict') { const nt = numish(a) && numish(b); if (!!w.numText !== nt) { const o = Object.assign({}, w); if (nt) o.numText = 1; else delete o.numText; return o; } } return w; }
+function widest(a, b) { const w = widest0(a, b); if (w.kind === 'text' || w.kind === 'dict') { const nt = numish(a) && numish(b), bl = !!(a.blank && b.blank); if (!!w.numText !== nt || !!w.blank !== bl) { const o = Object.assign({}, w); if (nt) o.numText = 1; else delete o.numText; if (bl) o.blank = 1; else delete o.blank; return o; } } return w; }
 function widest0(a, b) { if (a.kind === b.kind && (a.fmt | 0) === (b.fmt | 0)) return a; if ((a.kind === 'whole' && b.kind === 'number' && !b.fmt) || (b.kind === 'whole' && a.kind === 'number' && !a.fmt)) return { kind: 'number', fmt: 0 }; return { kind: 'text', fmt: 0 }; }
 /* Text cells (bytes + start/end) to labels: each distinct text once (first-seen order) and a number per row, found by hashing the bytes, so no string is made
    per row. cap: give up (null) past that many distinct texts. Used when a saved block keeps a repeating text column as plain cells (Dec 12: quick Save does
@@ -195,7 +197,7 @@ function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, wi
     if (ArrayBuffer.isView(v) || (Array.isArray(v) && !v.some((x) => typeof x === 'string'))) { if (col.type === 'date') throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return v.every ? (v.every((x) => x == null) ? { kind: 'text', fmt: 0 } : { kind: 'number', fmt: show }) : { kind: 'number', fmt: show }; }
     if (Array.isArray(v)) v = { strs: v };
     const labels = v.ids && v.labels ? v.labels : null;
-    if (col.type !== 'date') { const pl = labels || (!/nob0dict/.test((self.location && self.location.hash) || '') && v.bytes && b.n >= 256 && bytesDict(v.bytes, v.start, v.end, b.n, b.n >> 3)) ? { kind: 'dict', fmt: 0 } : { kind: 'text', fmt: 0 }; if (asText || numTextOf(v, labels, dec)) pl.numText = 1; return pl; }   /* block 0 kept as cells but repeating (at most 1 distinct text in 8 rows): labels, as a fresh import makes them (#nob0dict = old way) */
+    if (col.type !== 'date') { const pl = labels || (!/nob0dict/.test((self.location && self.location.hash) || '') && v.bytes && b.n >= 256 && bytesDict(v.bytes, v.start, v.end, b.n, b.n >> 3)) ? { kind: 'dict', fmt: 0 } : { kind: 'text', fmt: 0 }; if (asText || (!col.said && numTextOf(v, labels, dec))) pl.numText = 1;   /* said: the file itself names this a text column (one word far down is enough), so block 0 is not asked */ return pl; }   /* block 0 kept as cells but repeating (at most 1 distinct text in 8 rows): labels, as a fresh import makes them (#nob0dict = old way) */
     const cnt = labels ? labels.start.length : b.n, str = (k) => (labels ? dec.decode(labels.bytes.subarray(labels.start[k], labels.end[k])) : v.strs ? (v.strs[k] == null ? '' : String(v.strs[k])) : dec.decode(v.bytes.subarray(v.start[k], v.end[k])));
     let first = ''; for (let k = 0; k < cnt && !first; k++) first = str(k); let fmt = first ? guessDate([first]) : 1; if ((fmt & 15) === 3) { const lb = labels || (v.bytes ? v : null); if (lb && !/noslashpad/.test((self.location && self.location.hash) || '')) { const p = slashPad(lb.bytes, lb.start, lb.end, cnt); fmt = (fmt & ~176) | (p & 1 ? 16 : 0) | (p & 2 ? 32 : 0) | (fmt & 64 && p & 4 ? 128 : 0); } else { const all = []; for (let k = 0; k < cnt; k++) { const t = str(k); if (t) all.push(t); } fmt = guessDate(all); } }   /* month/day/year padding read straight from the bytes, one pass, no string per cell (Dec 12: guessDate over every decoded cell was 38 of the 45 ms plan on a picked e-com file); #noslashpad = old way */
     if (!fmt) throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return { kind: 'date', fmt };
