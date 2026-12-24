@@ -631,7 +631,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1040 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1123 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
@@ -655,7 +655,9 @@
       $('zipbox').hidden = $('zipentry').options.length < 2;
     }
   });
-  $('go').addEventListener('click', () => { const f = $('file').files[0]; if (f) runImport(f, false, $('zipbox').hidden ? { live: true } : { live: true, zipEntry: $('zipentry').value }); });
+  let goN = 0; $('go').addEventListener('click', () => { const f = $('file').files[0]; if (f) goImport(f, $('zipbox').hidden ? { live: true } : { live: true, zipEntry: $('zipentry').value }); });
+  /* A file the current engine reads (Excel, Arrow and others) opens its table by itself too. Before, the page kept showing the table before it, and after two quick picks the wrong name above it */
+  async function goImport(f, o) { const n = ++goN, r = await runImport(f, false, o); if (n === goN && r && r.type === 'done' && r.dataset && openName !== r.dataset.name) await openGrid(r.dataset.name); }
   $('cancel').addEventListener('click', () => { if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   $('selftest').addEventListener('click', selfTest);
   // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
