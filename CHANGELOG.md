@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 24
 
+- **2026.12.24.1804**: A button under the table, "See the whole table as one picture", draws the table in its current sort and filter and says the main pattern in words.
 - **2026.12.24.1725**: A table with only one column no longer loses its empty rows (CSV and TSV blank lines, SQLite, dBase and Stata empty values). Excel and OpenDocument blank rows are not covered yet. Spelling in the app and code is now American English.
 - Tester page (2026.12.24.1010): /format4-tester/ now runs the newer trial format 4 reader and adds a practice table; the five test tables are unchanged.
 - **2026.12.24.0931**: Export CSV now waits for a filter or sort that is still running. Before, an Export started at almost the same instant could write an older view, or a file where most rows were copies of one row. "Add column: first few letters" now keeps an emoji whole.
