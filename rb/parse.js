@@ -150,6 +150,12 @@ function widenInPlace(sh, plan, c, to) {
   if (plan[c].kind === 'number' && to.kind === 'text') { const x = sh.cols[c], n = sh.n; for (let r = 0; r < n; r++) if (x[r] === x[r]) return false; const off = new Int32Array(n + 1); sh.cols[c] = { bytes: new Uint8Array(0), off, start: off.subarray(0, n), end: off.subarray(1) }; return true; }   /* a saved block with no filled cell in a column that later blocks keep as text */
   return false;
 }
+// A piece of a saved or Parquet file has no text range to read again: its cells are written out as text, exactly as the page shows them.
+function textFromCells(sh, plan, c) {
+  const n = sh.n, off = new Int32Array(n + 1), parts = new Array(n), enc = new TextEncoder(); let at = 0;
+  for (let r = 0; r < n; r++) { const t = cellText(sh, plan, c, r); parts[r] = t; at += t.length; off[r + 1] = at; }   // numbers and dates are plain ASCII: one byte per character
+  sh.cols[c] = { bytes: enc.encode(parts.join('')), off, start: off.subarray(0, n), end: off.subarray(1) }; return true;
+}
 const WIDTH = { whole: 1, number: 2, date: 2, dict: 3, text: 4 };
 function widest(a, b) { const w = widest0(a, b); if (w.kind === 'text' || w.kind === 'dict') { const nt = numish(a) && numish(b), bl = !!(a.blank && b.blank); if (!!w.numText !== nt || !!w.blank !== bl) { const o = Object.assign({}, w); if (nt) o.numText = 1; else delete o.numText; if (bl) o.blank = 1; else delete o.blank; return o; } } return w; }
 function widest0(a, b) { if (a.kind === b.kind && (a.fmt | 0) === (b.fmt | 0)) return a; if ((a.kind === 'whole' && b.kind === 'number' && !b.fmt) || (b.kind === 'whole' && a.kind === 'number' && !a.fmt)) return { kind: 'number', fmt: 0 }; return { kind: 'text', fmt: 0 }; }
@@ -203,5 +209,5 @@ function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, wi
     if (!fmt) throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return { kind: 'date', fmt };
   });
 }
-self.RbParse = { KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, packColsGen, widenInPlace, widest };
+self.RbParse = { KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, packColsGen, widenInPlace, textFromCells, widest };
 })();

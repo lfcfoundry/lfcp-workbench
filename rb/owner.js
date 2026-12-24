@@ -709,18 +709,18 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
   } else if (m.t === 'replan') {   // the coordinator's final plan: shards that differ are widened in place or parsed again
     LAB.clear();
     plan = m.plan; enc = m.enc || enc;
-    for (const sh of shards.values()) {
+    try { for (const sh of shards.values()) {
       if (sh.enc !== enc && sh.hasHigh) { lcDrop(sh.id); await reparse(sh); packed.delete(sh.id); if (MEMB < Infinity) await maybeCold(); continue; }   // read with the wrong text encoding: parse again
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       for (let c = 0; c < plan.length; c++) if (!diff.includes(c) && (!!sh.plan[c].numText !== !!plan[c].numText || sh.plan[c].blank)) { sh.plan[c] = plan[c]; sh.q = null; }   /* same storage, but the whole column turned out to be plain numbers or not: every shard must agree, or sort and filter mix values and words */
       if (!diff.length) continue;
       lcDrop(sh.id);
       if (sh.cold) uncold(sh);   /* only a shard whose plan changes is unpacked (it is packed again below once over the budget) */
-      if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
+      if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]) || (!sh.range && plan[c].kind === 'text' && (sh.plan[c].kind === 'number' || sh.plan[c].kind === 'whole' || sh.plan[c].kind === 'date') && RbParse.textFromCells(sh, sh.plan, c)))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
       else { await reparse(sh); }
       sh.q = null; packed.delete(sh.id); if (MEMB < Infinity) await maybeCold();
     }
-    RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold();   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
+    RAW.clear(); ZP = null; if (MEMB < Infinity) await maybeCold(); } catch (err) { self.postMessage({ t: 'pqerr', message: String(err && err.message || err) }); return; }   /* without this the import waited for ever */   // the unpacked pieces (and their WebAssembly memory) go once the final plan is in
     self.postMessage({ t: 'replanned', lcw: lcWill() }); pump(); if (LCLATE && LCEARLY) setTimeout(() => labelCounts(true), 0);   /* Dec 17: the big counts now wait for the coordinator's 'lcgo' (after the first rows); sent here they held the first-rows reply (WebKitGTK import +5-9% same copy); #lcearly = here */
   } else if (m.t === 'numcin') { const c = headers ? headers.indexOf(m.col) : -1; if (c < 0) return;   /* (Dec 18) the coordinator's remembered copy of a number column: used in place of unpacking it from the file */
     for (const [id, f] of m.parts) { const sh = shards.get(id); if (!sh || !sh.lz || sh.cols[c] !== undefined || (sh.lz.p && sh.lz.p[c]) || f.length !== sh.n) continue; const k = sh.plan[c] && sh.plan[c].kind; if (k === 'number') sh.cols[c] = f;
