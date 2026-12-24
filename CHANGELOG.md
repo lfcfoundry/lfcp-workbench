@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 24
 
+- **2026.12.24.1833**: When browser storage is full, or the tab closes at a bad moment, the list of saved tables is no longer lost, and lost lists are found again.
 - **2026.12.24.1817**: A table with one column of text such as "name 12" (also under a heading such as "full name" in a CSV or TSV file) is no longer split into two columns, which also lost its empty rows.
 - **2026.12.24.1804**: A button under the table, "See the whole table as one picture", draws the table in its current sort and filter and says the main pattern in words.
 - **2026.12.24.1725**: A table with only one column no longer loses its empty rows (CSV and TSV blank lines, SQLite, dBase and Stata empty values). Excel and OpenDocument blank rows are not covered yet. Spelling in the app and code is now American English.
