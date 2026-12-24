@@ -70,7 +70,7 @@ function sortKey(type, dec) {
 // columns: [{name, type}]; filters: {columnName: text}; sort: {col, dir:'asc'|'desc'} | null
 // Returns {indices: Uint32Array of matching row numbers in display order, errors: {columnName: message}}.
 export function runQuery(rows, columns, { filters = {}, sort = null } = {}) {
-  const errors = {}, active = [];
+  const errors = Object.create(null), active = [];
   for (const c of columns) {
     const text = filters[c.name]; if (!text) continue;
     const { filter, error } = parseFilter(text, c.type);

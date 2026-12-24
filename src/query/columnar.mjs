@@ -76,7 +76,7 @@ function codesFirst(ids, ok, n) {
 // which distinct values of a dictionary column pass a filter (1 or 0 per id)
 function codeTable(c, filter, decimals) { const ok = new Uint8Array(c.dict.length); for (let q = 0; q < ok.length; q++) ok[q] = matches(filter, c.dict[q], decimals) ? 1 : 0; return { ids: c.ids, ok }; }
 export function runColumnQuery(cols, n, columns, { filters = {}, sort = null, top = 0 } = {}, opts = {}) {
-  const errors = {}, active = [];
+  const errors = Object.create(null), active = [];
   for (const c of columns) {
     const text = filters[c.name]; if (!text) continue;
     const { filter, error } = parseFilter(text, c.type);
