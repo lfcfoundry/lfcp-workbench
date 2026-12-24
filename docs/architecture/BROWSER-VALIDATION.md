@@ -82,7 +82,7 @@ Worker counters are opt-in through the harness's `validationHooks` message flag;
 - **Interrupted Worker:** The harness terminated the Worker immediately after the test-only `opfs-write` stage message. A visible zero-byte file without a trailer remained; the harness then removed only that newly created test file. The interruption path does not decode all output blocks. Closing/restarting the entire browser is a separate failure mode; do not infer process-restart safety from Worker termination.
 - **Quota failure:** deliberately not triggered. Do not fill real device storage. A future test needs an isolated browser profile or a controlled storage fault injection mechanism.
 - **Injected OPFS read/write errors:** not supported by the current harness. Record only naturally observed browser errors.
-- **Cancellation during parser/encoding/write sub-phases:** the harness cancelled after a read/progress checkpoint and while an OPFS write was awaited. It cannot interrupt synchronous parser or encoder instructions mid-call and does not prove cancellation at every internal point.
+- **Cancellation during parser/encoding/write sub-phases:** the harness canceled after a read/progress checkpoint and while an OPFS write was awaited. It cannot interrupt synchronous parser or encoder instructions mid-call and does not prove cancellation at every internal point.
 - **Completed file after browser restart:** this was not tested during Phase 2; a one-file Chrome process-restart test was completed in Phase 3 below.
 - **Durable checkpoint/restart recovery:** not implemented and not tested.
 

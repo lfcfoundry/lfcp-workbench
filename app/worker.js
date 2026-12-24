@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.0931 */
+/* build 2026.12.24.1725 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -64,7 +64,7 @@ self.addEventListener('message', (e) => {   // a helper made by the page: talk t
   const m = e.data; if (!m || m.type !== 'attachPort') return;
   const port = m.port; self.postMessage = (x, t) => port.postMessage(x, t || []); port.onmessage = (ev) => self.onmessage(ev);
 });
-const stop = (job) => { if (job.cancelled) { const e = new Error('Import cancelled.'); e.cancelled = true; throw e; } };
+const stop = (job) => { if (job.canceled) { const e = new Error('Import canceled.'); e.canceled = true; throw e; } };
 
 let dateGate = null;   // set while the date columns of a live import are made
 let dateWait = null;   // the date columns of a live import still being made, each with its own promise: an op waits only for the date columns it reads (an open or a summary does not wait)
@@ -95,8 +95,8 @@ self.onmessage = async (e) => {
   const m = e.data || {}; if (m.filters) m.filters = Object.assign(byName(), m.filters); if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady;
   if (saving && !m.dry && (CHANGES.has(m.type) || (held.length && READS.has(m.type)))) { held.push(m); return; }
-  if (m.type === 'cancel' && held.some((h) => h.id === m.id)) { held.splice(held.findIndex((h) => h.id === m.id), 1); send('cancelled', m.id, {}); }
-  else if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
+  if (m.type === 'cancel' && held.some((h) => h.id === m.id)) { held.splice(held.findIndex((h) => h.id === m.id), 1); send('canceled', m.id, {}); }
+  else if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.canceled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
   else if (m.type === 'attachPort') { /* handled above */ }
   else if (m.type === 'parseJob') parseJob(m);
@@ -157,6 +157,7 @@ function makeFast(headers, plan, trackers, delimiter) {
       const k = b.indexOf(10, i); if (k < 0 || k >= lim) break;
       let e = k; if (e > i && b[e - 1] === 13) e--;
       let ok = e > i, col = 0, p = i; fs[0] = i;
+      if (n === 1 && e - i === 2 && b[i] === 34 && b[i + 1] === 34) fs[0] = p = e;   // one column, the line is "" (an empty row, see keepBlankRows): an empty cell, read here instead of handed back
       if (ok) for (; p < e; p++) { const c = b[p]; if (c === D) { fe[col] = p; if (++col >= n) { ok = false; break; } fs[col] = p + 1; } else if (c === 34 || c === 92 || c < 32 || c > 126) { ok = false; break; } }
       if (!ok || col !== n - 1) { if (++F.miss >= 64) F.off = true; break; }
       F.miss = 0; fe[n - 1] = e;
@@ -811,7 +812,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
     }
     return new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); h.postMessage(Object.assign({ type: 'seg', rid: id }, msg), tr); });
   };
-  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import cancelled.'), { cancelled: true })); };
+  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import canceled.'), { canceled: true })); };
   const t0 = performance.now();
   try {
     let hdr; try { hdr = pre ? await pre.hdr : await rpc(helpers[0], { file, delimiter, headerOnly: true, e: 0 }); } catch { closeAll(); return null; }
@@ -830,7 +831,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
       while (!quit && nextD < total) {
         if (nextD >= nextP + SEG_WINDOW + nh - 2) { await wait(); continue; }
         const k = nextD++, s = hdrEnd + k * SEGB, e = Math.min(file.size, s + SEGB);
-        done.set(k, await rpc(h, { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), cancelled: !!(err && err.cancelled) })));
+        done.set(k, await rpc(h, { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), canceled: !!(err && err.canceled) })));
         signal();
       }
     };
@@ -864,7 +865,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
     }
     t.parseMs = performance.now() - t0; t.readMs = 0;
     return { headers, types: agg.map((x) => ({ type: x.type, nullable: x.nullable })), rows, sample, pieces: total };
-  } finally { const nHand = typeof t.wantHand === 'function' ? t.wantHand() : t.wantHand || 0; if (nHand && !job.cancelled && !redoH) { for (const h of helpers.splice(0, nHand)) { h.onmessage = null; h.postMessage({ type: 'dropParse' }); (t.hand ||= []).push(h); } } closeAll(); }
+  } finally { const nHand = typeof t.wantHand === 'function' ? t.wantHand() : t.wantHand || 0; if (nHand && !job.canceled && !redoH) { for (const h of helpers.splice(0, nHand)) { h.onmessage = null; h.postMessage({ type: 'dropParse' }); (t.hand ||= []).push(h); } } closeAll(); }
 }
 
 // Which columns are stored as numbers: those whose first 2,000 rows (from the first MB) are all plain whole numbers or empty, with at least one number.
@@ -2170,10 +2171,52 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
   return { file: new LazyFile(name.split('/').pop(), zs.usz, zs.stream), picked: name, entries: list.entries.map((x) => x.name) };
 }
 let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
+// whether any line end is followed by another line end (a tight loop of its own, so a one-column file without empty lines pays very little)
+function hasEmptyLine(b, prev) {   // two line ends side by side: one of them sits on an even step, so only every second byte is looked at
+  const pair = (a, c) => (c === 10 || c === 13) && (a === 10 || (a === 13 && c === 13));
+  if (b.length && pair(prev, b[0])) return true;
+  for (let i = 1; i < b.length; i += 2) { const c = b[i]; if (c <= 13 && (pair(b[i - 1], c) || (i + 1 < b.length && pair(c, b[i + 1])))) return true; }
+  return false;
+}
+// A table with only one column: an empty value is an empty line, and the reader skips empty lines, so the row was lost without a word (SQLite NULLs, dBase and Stata
+// blanks, blank CSV lines). Each empty line after the header is written as "" first. Only one-column files are read through; blank lines inside quotes stay as they are.
+async function keepBlankRows(file, delim) {
+  await loadCore();
+  const head = new TextDecoder().decode(new Uint8Array(await file.slice(0, 65536).arrayBuffer())).replace(/^\uFEFF/, '');
+  const d = delim && delim !== 'auto' ? delim : core.detectDelimiter(head);
+  const one = (l) => { let q = false; for (const c of l) { if (c === '"') q = !q; else if (c === d && !q) return false; } return true; };
+  const lines = head.split(/\r\n|\n|\r/).filter(Boolean).slice(0, 50);
+  if (d === ' ' || !lines.length || !lines.every(one)) return null;
+  // each chunk that holds empty lines is copied once into a buffer with room for the added quotes (a slice and a Blob part per empty line made this 4 to 9 times slower)
+  { const look = file.stream().getReader(); let prev = 0, any = false;
+    while (!any) { const { done, value: b } = await look.read(); if (done) break; any = hasEmptyLine(b, prev); prev = b.length ? b[b.length - 1] : prev; }
+    if (!any) return null;
+    look.cancel().catch(() => {}); }
+  const parts = []; let n = 0, start = true, quoted = false, closed = false, seen = false, cr = false;
+  const rd = file.stream().getReader();
+  for (;;) {
+    const { done, value: b } = await rd.read(); if (done) break;
+    let from = 0, out = null, o = 0;
+    for (let i = 0; i < b.length; i++) {
+      const c = b[i];
+      if (cr) { cr = false; if (c === 10) continue; }
+      if (quoted) { if (c === 34) { quoted = false; closed = true; } continue; }
+      if (c === 34 && (start || closed)) { quoted = true; start = closed = false; continue; }
+      closed = false;
+      if (c !== 10 && c !== 13) { start = false; continue; }
+      if (!start) seen = true;
+      else if (seen) { if (!out) out = new Uint8Array(b.length * 3); out.set(b.subarray(from, i), o); o += i - from; out[o++] = 34; out[o++] = 34; from = i; n++; }
+      start = true; cr = c === 13;
+    }
+    if (out) { out.set(b.subarray(from), o); o += b.length - from; parts.push(new Blob([out.subarray(0, o)])); } else parts.push(new Blob([b]));
+  }
+  if (!n) return null;
+  return { file: new File(parts, String(file.name), { type: 'text/csv' }), n };
+}
 async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
-  const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
+  const early = { canceled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
   try {
     for (let hop = 0; hop < 2 && m.file; hop++) {   // a .zip or .gz is unpacked first (a .gz inside a .zip too); an unpack error is reported, not imported as text
       if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
@@ -2195,6 +2238,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
   try { const xm = await xmlStage(m); if (xm) { m = Object.assign({}, m, { file: xm.file, delimiter: ',' }); send('notice', m.id, { text: xm.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file, cutRows: gj.cut }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const fx = await fixedWidthStage(m); if (fx) { m = Object.assign({}, m, { file: fx.file, delimiter: ',' }); send('notice', m.id, { text: fx.text, widths: fx.widths || undefined }); } else if (m.delimiter === 'fixed') m = Object.assign({}, m, { delimiter: 'auto' }); } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
+  if (m.file && !m.widths && !isNdjson(m.file)) try { const k = await keepBlankRows(m.file, m.delimiter); if (k) { m = Object.assign({}, m, { file: k.file }); send('notice', m.id, { text: k.n.toLocaleString('en-US') + (k.n === 1 ? ' empty line was kept as an empty row.' : ' empty lines were kept as empty rows.') }); } } catch { /* the normal import reports any real problem */ }
   return importFile(m);
 }
 // Files the Workbench cannot read, spotted by their first bytes (so they are refused with a plain message instead of being read as text).
@@ -2279,7 +2323,7 @@ async function surveyMixed(m, demote) {
   if (delimiter === 'auto') delimiter = core.detectDelimiter(new TextDecoder().decode(new Uint8Array(await file.slice(0, 65536).arrayBuffer())));
   let plan = await samplePlan(file, delimiter); if (!plan) return []; const plainT = !!samplePlan.plainTidy;
   plan = plan.map((x, c) => (demote.has(c) ? false : x)); if (!plan.some(Boolean)) return [];
-  const t = { plainTidy: plainT }, job = jobs.get(m.id) || { cancelled: false }, none = async () => {};
+  const t = { plainTidy: plainT }, job = jobs.get(m.id) || { canceled: false }, none = async () => {};
   const res = await runSegmented(file, delimiter, job, none, () => {}, t, m.segBytes || SEG_BYTES, plan, { begin: none, push: none, dup: false }, samplePlan.dict || null, m.parseHelpers, true);
   return res && t.mixedCols ? [...t.mixedCols] : [];
 }
@@ -2477,7 +2521,7 @@ async function spaceNoQuote(file) {
 }
 async function importOnce(m) {
   let restart = false;
-  const prev = jobs.get(m.id), job = { cancelled: !!(prev && prev.pre && prev.cancelled) }; jobs.set(m.id, job);
+  const prev = jobs.get(m.id), job = { canceled: !!(prev && prev.pre && prev.canceled) }; jobs.set(m.id, job);
   let name = null, writable = null, closed = false, helper = null;
   const t0 = performance.now(), t = { readMs: 0, parseMs: 0, packMs: 0, writeMs: 0 };
   try {
@@ -2521,7 +2565,7 @@ async function importOnce(m) {
         give: (list) => { lendTo = null; for (const w of list) { w.onmessage = onPacked(w); idle.push(w); } pump(); },
       };
       morePack = (k) => { try { for (let i = 0; i < k; i++) { const w = t.hand && t.hand.length ? t.hand.shift() : mkWorker(); w.onmessage = onPacked(w); w.onerror = (e) => { failed = new Error('Pack worker failed: ' + (e && e.message || 'unknown')); pump(); }; ws.push(w); idle.push(w); } pump(); } catch { /* the workers we have keep going */ } };   // parsing is done: its cores join the packing
-      job.abort = () => { failed = Object.assign(new Error('Import cancelled.'), { cancelled: true }); pump(); };
+      job.abort = () => { failed = Object.assign(new Error('Import canceled.'), { canceled: true }); pump(); };
       const send1 = async (msg, tr) => {
         while (!idle.length && !failed) await new Promise((r) => { wake = r; });
         if (failed) throw failed;
@@ -2544,7 +2588,7 @@ async function importOnce(m) {
         colFlush = async () => { if (cq.length) await sendCols(); while (pumping) await pumping; if (pumpErr) throw pumpErr; };
         // Early view: the grid opens on the first parsed chunks and the row count grows while the file is still being read (a preview: no sort or filter until the end).
         const pvStarts = [0], pvDec = new TextDecoder(); let pvSent = 0, pvKind = null, pvOn = liveChunks !== null && m.preview !== false;
-        // Early chart (draft): the first column with 2 to 12 different words is counted from the chunks read so far, at most every 250 ms, each chunk once. The page draws it grey and marks it DRAFT; the final counts come from the group-by when the file is read.
+        // Early chart (draft): the first column with 2 to 12 different words is counted from the chunks read so far, at most every 250 ms, each chunk once. The page draws it gray and marks it DRAFT; the final counts come from the group-by when the file is read.
         let ecK = m.noEarlyChart ? -1 : -2, ecDone = 0, ecRows = 0, ecSent = 0; const ecMap = new Map();
         const ecTick = (now) => {
           if (ecK === -1 || now - ecSent < 250) return;
@@ -2635,7 +2679,7 @@ async function importOnce(m) {
         if (m.parquet) { res = await parseParquet(file, job, (bytes, rows) => send('progress', m.id, { bytes, total: file.size, rows }), t, write, packer, col, (p) => { plan = p; }, m.exact, m.forceColumns, m.forcePool, m.poolK); if (res.plan) plan = res.plan; } else if (m.ndjson) { res = await parseNdjson(file, () => stop(job), packBytes, (bytes, rows) => send('progress', m.id, { bytes, total: file.size, rows }), t); } else if (res) { /* parsed in pieces */ } else if (helper) {   // parse on the helper, pack and write here: both run at once
       res = await new Promise((resolve, reject) => {
         let chain = Promise.resolve();
-        job.abort = () => reject(Object.assign(new Error('Import cancelled.'), { cancelled: true }));
+        job.abort = () => reject(Object.assign(new Error('Import canceled.'), { canceled: true }));
         helper.onerror = (e) => reject(new Error('The import helper failed: ' + (e && e.message || 'unknown error')));
         helper.onmessage = (e) => {
           const d = e.data || {};
@@ -2690,7 +2734,7 @@ async function importOnce(m) {
     else if (!m.reencoded && !m.ndjson && /TextDecoder/.test(String(err && err.message)) && /not valid|decoding failed/i.test(String(err && err.message))) restart = { enc: true };   // a Windows-1252 byte past the sampled start: read the file again as Windows-1252 (valid UTF-8 files never pay for a whole-file check)
     else if (m.normalized && m.fastNorm && !m.strict && NORMALIZE_ERR.test(String(err && err.message || ''))) restart = 'normalize2';   // the quick tidy missed a later irregular row: tidy the original the thorough way
     else if (!m.normalized && !m.strict && !m.ndjson && NORMALIZE_ERR.test(String(err && err.message || ''))) { restart = 'normalize'; m.firstError = String(err.message); m.firstLine = err.line || null; }
-    else send(err && err.cancelled ? 'cancelled' : 'error', m.id, { message: String(err && err.message || err), line: err && err.line || null });
+    else send(err && err.canceled ? 'canceled' : 'error', m.id, { message: String(err && err.message || err), line: err && err.line || null });
   } finally { if (helper) helper.terminate(); if (typeof packWorkersToStop !== 'undefined') packWorkersToStop.forEach((w) => { if (!(self.__keep && self.__keep.includes(w))) w.terminate(); }); jobs.delete(m.id); }
   return restart ? (restart === true ? 'mixed' : restart) : null;
 }
@@ -2990,7 +3034,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     // a dictionary column's ids and distinct values across all kept chunks (the same shape mergeDicts makes from the packed blocks), made once per column: group by counts by id with no text decoded
     // a text column that is not kept as dictionary ids (StockCode, PULocationID read as text): ids made straight from the kept bytes, one hash per row and one decode per distinct value,
     // so the first group by needs no string per row (e-commerce first summarize: the key column's 541,909 strings were most of its time). Same groups as the strings: equal bytes share an id,
-    // and distinct bytes that decode to the same text (malformed UTF-8) are merged afterwards
+    // and distinct bytes that decode to the same text (malformed UTF-8) are merged afterward
     textIds(nm) {
       const kd = (this._kd ||= new Map()), ck = '\u0001' + nm; if (kd.has(ck)) return kd.get(ck);
       const k = headers.indexOf(nm); if (k < 0 || kindOf[k] || !chunks.length) { kd.set(ck, null); return null; }
@@ -4386,7 +4430,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   const spare = kBase > 1 ? Math.min(hw - 1 - nw, nw * (kBase - 1)) : 0;
   const dispatch = () => { while (partQ.length && (idle.length || ph.length < spare)) { let h = idle.shift(); if (!h) { try { h = mkWorker(); } catch { return; } h.onmessage = (e) => { const d = e.data || {}; if (d.type !== 'pqpartdone') return; if (d.error) failAll(new Error(d.error)); else { (partsIn.get(d.grp) || partsIn.set(d.grp, new Map()).get(d.grp)).set(d.p, d); idle.push(h); dispatch(); } signal(); }; h.onerror = (e) => { failAll(new Error('A Parquet helper failed: ' + (e && e.message || 'unknown error'))); signal(); }; ph.push(h); } const q = partQ.shift(), trf = []; for (const nm in q.named) { const c = q.named[nm]; if (c instanceof Float64Array) trf.push(c.buffer); else if (c.kind === 'ts') trf.push(c.values.buffer); else if (c.kind === 'dict') trf.push(c.ids.buffer); else trf.push(c.bytes.buffer, c.start.buffer, c.end.buffer); } h.postMessage({ type: 'pqPackPart', grp: q.grp, p: q.p, rows: q.rows, named: q.named, o: q.o }, trf); } };
   for (const h of helpers) { h.onmessage = (e) => { const d = e.data || {}; if (d.type === 'pqPart') { partQ.push(d); dispatch(); return; } if (d.type === 'pqdone') { const p = pending.get(d.rid); if (p) { pending.delete(d.rid); if (d.error) p.rej(Object.assign(new Error(d.error), { pqExact: d.exactCol })); else p.res(d); } } }; h.onerror = (e) => failAll(new Error('A Parquet helper failed: ' + (e && e.message || 'unknown error'))); }
-  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import cancelled.'), { cancelled: true })); };
+  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import canceled.'), { canceled: true })); };
   const rpc = (h, msg, trf) => new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); h.postMessage(Object.assign({ type: 'pqGroup', rid: id }, msg), trf || []); });
   const rpcCol = (h, msg) => new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); h.postMessage(Object.assign({ type: 'pqCol', rid: id }, msg)); });
   let rows = 0, sample = [], next = 0, nextW = 0; const done = new Map(), waiters = new Set(); const signal = () => { for (const w of [...waiters]) { waiters.delete(w); w(); } }, wait = () => new Promise((r) => waiters.add(r));
