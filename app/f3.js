@@ -49,6 +49,8 @@ function numsOf(a) { const o = new Float64Array(a.length); for (let i = 0; i < a
 function sameDecimals(a) { let d = -1; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null || x === '') continue; if (typeof x !== 'string') return 0; const p = x.indexOf('.'), k = p < 0 ? 0 : x.length - p - 1; if (d < 0) d = k; else if (d !== k) return 0; if (!k) return 0; } return d < 0 ? 0 : d; }
 /* Columns named constructor, toString, __proto__ and so on: lfc-pack 2.0.0's column reader leaves them out (reported Dec 23), its row reader keeps them. So such a table is read as rows. */
 function byRows(b, meta) { const rows = LfcPack.unpackRows(b), o = Object.create(null); for (const c of meta) { const k = c.name, a = rows.map((r) => (Object.prototype.hasOwnProperty.call(r, k) && r[k] != null ? r[k] : null)); o[k] = a.every((x) => x === null || typeof x === 'number') && a.some((x) => x !== null) ? Float64Array.from(a, (x) => (x === null ? NaN : x)) : a; } return o; }
+/* lfc-pack 2.0.0 to 2.0.3 takes a plain list's kind from its first value: in a list that mixes numbers, words and true/false (JSON files), words after a first number were lost (found Dec 24). Such a list is handed over as text. */
+function oneKind(a) { let t = ''; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x == null) continue; const k = typeof x; if (!t) t = k; else if (k !== t) return a.map((v) => (v == null ? null : typeof v === 'string' ? v : typeof v === 'object' ? JSON.stringify(v) : String(v))); } return a; }
 let warmed = null;
 self.onmessage = async (e) => {
   const m = e.data || {};
@@ -74,6 +76,7 @@ self.onmessage = async (e) => {
         else if (Array.isArray(v) && num.has(k)) { const t = v; v = numsOf(t); const d = v !== t ? sameDecimals(t) : 0, c = d && m.app && (m.app.columns || []).find((x) => x.name === k); if (c && !c.fmt && !c.decimals) c.fmt = d; }
         out[k] = v;
       }
+      for (const k in out) if (Array.isArray(out[k])) out[k] = oneKind(out[k]);
       const f = await LfcPack.tables.packParallel(out, Object.assign({ app: m.app || null }, m.opts || {}));
       const t2 = performance.now(); self.postMessage({ id: m.id, ok: true, bytes: f, ms: Math.round(t2 - t0), split: { read1: Math.round(t1 - t0), pack3: Math.round(t2 - t1) } }, [f.buffer]);
     }

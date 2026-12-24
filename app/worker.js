@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.23.1602 */
+/* build 2026.12.24.0230 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -55,16 +55,17 @@ let store = memStore;
 // Some contexts (WebKitGTK, pages opened from a file) have no usable OPFS: look once, fall back to memory.
 const storageReady = (async () => { try { await navigator.storage.getDirectory(); OPFS = true; STORAGE = 'browser storage (OPFS)'; store = opfsStore; } catch {} })();
 // Helper workers start from this script's own address. A page opened from a file has an opaque origin, where Chromium refuses a nested worker from a blob address (SecurityError); the page then makes ready-made helper workers itself and hands this worker one message port for each (the page's CSP only allows blob: workers, so a data: address is not an option). The port answers like a Worker.
-const POOL = [];
+let poolP = null, poolOk = null;   /* an import waits until the page's helpers are here (the rebuilt engine starts this worker only when a file needs it) */
+const POOL = [], toPage = self.postMessage.bind(self);   /* toPage: to the page that started this worker, also after attachPort has turned postMessage over to a port */
 function portWorker(p) {
-  const port = p.port, w = { onmessage: null, onerror: null, postMessage: (m, t) => port.postMessage(m, t || []), terminate: () => { port.close(); self.postMessage({ type: 'helperKill', id: p.id }); self.postMessage({ type: 'helperPool', n: 1 }); } };
+  const port = p.port, w = { onmessage: null, onerror: null, postMessage: (m, t) => port.postMessage(m, t || []), terminate: () => { port.close(); toPage({ type: 'helperKill', id: p.id }); toPage({ type: 'helperPool', n: 1 }); } };
   port.onmessage = (e) => { if (w.onmessage) w.onmessage(e); };
   return w;
 }
 function mkWorker() {
   try { return new Worker(self.location.href); } catch (e) { if (!POOL.length) throw e; return portWorker(POOL.shift()); }
 }
-if (self.origin === 'null' && /^blob:/.test(self.location.href)) { let blocked = false; try { new Worker(self.location.href).terminate(); } catch { blocked = true; } if (blocked) self.postMessage({ type: 'helperPool', n: 8 }); }   // opaque origin (a page opened from a file): ask the page for helpers
+if (self.origin === 'null' && /^blob:/.test(self.location.href)) { let blocked = false; try { new Worker(self.location.href).terminate(); } catch { blocked = true; } if (blocked) { poolP = new Promise((r) => { poolOk = r; setTimeout(r, 3000); }); toPage({ type: 'helperPool', n: 8 }); } }   // opaque origin (a page opened from a file): ask the page for helpers
 self.addEventListener('message', (e) => {   // a helper made by the page: talk to the importing worker over the port
   const m = e.data; if (!m || m.type !== 'attachPort') return;
   const port = m.port; self.postMessage = (x, t) => port.postMessage(x, t || []); port.onmessage = (ev) => self.onmessage(ev);
@@ -82,9 +83,9 @@ delete Object.prototype.__proto__;   // in this worker "__proto__" is then an or
 self.onmessage = async (e) => {
   if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
   const m = e.data || {}; if (m.filters) m.filters = Object.assign(byName(), m.filters); if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
-  await storageReady;
+  await storageReady; if (poolP && m.type === 'import') await poolP;
   if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
-  else if (m.type === 'ports') m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] }));
+  else if (m.type === 'ports') { m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] })); if (poolOk) poolOk(); }
   else if (m.type === 'attachPort') { /* handled above */ }
   else if (m.type === 'parseJob') parseJob(m);
   else if (m.type === 'seg') segJob(m);
@@ -2605,6 +2606,7 @@ async function importOnce(m) {
         await colFlush(); if (plen) await dispatch(take(plen));
         while ((emit < seq || done.size) && !failed) await new Promise((r) => { wake = r; });
         await wchain; if (failed) throw failed;
+        while (lendTo && !failed) await new Promise((r) => setTimeout(r, 4));   /* a Save that borrowed these workers gives them back first: taking them away left it waiting for good */
         self.__lend = null; keepWorkers(ws, t.wide, file.size > KEEP_MAX);
       };
       var packWorkersToStop = ws;

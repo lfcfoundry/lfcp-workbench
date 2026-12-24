@@ -159,7 +159,7 @@ function lfcCols(b, cols, want) {
     const col = cols[ci], W = want ? want[ci] : null;
     let v = b.cols[col.name]; const scale = col.decimals ? 10 ** col.decimals : 1, show = col.decimals || col.fmt || 0;
     if (v == null) v = new Array(n).fill(null);
-    if (Array.isArray(v) && (v.some((x) => typeof x === 'string') || (W && W.kind !== 'whole' && W.kind !== 'number' && v.every((x) => x == null)))) v = { strs: v };   // text without the bytes form: made into bytes below
+    if (Array.isArray(v) && (v.some((x) => typeof x === 'string' || typeof x === 'boolean') || (W && W.kind !== 'whole' && W.kind !== 'number' && v.every((x) => x == null)))) v = { strs: v };   // text without the bytes form: made into bytes below
     if (ArrayBuffer.isView(v) || Array.isArray(v)) {   // numbers (an Array has empty cells as null)
       if (W && W.kind !== 'whole' && W.kind !== 'number') throw PQFB();
       const f = new Float64Array(n); let nulls = 0, mn = Infinity, mx = -Infinity, whole = col.type !== 'number' || !show;
@@ -199,7 +199,7 @@ function lfcCols(b, cols, want) {
     else { let len = 0; for (let i = 0; i < n; i++) { const L = v.end[i] - v.start[i]; if (!L) nulls++; len += L; off[i + 1] = len; } bytes = new Uint8Array(len); for (let i = 0; i < n; i++) bytes.set(v.bytes.subarray(v.start[i], v.end[i]), off[i]); }
     const x = { bytes, off }; x.start = off.subarray(0, n); x.end = off.subarray(1); pl.push({ kind: 'text', fmt: 0 }); out.push(x); meta.push({ nulls });
   }
-  for (let c = 0; c < pl.length; c++) if ((cols[c].type === 'number' || cols[c].type === 'integer') && (pl[c].kind === 'text' || pl[c].kind === 'dict')) pl[c].numText = 1;   /* a saved number column kept as exact text (long decimals) still sorts and filters by value */
+  for (let c = 0; c < pl.length; c++) if ((cols[c].nt !== undefined ? cols[c].nt : cols[c].type === 'number' || cols[c].type === 'integer') && (pl[c].kind === 'text' || pl[c].kind === 'dict')) pl[c].numText = 1;   /* a saved number column kept as exact text (long decimals) still sorts and filters by value */
   return { out, pl, meta };
 }
 /* Lazy open of a saved file (#lazyopen): a shard holds only its row count and the fixed plan; each column is read from the file (one block, only the keys asked) the first time a step needs it.
@@ -286,7 +286,7 @@ function zoneVerdict(sh, filters) {
   for (const [c, f] of filters) { if (sh.cols[c] !== undefined || !f || f.kind !== 'num') return -1; const p = sh.plan[c], op = f.op; if (!p || (p.kind !== 'whole' && p.kind !== 'number') || (op !== 'gt' && op !== 'gte' && op !== 'lt' && op !== 'lte') || typeof f.value !== 'number' || f.value !== f.value) return -1;
     const z = LZR.zone(sh.lz.blk, headers[c]); if (!z || !(z.count > 0)) return -1; const s = LZC[c] && LZC[c].decimals ? 10 ** LZC[c].decimals : 1, lo = z.min / s, hi = z.max / s, v = f.value;
     if (op === 'gt' ? hi <= v : op === 'gte' ? hi < v : op === 'lt' ? lo >= v : lo > v) return 0;
-    if (!(z.count === sh.n && (op === 'gt' ? lo > v : op === 'gte' ? lo >= v : op === 'lt' ? hi < v : hi <= v))) all = false; }
+    if (!(LZC[c] && LZC[c].full && z.count === sh.n && (op === 'gt' ? lo > v : op === 'gte' ? lo >= v : op === 'lt' ? hi < v : hi <= v))) all = false; }
   return all ? 1 : -1; }
 async function ensureFor(m) {   // the columns (and shards) a request reads
   if (!anyLazy()) return; const all = [...shards.keys()], ci = (n) => headers.indexOf(n), fc = (f) => (f || []).flatMap((x) => (x[0] < 0 ? all0() : x[0])), all0 = () => allCols();
@@ -295,7 +295,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
   if (m.op === 'sort') return m.dir === 'none' ? undefined : ensure(all, [ci(m.col)]);
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
-  if (m.op === 'rules') return m.s === 'codes' ? ensure(all, m.cols.filter((x) => !x.skip).map((x) => x.c)) : undefined; if (m.op === 'merge') return ensure(all, [m.c]);
+  if (m.op === 'rules') return m.s === 'codes' ? ensure(all, m.cols.filter((x) => !x.skip).map((x) => x.c)) : undefined; if (m.op === 'merge') return ensure(all, allCols());   /* every column is read before the first cell changes: a block that does not fit (pqfallback) must not show up after it, when the file is read again */
   if (m.op === 'pqwarm') return; if (m.op === 'find') return ensure(all, m.cols.filter((c) => !plan[c] || findCan(c, m.q)).concat(fc(m.filters))); if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
   if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
   if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
@@ -556,7 +556,9 @@ function packAway(o) { bzAt('copy a piece for the packer');
 /* a filtered or sorted view is being saved: the packing side starts no new block or piece until it is done */
 let PKH = null, pkRel = null; function pkHeld(on) { if (on) { if (!PKH) PKH = new Promise((r) => { pkRel = r; }); } else if (PKH) { pkRel(); PKH = pkRel = null; } }
 function pkServe(port) { let q = Promise.resolve(); port.onmessage = (e) => { const d = e.data; q = q.then(async () => { let b = null; try { await LfcPack.init(); while (PKH) await PKH; const o = Object.create(null); d.names.forEach((k, i) => { o[k] = d.vals[i]; }); b = await LfcPack.packBlock(o, Object.assign({}, d.opts, { _hold: () => PKH })); } catch (err) {} port.postMessage({ id: d.id, b }, b ? [b].flat().map((x) => x.buffer) : []); }); }; }   /* the packing side; a failed pack is done again by the asker, which reports its error */
-async function packOne0(id) { const sh = shards.get(id), out = []; for (let r0 = 0, r1; r0 < sh.n; r0 = r1) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); r1 = Math.min(sh.n, r0 + (forced ? FSUB : SUB)); const far = PKP && !forced ? await packAwayGently(sh, r0, r1) : null; out.push(far || await LfcPack.packBlock(colsSlice(sh, r0, r1), Object.assign({}, POPTS, forced ? { numberTrial: false } : null, forced && QSTORE ? { tier: 'quick' } : null, { _hold: () => svHold || (FGY && busy ? fgWait() : null) }))); await new Promise((r) => setTimeout(r, 0)); } packed.set(id, out); if (sh.cold) sh.pc = null; if (cur === id) cur = -1; const ws = packWait.get(id);   /* not 'being packed' any more before the waiters run: a second waiter that finds the copy taken queues it again (else it waited for ever: Save right after import, while storing) */ if (ws) { packWait.delete(id); ws.forEach((f) => f()); } }
+async function packOne0(id) { const sh = shards.get(id), rp = sh.rp | 0, out = []; for (let r0 = 0, r1; r0 < sh.n; r0 = r1) { while (busy || (!idle && !forced)) await new Promise((r) => setTimeout(r, 2)); r1 = Math.min(sh.n, r0 + (forced ? FSUB : SUB)); const far = PKP && !forced ? await packAwayGently(sh, r0, r1) : null; out.push(far || await LfcPack.packBlock(colsSlice(sh, r0, r1), Object.assign({}, POPTS, forced ? { numberTrial: false } : null, forced && QSTORE ? { tier: 'quick' } : null, { _hold: () => svHold || (FGY && busy ? fgWait() : null) }))); await new Promise((r) => setTimeout(r, 0)); }
+  if (shards.get(id) !== sh || (sh.rp | 0) !== rp) return shards.has(id) ? packOne0(id) : undefined;   /* the final plan changed this shard while it was being packed: packed again. Before (Dec 24), the pieces made from numbers were stored in a column that ended as text: 66740.132500 came back as 66740.1325 */
+  packed.set(id, out); if (sh.cold) sh.pc = null; if (cur === id) cur = -1; const ws = packWait.get(id);   /* not 'being packed' any more before the waiters run: a second waiter that finds the copy taken queues it again (else it waited for ever: Save right after import, while storing) */ if (ws) { packWait.delete(id); ws.forEach((f) => f()); } }
 const QSTORE = !/noquick/.test(self.location.hash) && !/noqstore/.test(self.location.hash);   /* quick Save (default since the owner's tap 12.11; #noquick = old Save tier): a store the user is waiting on (Save right after import) packs with the quick tier */
 let POPTS = { level: 3, blockBytes: 2097152, share: false };
 function wideBlocks() {   /* wide tables (more than 24 columns): the stored copy (and so a whole-table Save) is written in bigger blocks, so later reads make fewer calls per column (grants 116 columns: 2 MB blocks held ~845 rows, a filter then read 19 blocks one by one); #nobigblk = off, #bigb=N sets the block size in MB */
@@ -714,7 +716,7 @@ self.onmessage = async (ev) => { if (ev.data && ev.data.t === 'pwarmEarly') { co
       const diff = []; for (let c = 0; c < plan.length; c++) if (sh.plan[c].kind !== plan[c].kind || (sh.plan[c].fmt | 0) !== (plan[c].fmt | 0)) diff.push(c);
       for (let c = 0; c < plan.length; c++) if (!diff.includes(c) && (!!sh.plan[c].numText !== !!plan[c].numText || sh.plan[c].blank)) { sh.plan[c] = plan[c]; sh.q = null; }   /* same storage, but the whole column turned out to be plain numbers or not: every shard must agree, or sort and filter mix values and words */
       if (!diff.length) continue;
-      lcDrop(sh.id);
+      lcDrop(sh.id); sh.rp = (sh.rp | 0) + 1; sh.pc = null;
       if (sh.cold) uncold(sh);   /* only a shard whose plan changes is unpacked (it is packed again below once over the budget) */
       if (diff.every((c) => (sh.pq && sh.plan[c].kind === 'date' && plan[c].kind === 'date') || RbParse.widenInPlace(sh, sh.plan, c, plan[c]) || (!sh.range && plan[c].kind === 'text' && (sh.plan[c].kind === 'number' || sh.plan[c].kind === 'whole' || sh.plan[c].kind === 'date') && RbParse.textFromCells(sh, sh.plan, c)))) { for (const c of diff) { sh.plan[c] = plan[c]; sh.kind[c] = QKIND[plan[c].kind]; } }
       else { await reparse(sh); }
@@ -1302,7 +1304,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
         const y = av[q]; if (y === null) continue; let x; if (y.v) { if (y.nullBits && isNull(y.nullBits, r)) continue; x = y.v[r]; } else x = y[r]; if (x !== x) continue;
         const s = b + 1 + q * 4; if (PD[q]) { addDec(g, s, x, PD[q]); continue; } if (a.fn === 'min') { if (x < g[s]) g[s] = x; } else if (a.fn === 'max') { if (x > g[s]) g[s] = x; } else g[s] += x; g[s + 1]++; } };
     if (kc2 >= 0) {   // two keys: each key column becomes shard-local ids (labels use their codes; other kinds get ids per distinct text); groups live in one flat array, no object per group
-      const idsOf = (c) => { if (raw.kind[c] === 'dict') { const x = raw.cols[c]; return { id: x.codes, names: dictStr(x) }; } const id = new Int32Array(m), names = [], seen = new Map(); for (let r = 0; r < m; r++) { const t = keyText(sh, c, r); let v = seen.get(t); if (v === undefined) { v = names.length; names.push(t); seen.set(t, v); } id[r] = v; } return { id, names }; };
+      const idsOf = (c) => { if (raw.kind[c] === 'dict') { const x = raw.cols[c]; return { id: x.codes, names: dictStr(x) }; } const id = new Int32Array(m), names = [], seen = new Map(); for (let r = 0; r < m; r++) { const t = raw.kind[c] === 'text' ? cellText(raw.cols[c], r) : keyText(sh, c, r); let v = seen.get(t); if (v === undefined) { v = names.length; names.push(t); seen.set(t, v); } id[r] = v; } return { id, names }; };
       const A1 = idsOf(kc), A2 = idsOf(kc2), n2 = A2.names.length, i1 = A1.id, i2 = A2.id, n12 = A1.names.length * n2, W = 1 + A * 4;
       const gid = (A0, L) => Int32Array.from(A0.names, (t) => { let v = L.ids.get(t); if (v === undefined) { v = L.names.length; L.names.push(t); L.ids.set(t, v); } return v; }), G1 = gid(A1, P1), G2 = gid(A2, P2);
       const big = n12 > 1 << 22, slot = big ? null : new Int32Array(n12).fill(-1), hm = big ? new Map() : null, gk = []; let acc = new Float64Array(Math.min(m, n12, 4096) * W + W);
@@ -1322,7 +1324,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
         if (hi - lo < 1 << 20) { const cnt = new Float64Array(hi - lo + 1); for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; if (nb && isNull(nb, r)) { nn++; continue; } cnt[v[r] - lo]++; } for (let k = 0; k < cnt.length; k++) if (cnt[k]) numMap.set(k + lo, (numMap.get(k + lo) || 0) + cnt[k]); if (nn) numMap.set(NaN, (numMap.get(NaN) || 0) + nn); continue; }
         for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const y = nb && isNull(nb, r) ? NaN : v[r]; numMap.set(y, (numMap.get(y) || 0) + 1); } continue; }
       for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const kv = nb && isNull(nb, r) ? '' : String(v[r]); let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); } continue; }
-    const k = sh.kind[kc], kx = sh.cols[kc];
+    const k = rk === 'text' ? 'text' : sh.kind[kc], kx = rk === 'text' ? rx : sh.cols[kc];   /* numbers kept as exact text (12.50 next to 12.5) group by their text, as a plain count and label columns do; by value, a summary with a total put both in one group (Dec 24) */
     if (rk === 'text' && countOnly) {   // text key, counts only: hash the cell bytes into shard-local groups, decode each distinct value once
       const B = rx.bytes, st = rx.start, en = rx.end; let cap = 1024; while (cap < m * 2 && cap < (1 << 22)) cap <<= 1; if (cap > m * 4) cap = Math.max(1024, cap >> 1);
       let tab = new Int32Array(cap).fill(-1), mask2 = cap - 1; const firstRow = [], cnt = [];
@@ -1394,9 +1396,10 @@ function deriveCol(src, fn, name) {
     else if (lazy) {   // whole/dict/other dates read directly (same values as their text view; no view copy)
       const f = NF(fn), raw = shards.get(sh.id), rx = raw.cols[c], rk = raw.kind[c], p = raw.plan[c];
       if (rk === 'dict') { const memo = Float64Array.from(dictStr(rx), (t) => f(t)); memoOf(out, memo, rx.codes, n); }
+      else if (rk === 'text') { for (let r = 0; r < n; r++) out[r] = f(cellText(rx, r)); }   /* numbers kept as exact text (2.50 beside 2.5): from their text, not a date's */
       else if (rk === 'whole') out.fill(NaN);   // the number view gives no text, so these derive to empty, as before
       else { const e = f(''), memo = new Map(); for (let r = 0; r < n; r++) { const v = rx[r]; if (v !== v) { out[r] = e; continue; } let y = memo.get(v); if (y === undefined) memo.set(v, (y = f(RbParse.dateText(v, p.fmt)))); out[r] = y; } } }
-    else { const f = NF(fn); for (let r = 0; r < n; r++) { const v = cellAt(sh, c, r); out[r] = typeof v === 'string' ? f(v) : k === 'ts' && v != null ? f(tsText(x[r], c)) : NaN; } }
+    else { const f = NF(fn); for (let r = 0; r < n; r++) { const v = cellAt(sh, c, r); out[r] = typeof v === 'string' ? f(v) : k === 'ts' ? f(v != null ? tsText(x[r], c) : '') : NaN; } }
     sh.kind.push('num'); sh.cols.push(out); const raw = shards.get(sh.id); raw.kind.push('num'); raw.cols.push(out); packed.delete(sh.id); coldNew(raw, sh, raw.cols.length - 1); }
 }
 // Stable LSD radix sort of row refs by a double key (4 passes of 16 bits over the sortable bit pattern); empty cells last; ties keep file order.

@@ -4,14 +4,19 @@
   const REB = !!window.__RB || /[?&]engine=rebuild/.test(location.search);   // the rebuilt engine (rb/): the public one-file page always uses it
   const worker = new Worker(window.__RB ? window.__RB['worker.js'] : REB ? '../rb/worker.js' + location.hash : (window.__WORKER_URL || './worker.js'));
   if (window.__KIDS) worker.postMessage({ __kids: window.__KIDS });
+  // The rebuilt engine gives its memory back while the tab is hidden (rb/worker.js, park); the page only says when it is hidden or shown.
+  if (REB) { const vis = () => worker.postMessage({ type: document.visibilityState === 'hidden' ? 'hidden' : 'shown' }); document.addEventListener('visibilitychange', vis); if (document.visibilityState === 'hidden') vis(); worker.addEventListener('message', (e) => { const m = e.data; if (m && (m.type === 'parked' || m.type === 'unparked')) window.__park = m; }); }
   if (REB) {   // the rebuild asks the page to start its helpers (Firefox can freeze a worker that starts its own, and a double-clicked file's workers cannot; same as rb/host.js)
-    const hs = new Map(); worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return; if (m.type === 'rbSpawn') { const h = new Worker(window.__RB ? window.__RB[m.url.split(/[?#]/)[0]] : m.url), P = e.ports[0] || m.port; h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); } else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { h.terminate(); hs.delete(m.hid); } } }); worker.postMessage({ type: 'rbHost', v: 2 });
+    const hs = new Map(); worker.addEventListener('message', (e) => { const m = e.data; if (!m || typeof m !== 'object') return; if (m.type === 'rbSpawn') { const h = new Worker(window.__RB ? window.__RB[m.url.split(/[?#]/)[0]] : m.url), P = e.ports[0] || m.port; if (m.attach && window.__WORKER_URL && /app\/worker\.js/.test(m.url)) h.__stop = hostHelpers(h);   /* the current engine (Arrow, Excel and others) needs its helpers here too */ h.postMessage(m.attach ? { type: 'attachPort', port: P } : { t: '__rbport' }, [P]); hs.set(m.hid, h); } else if (m.type === 'rbKill') { const h = hs.get(m.hid); if (h) { if (h.__stop) h.__stop(); h.terminate(); hs.delete(m.hid); } } }); worker.postMessage({ type: 'rbHost', v: 2 });
   }
-  if (window.__WORKER_URL && !REB) {   // a page opened from a file has an opaque origin, where a worker cannot start its own helpers: the worker asks, the page starts them and hands over ports (see mkWorker in worker.js)
+  /* a page opened from a file has an opaque origin, where a worker cannot start its own helpers: the worker asks, the page starts them and hands over ports (see mkWorker in worker.js) */
+  function hostHelpers(w) {
     const hs = new Map(); let hid = 0;
-    const spawn = (k) => { const ids = [], ports = []; for (let i = 0; i < k; i++) { const h = new Worker(window.__WORKER_URL), ch = new MessageChannel(), id = ++hid; h.postMessage({ type: 'attachPort', port: ch.port1 }, [ch.port1]); hs.set(id, h); ids.push(id); ports.push(ch.port2); } worker.postMessage({ type: 'ports', ids, ports }, ports); };
-    worker.addEventListener('message', (e) => { const m = e.data || {}; if (m.type === 'helperKill') { const h = hs.get(m.id); if (h) { h.terminate(); hs.delete(m.id); } } else if (m.type === 'helperPool') spawn(m.n); });
+    const spawn = (k) => { const ids = [], ports = []; for (let i = 0; i < k; i++) { const h = new Worker(window.__WORKER_URL), ch = new MessageChannel(), id = ++hid; h.postMessage({ type: 'attachPort', port: ch.port1 }, [ch.port1]); hs.set(id, h); ids.push(id); ports.push(ch.port2); } w.postMessage({ type: 'ports', ids, ports }, ports); };
+    w.addEventListener('message', (e) => { const m = e.data || {}; if (m.type === 'helperKill') { const h = hs.get(m.id); if (h) { h.terminate(); hs.delete(m.id); } } else if (m.type === 'helperPool') spawn(m.n); });
+    return () => { for (const h of hs.values()) h.terminate(); hs.clear(); };
   }
+  if (window.__WORKER_URL && !REB) hostHelpers(worker);
   let seq = 0, active = null, last = null; const waiters = new Map();
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
@@ -615,7 +620,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.23.1602 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.0230 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
