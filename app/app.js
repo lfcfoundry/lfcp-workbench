@@ -44,6 +44,7 @@
     const m = e.data || {};
     if (m.type === 'progress') { $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
+    if (m.type === 'notice' && m.bad) { status(m.text, true); refresh(); return; }
     if (m.type === 'notice') { encNote = m.text || ''; if (m.widths) fwGuess = m.widths; return; }
     if (m.type === 'earlyChart') { if (m.off) ecHide(); else if (!ecFinal) ecDraw(m.key, m.bars, m.rows, false); return; }
     if (m.type === 'previewGrow') { if (G.preview) previewGrow(m); return; }
@@ -98,12 +99,12 @@
     const r = await call({ type: 'list' }), host = $('saved');
     if (r.message) { host.textContent = r.message; return; }
     host.innerHTML = (r.storage && r.storage.startsWith('memory') ? '<p class="bad">This browser has no persistent storage API here, so datasets are kept in memory and disappear when the tab closes.</p>' : '') + (r.datasets.length ? table(r.datasets.map((d) => ({ name: d.name, rows: d.rows, size: fmt(d.bytes), source: d.source })), ['name', 'rows', 'size', 'source']) : '<p>No datasets saved in this browser yet.</p>') +
-      (r.incomplete.length ? '<p class="bad">Saved files missing from this list (a tab may have closed mid-save). Recover checks each file and lists it again if it is whole: ' + r.incomplete.map((o) => esc(o.name) + ' (' + fmt(o.bytes) + ') <button data-rec="' + esc(o.name) + '">Recover</button>').join(' ') + '</p>' : '') + '<p id="space"></p>' +
+      ((rec, dec) => (rec.length ? '<p class="bad">Saved files missing from this list (a tab may have closed mid-save). Recover checks each file and lists it again if it is whole: ' + rec.map((o) => esc(o.name) + ' (' + fmt(o.bytes) + ') <button data-rec="' + esc(o.name) + '">Recover</button>').join(' ') + '</p>' : '') + (dec.length ? '<p class="bad">Tables missing from this list. They are whole, but where the decimal point goes was lost with the list, so they are not shown: import the original files again. ' + dec.map((o) => esc(o.name)).join(', ') + '</p>' : ''))(r.incomplete.filter((o) => o.why !== 'decimals'), r.incomplete.filter((o) => o.why === 'decimals')) + '<p id="space"></p>' +
       r.datasets.map((d) => '<button data-open="' + esc(d.name) + '">Open ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
       r.datasets.map((d) => '<button data-del="' + esc(d.name) + '">Delete ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
       r.incomplete.map((o) => '<button data-del="' + esc(o.name) + '">Remove incomplete ' + esc(o.name.slice(0, 24)) + '…</button>').join('');
     host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openGrid(b.dataset.open)));
-    host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await call({ type: 'delete', name: b.dataset.del }); refresh(); }));
+    host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { const r = await call({ type: 'delete', name: b.dataset.del }); if (r.type === 'error') status('The table could not be deleted: ' + r.message, true); refresh(); }));
     host.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'recover', name: b.dataset.rec }); status(x.type === 'error' ? x.message : 'Recovered ' + x.name + ': ' + x.rows.toLocaleString() + ' rows. It is back in the list.', x.type === 'error'); refresh(); }));
     spaceLine(r.storage);
   }
@@ -323,7 +324,7 @@
       catch (e) { status('Saved in this browser, but the format 3 file could not be written: ' + (e && e.message || e), true); return Object.assign(r, { type: 'error', message: String(e && e.message || e) }); }
       const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
-    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format 3' : '') + ' (also kept in this browser).'); const k = KEPT.get(r.stored || r.name); if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
+    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format 3' : '') + (r.notKept ? '. It is not kept in this browser: ' + r.notKept : ' (also kept in this browser).'), !!r.notKept); const k = KEPT.get(r.stored || r.name); if (r.notKept) { if ($('keep')) $('keep').hidden = true; } else if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
   }
   $('dgo').addEventListener('click', () => addColumn($('dsrc').value, $('dfn').value, $('dname').value || $('dfn').value));
   $('ggo').addEventListener('click', () => summarize($('gkey').value, $('gfn').value, $('gcol').value, $('geq').value, $('gkey2').value));
@@ -636,7 +637,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1809 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1844 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

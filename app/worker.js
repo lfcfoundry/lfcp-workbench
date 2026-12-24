@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1809 */
+/* build 2026.12.24.1844 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -32,16 +32,23 @@ const MEM = { files: new Map(), catalog: [] };
 // One catalog change at a time: read, change, write. (A Save that ends while an import is still storing its copy used to be able to read the list, then write it back after the import had added its own entry.)
 // also() runs beside the read (Save checks its footer there); fn returns the new list, or nothing to leave the list as it is.
 let catQ = Promise.resolve();
+// A full browser storage, in plain words. The browsers name it differently (QuotaExceededError, "No space available for this operation").
+const isFull = (e) => !!e && (e.name === 'QuotaExceededError' || /quota|no space (available|left)/i.test(String(e.message || e)));
+const plain = (e) => (isFull(e) ? 'This browser has no storage left for the Workbench. Delete saved tables you no longer need, then try again.' : String(e && e.message || e));
+// All of p, or an error: a handle may write only a part when storage runs out, and the rest of the file would then sit in the wrong place. Chromium 156 then answers 4294967288 (minus 8), not a smaller count, so anything but the full length is a failure.
+const putAt = (a, p, at) => { const n = a.write(p, { at }); if (n !== p.byteLength) throw new DOMException('No space available for this operation', 'QuotaExceededError'); return n; };
 const oneTab = (job) => OPFS && navigator.locks ? navigator.locks.request('lfcp-library-list', job) : job();   // one tab at a time changes the list
 const catEdit = (fn, also) => { const p = catQ.then(() => oneTab(async () => { const [cat, x] = await Promise.all([store.catalog(true), also ? also() : null]); const out = fn(cat, x); if (out) await store.setCatalog(out); return x; })); catQ = p.catch(() => {}); return p; };
 const opfsStore = {
   dir() { return (this._dir ||= (async () => (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }))().catch((e) => { this._dir = null; throw e; })); },   // asked once: every storage call used to make these two browser calls again, each waiting its turn behind an import that is still writing
-  async create(name, sync) { const h = await (await this.dir()).getFileHandle(name, { create: true }); if (sync && h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { a.truncate(0); let at = 0; return { write: async (p) => { at += a.write(p, { at }); }, close: async () => { a.flush(); a.close(); }, abort: async () => { try { a.close(); } catch {} } }; } } const w = await h.createWritable({ keepExistingData: false }); return { write: (p) => w.write(p), close: () => w.close(), abort: () => w.abort() }; },
+  async create(name, sync) { const h = await (await this.dir()).getFileHandle(name, { create: true }); if (sync && h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { a.truncate(0); let at = 0; return { write: async (p) => { at += putAt(a, p, at); }, close: async () => { a.flush(); a.close(); }, abort: async () => { try { a.close(); } catch {} } }; } } const w = await h.createWritable({ keepExistingData: false }); return { write: (p) => w.write(p), close: () => w.close(), abort: () => w.abort() }; },
   async file(name) { return (await (await this.dir()).getFileHandle(name)).getFile(); },
   async remove(name) { try { await (await this.dir()).removeEntry(name); } catch {} },
   async catalog(edit) { try { return JSON.parse(await (await (await (await this.dir()).getFileHandle(CATALOG)).getFile()).text()); } catch (e) { if (edit && e && e.name !== 'NotFoundError' && e.name !== 'SyntaxError') throw e; return []; } },   // edit: a list that is there but could not be read is never replaced by an empty one
-  async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const b = new TextEncoder().encode(JSON.stringify(list)); a.truncate(0); a.write(b, { at: 0 }); a.flush(); } finally { a.close(); } return; } } const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
-  async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n) && !(nextSave && nextSave.name === n)) { const f = await h.getFile(); if (f.size) out.push({ name: n, bytes: f.size }); else if (Date.now() - f.lastModified > 864e5) d.removeEntry(n).catch(() => {}); } return out; },   // an empty file is a Save file made ready ahead (prepSave) that no Save used: not listed, and removed a day later. Not sooner: a file being written also has size 0 until it is closed, and removing it lost a finished Save (Dec 24)
+  async setCatalog(list) { const h = await (await this.dir()).getFileHandle(CATALOG, { create: true }); if (h.createSyncAccessHandle) { let a = null; try { a = await h.createSyncAccessHandle(); } catch { a = null; } if (a) { try { const j = new TextEncoder().encode(JSON.stringify(list)), o = new Uint8Array(a.getSize()); a.read(o, { at: 0 }); const b = new Uint8Array(Math.max(j.length, o.length)).fill(32); b.set(j);
+    try { putAt(a, b, 0); } catch (e) { a.write(o, { at: 0 }); a.truncate(o.length); a.flush(); throw e; }   /* a longer list that did not fit has already overwritten the start of the old one: the old list goes back (its room is still there) */
+    a.truncate(j.length); a.flush(); } finally { a.close(); } return; } }   /* written over the old list in one go (spaces fill the rest), cut after: emptied first, a full storage or a tab closed in between lost the whole list */ const w = await h.createWritable(); await w.write(JSON.stringify(list)); await w.close(); },
+  async orphans(known) { const d = await this.dir(), out = []; for await (const [n, h] of d.entries()) if (h.kind === 'file' && n.endsWith('.json.lfc') && !known.has(n) && !(nextSave && nextSave.name === n)) { const f = await h.getFile(); if (f.size) out.push({ name: n, bytes: f.size, at: f.lastModified }); else if (Date.now() - f.lastModified > 864e5) d.removeEntry(n).catch(() => {}); } return out; },   // an empty file is a Save file made ready ahead (prepSave) that no Save used: not listed, and removed a day later. Not sooner: a file being written also has size 0 until it is closed, and removing it lost a finished Save (Dec 24)
 };
 const memStore = {
   async create(name) { const parts = []; return { write: async (p) => { parts.push(p.slice()); }, close: async () => { MEM.files.set(name, new Blob(parts)); }, abort: async () => {} }; },
@@ -2226,6 +2233,8 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
   catch { /* the normal import reports any real problem */ }
   try { const xm = await xmlStage(m); if (xm) { m = Object.assign({}, m, { file: xm.file, delimiter: ',' }); send('notice', m.id, { text: xm.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   try { const gj = await geoStage(m); if (gj) { m = Object.assign({}, m, { file: gj.file, cutRows: gj.cut }); send('notice', m.id, { text: gj.text }); } } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
+  // A .csv or .tsv file with no separator anywhere in its start is a table with one column: the spaces in it ("full name", "name 12") are text, not column breaks.
+  if (m.file && (!m.delimiter || m.delimiter === 'auto') && /\.[ct]sv$/i.test(String(m.file.name))) try { const t = await m.file.slice(0, 65536).text(), tsv = /\.tsv$/i.test(m.file.name); if (!(tsv ? /\t/ : /[,;\t|]/).test(t)) m = Object.assign({}, m, { delimiter: tsv ? '\t' : ',' }); } catch { /* the normal import reports any real problem */ }
   try { const fx = await fixedWidthStage(m); if (fx) { m = Object.assign({}, m, { file: fx.file, delimiter: ',' }); send('notice', m.id, { text: fx.text, widths: fx.widths || undefined }); } else if (m.delimiter === 'fixed') m = Object.assign({}, m, { delimiter: 'auto' }); } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
   if (m.file && !m.widths && !isNdjson(m.file)) try { const k = await keepBlankRows(m.file, m.delimiter); if (k) { m = Object.assign({}, m, { file: k.file }); send('notice', m.id, { text: k.n.toLocaleString('en-US') + (k.n === 1 ? ' empty line was kept as an empty row.' : ' empty lines were kept as empty rows.') }); } } catch { /* the normal import reports any real problem */ }
   return importFile(m);
@@ -2696,7 +2705,7 @@ async function importOnce(m) {
     if (t.big) send('notice', m.id, { text: 'Some whole numbers have more digits than a number can hold exactly, so they were kept as text.' });
     { const cut = t.cut ?? m.cutRows; if (cut != null) send('notice', m.id, { text: 'The file ends early: ' + cut.toLocaleString('en-US') + (cut === 1 ? ' row was' : ' rows were') + ' read.' }); }
     if (dkBlocks && dkBlocks.size) { try { keptDict.set(name, mergeDicts(dkBlocks, rows)); } catch { keptDict.delete(name); } }
-    await write(packer.finish());
+    noteColumns(meta, cols); await write(packer.finish());
     await writable.close(); closed = true; writable = null;
     // Complete only after the footer is validated, then recorded in the catalog.
     const v = await validate(name, rows);
@@ -2723,7 +2732,7 @@ async function importOnce(m) {
     else if (!m.reencoded && !m.ndjson && /TextDecoder/.test(String(err && err.message)) && /not valid|decoding failed/i.test(String(err && err.message))) restart = { enc: true };   // a Windows-1252 byte past the sampled start: read the file again as Windows-1252 (valid UTF-8 files never pay for a whole-file check)
     else if (m.normalized && m.fastNorm && !m.strict && NORMALIZE_ERR.test(String(err && err.message || ''))) restart = 'normalize2';   // the quick tidy missed a later irregular row: tidy the original the thorough way
     else if (!m.normalized && !m.strict && !m.ndjson && NORMALIZE_ERR.test(String(err && err.message || ''))) { restart = 'normalize'; m.firstError = String(err.message); m.firstLine = err.line || null; }
-    else send(err && err.cancelled ? 'cancelled' : 'error', m.id, { message: String(err && err.message || err), line: err && err.line || null });
+    else send(err && err.cancelled ? 'cancelled' : 'error', m.id, { message: plain(err), line: err && err.line || null });
   } finally { if (helper) helper.terminate(); if (typeof packWorkersToStop !== 'undefined') packWorkersToStop.forEach((w) => { if (!(self.__keep && self.__keep.includes(w))) w.terminate(); }); jobs.delete(m.id); }
   return restart ? (restart === true ? 'mixed' : restart) : null;
 }
@@ -2755,18 +2764,45 @@ async function verify(m) { // read a stored dataset back and compare every row w
   } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); }
 }
 
+// Files that are whole but missing from the list (the list was lost, or the tab closed just before the entry was written): list entries made from the files themselves.
+// Decimal numbers are stored as whole numbers (12.30 as 1230) and the places are known from the list entry; since 2026.12.24 the file holds them too (noteColumns). In an older file a decimal
+// column cannot be told from whole numbers, and it must never be shown 100 times too big: that table is named with the reason (why: 'decimals') and not listed.
+// A file younger than a minute may be a Save or an import another tab is about to list, so it waits.
+const looked = new Map();
+const noteColumns = (meta, cols) => { if (cols.length <= 2000) meta.tables[0].app = { columns: cols.map((c) => Object.assign({ name: c.name, type: c.type, nullable: c.nullable !== false }, c.decimals ? { decimals: c.decimals } : {})) }; };
+async function relist(files) {
+  const out = []; if (!files.length) return out; await LfcPack.init({ readOnly: true });
+  for (const o of files) {
+    if (looked.has(o.name)) { o.why = looked.get(o.name); continue; }
+    if (!(Date.now() - o.at > 60000)) continue;
+    try {
+      const f = await store.file(o.name), R = await LfcPack.open(f), rows = R.info.rows, meta = R.meta || {}, t = (meta.tables && meta.tables[0]) || {}; let columns = t.app && t.app.columns;
+      if (!columns) {
+        const cs = t.columns || [], nums = cs.filter((c) => c.type === 'number').map((c) => c.name), first = (await R.rows({ from: 0, count: 1 }))[0] || {};
+        if (!rows || cs.length !== Object.keys(first).length || !cs.every((c) => Object.prototype.hasOwnProperty.call(first, c.name))) throw 0;
+        if (nums.length && !/rebuild/.test(meta.producerVersion || '')) { const got = f.size > 67108864 ? {} : await LfcPack.unpackColumnsParallel(new Uint8Array(await f.arrayBuffer()), { keys: nums, nulls: 'NaN' }); if (!nums.every((n) => got[n] && got[n].some((x) => typeof x === 'number' && x === x && x !== Math.floor(x)))) { looked.set(o.name, o.why = 'decimals'); continue; } }
+        columns = cs.map((c) => Object.assign({ name: c.name, type: c.type, nullable: c.nullable !== false }, c.fmt ? { fmt: c.fmt } : {}));   // the rebuilt engine's files hold plain numbers, with the shown decimals as fmt
+      }
+      out.push({ name: o.name, source: String(meta.sourceName || 'found again'), rows, bytes: f.size, columns, created: o.at, storage: STORAGE, ...(/rebuild/.test(meta.producerVersion || '') ? { engine: 'rebuild' } : {}) });
+    } catch { looked.set(o.name, ''); /* not a whole file: it stays under the incomplete ones */ }
+  }
+  return out;
+}
+
 async function list(m) {
   try {
-    await persistQ; await catQ; const cat = await store.catalog();   // after any Save still being stored and any catalog change still queued (a Save's entry)
-    send('list', m.id, { datasets: cat.slice().reverse(), incomplete: await store.orphans(new Set(cat.map((c) => c.name))), storage: STORAGE });
+    await persistQ; await catQ; let cat = await store.catalog();   // after any Save still being stored and any catalog change still queued (a Save's entry)
+    let left = await store.orphans(new Set(cat.map((c) => c.name))); const back = await relist(left);
+    if (back.length) { await catEdit((c) => { const has = new Set(c.map((x) => x.name)), add = back.filter((x) => !has.has(x.name)); return add.length ? c.concat(add).sort((x, y) => x.created - y.created) : null; }); cat = await store.catalog(); const has = new Set(cat.map((c) => c.name)); left = left.filter((o) => !has.has(o.name)); }
+    send('list', m.id, { datasets: cat.slice().reverse(), incomplete: left, storage: STORAGE });
   } catch (err) { send('list', m.id, { datasets: [], incomplete: [], message: String(err && err.message || err) }); }
 }
 
 async function remove(m) {
   try {
     if (!/^[\w.-]+\.json\.lfc$/.test(m.name)) throw new Error('Invalid dataset name.');
+    await catEdit((cat) => cat.filter((c) => c.name !== m.name));   // the list first: if it cannot be written, nothing is deleted (the file first left an entry that no longer opened)
     await store.remove(m.name); keptDict.delete(m.name);
-    await catEdit((cat) => cat.filter((c) => c.name !== m.name));
     send('deleted', m.id, { name: m.name });
   } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); }
 }
@@ -3645,7 +3681,7 @@ async function exportSummary(m) {
     const names = Object.keys(cols), colMeta = names.map((nm, i) => ({ id: 'field-' + (i + 1), name: nm.slice(0, 100), type: types[i] === 'string' ? 'string' : (names[i] === 'count' ? 'integer' : 'number'), nullable: true }));
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-summary-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     writable = await store.create(name);
-    const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'summary of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: n, columns: colMeta }] };
+    const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'summary of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: n, columns: colMeta }] }; noteColumns(meta, colMeta);
     const popts = { level: 3, blockBytes: 2097152, share: false }, packer = LfcPack.packStream(Object.assign({}, popts, { meta })); let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
     const BATCH = 65536; for (let s = 0; s < n; s += BATCH) { const out = {}; for (const nm of names) out[nm] = cols[nm].slice(s, s + BATCH); const r = await LfcPack.packBlock(out, popts); await write(packer.pushPacked(r)); }
@@ -3721,7 +3757,7 @@ async function exportLfcp(m) {
     try {
       const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await D.blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; }
       await catEdit((cat) => { cat.push(entry); return cat; });
-    } catch (err) { try { await store.remove(name); } catch {} return send('error', m.id, { message: 'Save failed: ' + String(err && err.message || err) }); }
+    } catch (err) { try { await store.remove(name); } catch {} if (isFull(err)) return send('exportedLfcp', m.id, { reused: true, notKept: plain(err), name, rows: D.count, bytes: D.outBytes, blob: D.blob, ms: Math.round(performance.now() - t0) }); return send('error', m.id, { message: 'Save failed: ' + String(err && err.message || err) }); }
     if (OPFS && !m.noRepack) scheduleRepack(Object.assign({}, m, { reuse: false }), entry, msgEpoch);
     return send('exportedLfcp', m.id, { reused: true, name, rows: D.count, bytes: D.outBytes, blob: D.blob, ms: Math.round(performance.now() - t0) });
   }
@@ -3740,7 +3776,7 @@ async function exportLfcp(m) {
     const oldPath = storingCopy;   // a Save while the import still stores its copy: no made-ahead file (there is none), answer after the catalog write, as before 1006
     PH.warm = Math.round(performance.now() - t0); if (!m.dry && !oldPath && nextSave && nextSave.key === view.name && !m.noSync && !m.noPrep) { if (nextSave.ready) { const n = nextSave; nextSave = null; try { writable = await n.p; name = n.name; PH.prep = 1; } catch { writable = null; } } else { dropNextSave(); PH.prep = -1; } } const memSave = !!m.dry || (oldPath && OPFS && !m.noMemSave && !m.repack); let memParts = null; if (memSave) { memParts = []; writable = { write: async (p) => { memParts.push(p.slice()); }, close: async () => {}, abort: async () => {} }; PH.mem = 1; }   // while the import stores its copy, Save makes no OPFS call: the file is built in memory, answered, and stored after (owner's Ryzen, Firefox 161: OPFS calls during the storing hung Save; cloud H4 Firefox: create 20-97 ms, check and catalog 25-280 ms of a 3,769-row Save)
     if (!writable) writable = await store.create(name, !m.noSync); PH.create = Math.round(performance.now() - t0);   // Save writes through a sync access handle where there is one: no swap file to copy at close
-    const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] };
+    const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] }; noteColumns(meta, cols);
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
     const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { if (c.derived || (c.type !== 'string' && (view.cols.has(c.name) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[c.name] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => !!LT && LT.names.has(c.name) && !view.cols.has(c.name), allWarm = liveB || cols.every((c) => view.cols.has(c.name) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
@@ -3831,18 +3867,20 @@ async function exportLfcp(m) {
     // (both wait for the queue). The answer no longer waits for the catalog read and write (owner's laptop, Firefox 161: 23-38 ms after the close).
     let blob, v; if (memSave) { let n = 0; for (const q of memParts) n += q.byteLength; const all = new Uint8Array(n); n = 0; for (const q of memParts) { all.set(q, n); n += q.byteLength; } memParts = null; v = await validateBytes(count, all); blob = new Blob([all]); } else { blob = await store.file(name); v = await validate(name, count, blob); }   // a file built in memory is checked on its bytes (no Blob reads)
     if (!v.ok) throw new Error('The written file failed footer validation: ' + v.reason);
+    if (m.full) return send('exportedLfcp', m.id, { notKept: m.full, name: safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view.json.lfc', rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) });
     if (m.dry) { lastDry = view === dview && viewSig() === dsig ? { view, sig: dsig, dryId: m.id, srcName, count, outCols, outBytes, blob } : null; send('exportedLfcp', m.id, { dry: true, dryId: lastDry ? m.id : null, ep, epNow: msgEpoch, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0) }); return; }
     const entry = { name, source: 'view of ' + srcName, rows: count, bytes: outBytes, columns: outCols, created: Date.now(), storage: STORAGE };
     if (m.repack) { let did = false; if (outBytes < m.__oldBytes && msgEpoch === ep && view.name === srcView) { await catEdit((cat) => { const i = cat.findIndex((c) => c.name === m.repack); if (i < 0) return null; cat[i] = Object.assign({}, entry, { created: cat[i].created }); did = true; return cat; }); } if (did) await store.remove(m.repack); else await store.remove(name); return; }   // the smaller file replaces the Save's file in the library (not smaller, or the page did something meanwhile: it is dropped)
-    if (memSave) { const sw = storedWait; persistQ = persistQ.then(() => sw).then(async () => { const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } await catEdit((cat) => { cat.push(entry); return cat; }); }).catch((e) => { store.remove(name); send('notice', m.id, { text: 'The saved view could not be kept in the library: ' + String(e && e.message || e) }); }); }   // stored once the import's copy is done; the answer (with the file) does not wait
-    else { const catP = catEdit((cat) => { cat.push(entry); return cat; }); if (noSaveAhead || oldPath) await catP; else catP.catch(() => {}); }
+    if (memSave) { const sw = storedWait; persistQ = persistQ.then(() => sw).then(async () => { const w = await store.create(name, !m.noSync); try { await w.write(new Uint8Array(await blob.arrayBuffer())); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; } await catEdit((cat) => { cat.push(entry); return cat; }); }).catch((e) => { store.remove(name); send('notice', m.id, { bad: true, text: 'The saved table is not kept in this browser. ' + plain(e) }); }); }   // stored once the import's copy is done; the answer (with the file) does not wait
+    else { const catP = catEdit((cat) => { cat.push(entry); return cat; }); if (noSaveAhead || oldPath) await catP; else catP.catch((e) => { store.remove(name); send('notice', m.id, { bad: true, text: 'The saved table is not kept in this browser. ' + plain(e) }); }); }
     PH.cat = Math.round(performance.now() - t0); setTimeout(prepSave, 0); if (OPFS && !m.noRepack && !m.repack) scheduleRepack(m, entry, ep); send('exportedLfcp', m.id, { ph: PH, par: !!par, name, rows: count, bytes: outBytes, blob, cols3: cols.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0 })), ms: Math.round(performance.now() - t0), warmMs: Math.round(tWarm), rowsMs: Math.round(tm.rows), textMs: Math.round(tm.text), packMs: Math.round(tm.pack) });
   } catch (err) {
     if (par) spareDrop();   // a failed Save: the helpers may hold unfinished jobs
     if (lent) { const l = lent; lent = null; l.L.want(() => {}); const back = []; for (const w of l.ws) { if (!l.wp.get(w)) back.push(w); else w.onmessage = () => { l.wp.set(w, l.wp.get(w) - 1); if (!l.wp.get(w)) l.L.give([w]); }; } l.L.give(back); }   // a failed Save: each borrowed worker goes back once its last Save job has answered (a late answer must not reach the import)
     if (self.__keepBusy) dropKeep(true);   // a failed Save: the kept threads may hold unfinished jobs, so they go
     if (writable && !closed) { try { await writable.abort(); } catch {} } if (name) await store.remove(name);
-    if (!m.repack) send('error', m.id, { message: String(err && err.message || err) });
+    if (!m.repack && !m.dry && !m.full && isFull(err)) { const full = plain(err); return await exportLfcp(Object.assign({}, m, { reuse: null, dry: true, full, noKeep: true })); }   // storage is full: the same rows are packed in memory, so the file can still be downloaded
+    if (!m.repack) send('error', m.id, { message: plain(err) });
   } finally { opBusy--; }
 }
 // Save fast, shrink when idle (owner's choice 2026-12-03): Save packs without the number trial; once the Save's file is in the library, the import has finished storing and nothing has reached this worker for 3 s, the same view is packed again with the trial and the smaller file replaces it. Any message from the page stops it (and removes its file).
