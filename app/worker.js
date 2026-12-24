@@ -157,6 +157,7 @@ function makeFast(headers, plan, trackers, delimiter) {
       const k = b.indexOf(10, i); if (k < 0 || k >= lim) break;
       let e = k; if (e > i && b[e - 1] === 13) e--;
       let ok = e > i, col = 0, p = i; fs[0] = i;
+      if (n === 1 && e - i === 2 && b[i] === 34 && b[i + 1] === 34) fs[0] = p = e;   // one column, the line is "" (an empty row, see keepBlankRows): an empty cell, read here instead of handed back
       if (ok) for (; p < e; p++) { const c = b[p]; if (c === D) { fe[col] = p; if (++col >= n) { ok = false; break; } fs[col] = p + 1; } else if (c === 34 || c === 92 || c < 32 || c > 126) { ok = false; break; } }
       if (!ok || col !== n - 1) { if (++F.miss >= 64) F.off = true; break; }
       F.miss = 0; fe[n - 1] = e;
@@ -2171,7 +2172,12 @@ async function lazyZipFile(file, want) {   // a LazyFile for a big CSV-like entr
 }
 let tsHelp = false;   // date seconds made by the parse helpers (tsChunks): on at 8+ threads; on the 4-core cloud box the extra helper work made import 4-7% slower in Firefox (add-column and Save still gained). The import flag tsChunks forces it on or off
 // whether any line end is followed by another line end (a tight loop of its own, so a one-column file without empty lines pays very little)
-function hasEmptyLine(b, prev) { for (let i = 0; i < b.length; i++) { const c = b[i]; if ((c === 10 || c === 13) && (prev === 10 || (prev === 13 && c === 13))) return true; prev = c; } return false; }
+function hasEmptyLine(b, prev) {   // two line ends side by side: one of them sits on an even step, so only every second byte is looked at
+  const pair = (a, c) => (c === 10 || c === 13) && (a === 10 || (a === 13 && c === 13));
+  if (b.length && pair(prev, b[0])) return true;
+  for (let i = 1; i < b.length; i += 2) { const c = b[i]; if (c <= 13 && (pair(b[i - 1], c) || (i + 1 < b.length && pair(c, b[i + 1])))) return true; }
+  return false;
+}
 // A table with only one column: an empty value is an empty line, and the reader skips empty lines, so the row was lost without a word (SQLite NULLs, dBase and Stata
 // blanks, blank CSV lines). Each empty line after the header is written as "" first. Only one-column files are read through; blank lines inside quotes stay as they are.
 async function keepBlankRows(file, delim) {
