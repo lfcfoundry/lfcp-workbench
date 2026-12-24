@@ -130,6 +130,7 @@
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
   function previewOpen(m) {
+    if (pic) pic.close();
     Object.assign(G, { preview: true, cols: m.columns, filters: Object.create(null), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
@@ -148,9 +149,20 @@
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.hasOwn(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
-    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; await loadWindow();
+    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; await loadWindow(); if (pic) pic.refresh();
     return r;
   }
+  // The whole-table picture (src/picture/): made on the first tap of its button; it follows the table's sort and filters through this small set of hooks.
+  let pic = null;
+  $('picgo').addEventListener('click', async () => {
+    if (pic && pic.open) return pic.close();
+    if (!pic) { const { makePicture } = window.__M || await import('../src/picture/panel.mjs'); pic ||= makePicture($('pic'), {
+      call, state: () => ({ cols: G.cols, sort: G.sort, name: $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, '') }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
+      sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
+      goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
+    }); }
+    $('picgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return pic.show();
+  });
   let typedQ = null;   /* Dec 23: a filter typed less than 0.2 s ago has not run yet: a Save or export tapped then runs it first (it used to take the rows of the view before, the whole table when no other filter was on) */
   const typedRun = () => { clearTimeout(G.timer); G.timer = 0; const p = typedQ = applyQuery().finally(() => { if (typedQ === p) typedQ = null; }); return p; };
   const settled = () => (G.timer ? typedRun() : typedQ);
@@ -170,7 +182,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: Object.create(null), sort: null }); fillTools(); setTimeout(() => { try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    if (pic) pic.close(); Object.assign(G, { cols: r.columns, filters: Object.create(null), sort: null }); fillTools(); setTimeout(() => { try { const id = ++f3seq; f3wait.set(id, { res() {}, rej() {} }); f3().postMessage({ type: 'warm', id }); } catch {} }, 1500); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -540,7 +552,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1725 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1804 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

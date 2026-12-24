@@ -24,6 +24,7 @@ LFCP is expected to evolve; the current implementation and format are not frozen
 ## Project map
 
 - [`docs/architecture/`](docs/architecture/) — system boundaries and unresolved decisions.
+- **Whole-table picture:** a button under the table squeezes every row now shown, in the current sort, into one picture of up to 40 bars per column, with the main pattern in words. Tap a column name to sort, slide to read, and jump from a spot in the picture to its rows. Rows with equal values in the sorted column share their average, empty cells are left out of averages and drawn in tan, and the counting runs in the background worker ([`src/picture/`](src/picture/)).
 - **Data view (filters and sort):** whole-number and decimal columns are stored as numbers (decimals as exact scaled whole numbers, text kept when a cell would not read back unchanged), the top rows of a sort come back first through a typed top-N with block skipping, and `=a|b` keeps rows equal to any value. Details: [`app/README.md`](app/README.md); credits for the ideas borrowed from other projects: [`docs/CREDITS.md`](docs/CREDITS.md).
 - [`docs/CREDITS.md`](docs/CREDITS.md) — the projects, papers and authors whose ideas our optimized parts build on, each with a link.
 - [`docs/lfcp/`](docs/lfcp/) — Workbench-derived requirements and an evidence-based LFCP evolution process.
@@ -55,7 +56,7 @@ The second test is intentionally expected to demonstrate the defect against the 
 
 ## Live Workbench on format 3: measured speed
 
-The public page (version 2026.12.24.1725) opens and saves LFCP format 3 and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again). Measured on the cloud test machine (4 cores, one browser at a time: Firefox 158, Chromium 156, WebKitGTK 2.54.5), 2026-12-23. These are Save times for the Workbench alone; no Arrow, Parquet or DuckDB race was run on this build.
+The public page (version 2026.12.24.1804) opens and saves LFCP format 3 and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again). Measured on the cloud test machine (4 cores, one browser at a time: Firefox 158, Chromium 156, WebKitGTK 2.54.5), 2026-12-23. These are Save times for the Workbench alone; no Arrow, Parquet or DuckDB race was run on this build.
 
 **Faster.** Save after a pause, middle of 2 rounds, pre-release build 2026.12.05.0930 (never public) against the format 3 build, milliseconds: online shop (541,909 rows) Chromium 334 to 24, Firefox 276 to 59, WebKitGTK 526 to 18; airports (86,585 rows) 283 to 22, 310 to 26, 337 to 16; NYC taxi (1,500,000 rows) 1,183 to 46, 822 to 68, 1,896 to 1,549. Files are smaller too: shop 1.77 MB against 3.67 MB, taxi 14.19 against 19.31.
 
@@ -68,6 +69,6 @@ The public page (version 2026.12.24.1725) opens and saves LFCP format 3 and refu
 
 ## Maturity and limitations
 
-Version 2026.12.24.1725 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
+Version 2026.12.24.1804 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
 
 The LFC-pack correction remains an isolated proposal. Its issue draft and Phase 11 evidence package are preserved, and the Phase 14 audit says the draft is ready for submission while production integration remains NO-GO. The Codex-to-Claude handoff is on the `codex/lfc-pack-0419-empty-string-investigation-handoff` branch in [JS-modules](https://github.com/lfcfoundry/JS-modules/tree/codex/lfc-pack-0419-empty-string-investigation-handoff). No maintainer communication has been sent.

@@ -10,7 +10,7 @@
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.24.1725</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.24.1804</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -38,6 +38,8 @@
     <p id="gridinfo"></p>
     <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p>
+    <button id="picgo" aria-expanded="false">See the whole table as one picture</button>
+    <div id="pic" hidden></div>
     <div id="tools">
       <div><b>Add column</b> <label>from <select id="dsrc"></select></label> <label>work out <select id="dfn"></select></label> <label>named <input id="dname" size="10" placeholder="hour"></label> <button id="dgo">Add column</button></div>
       <div><b>Summarize</b> <label>group by <select id="gkey"></select></label> <label>then by <select id="gkey2"></select></label> <label>also <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label> <select id="gcol"></select> <input id="geq" size="8" placeholder="true"> <button id="ggo">Summarize</button> <button id="gsave" disabled>Save summary as LFCP</button> <span id="gmsg" role="status"></span></div>

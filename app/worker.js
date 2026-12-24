@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1725 */
+/* build 2026.12.24.1804 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -76,7 +76,7 @@ const byName = () => Object.create(null);
 delete Object.prototype.__proto__;   // in this worker "__proto__" is then an ordinary name in plain objects too (lfc-pack's row objects)
 // A Save reads the open view over many turns, so a step that changes the view waits for it (and a Save waits for a step still running).
 let saving = 0, moving = null; const held = [];
-const CHANGES = new Set(['query', 'derive', 'open', 'import', 'delete']), READS = new Set(['export', 'groupby', 'exportSummary', 'exportLfcp']);
+const CHANGES = new Set(['query', 'derive', 'open', 'import', 'delete', 'picture']), READS = new Set(['export', 'groupby', 'exportSummary', 'exportLfcp']);
 const move = (p) => { const r = Promise.resolve(p).catch(() => {}); moving = moving ? Promise.all([moving, r]) : r; };
 async function saveTurn(m) {
   saving++;
@@ -120,14 +120,15 @@ self.onmessage = async (e) => {
   else if (m.type === 'gen') genBig(m);
   else if (m.type === 'genclean') store.remove('scratch-big.csv').then(() => send('cleaned', m.id, {}));
   else if (m.type === 'exportLfcp' && !m.dry && !(view && view.preview)) saveTurn(m);
-  else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
-  else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
+  else if (dateGate && (m.type === 'query' || m.type === 'derive' || m.type === 'picture' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
+  else if (view && view.preview && (m.type === 'query' || m.type === 'derive' || m.type === 'groupby' || m.type === 'picture' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
   else if (m.type === 'open') move(openView(m));
   else if (m.type === 'query') { const v = view, c0 = v && v.cgen; move(queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; })); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'page') pageView(m);
   else if (m.type === 'export') exportTurn(m);
   else if (m.type === 'derive') move(deriveColumn(m));
   else if (m.type === 'groupby') groupView(m);
+  else if (m.type === 'picture') pictureView(m);
   else if (m.type === 'exportSummary') exportSummary(m);
   else if (m.type === 'exportLfcp') exportLfcp(m);
 };
@@ -3449,6 +3450,50 @@ async function exportView(m) {
     const blob = new Blob(parts, { type: 'text/csv;charset=utf-8' });
     send('exported', m.id, { blob, rows: count, bytes: blob.size });
   } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); } finally { opBusy--; }
+}
+
+// Whole-table picture (src/picture/): every row now shown, in the order shown, squeezed into at most 240 slices per column. Runs only when the page asks for it.
+// Column by column with a turn for other messages in between; a newer picture, query or table ends it (the page then asks again).
+const PICTURE_COLS = 40, PICTURE_TALL = 5000000;   // wide tables: the first 40 columns; past 5M rows: the sorted column and 7 more, and only text already held (memory)
+let picMod = null, picSeq = 0;
+async function pictureCol(v, c) {   // one column in the form squeeze.mjs reads, from what the view holds; null when it is left out
+  const n = v.total, isNum = c.type === 'integer' || c.type === 'number';
+  const make = (from) => { const a = new Float64Array(n), k = c.decimals ? 10 ** c.decimals : 1; for (let i = 0; i < n; i++) { const x = from[i]; a[i] = x == null || x === '' ? NaN : typeof x === 'number' ? x / k : +x; } return a; };
+  if (!v.flat) { v.rows ||= await v.R.rows({ from: 0, count: n }); const a = new Array(n); for (let i = 0; i < n; i++) { const x = v.rows[i][c.name]; a[i] = x == null ? '' : isNum || typeof x === 'string' ? x : typeof x === 'object' ? JSON.stringify(x) : String(x); } return isNum ? { num: make(a) } : { text: a }; }
+  if (c.type === 'date') {
+    const ts = await dateKeys(c.name);
+    if (ts && ts.length === n) {   // seconds from the import, else the file's milliseconds (or finer): the unit is read off one cell's text
+      if (ts.fmt) return { num: ts, scale: 0.001 };
+      let i = 0; while (i < n && !(ts[i] === ts[i] && Math.abs(ts[i]) > 1e6)) i++; if (i === n) return { num: ts };
+      const one = (await rowsAt(new Uint32Array([i]), 0, 1))[0][c.name], ms = Date.parse(String(one).replace(' ', 'T')), q = ts[i] / ms; if (ms) return { num: ts, scale: q > 500 ? 1000 : q < 0.01 ? 0.001 : 1 };
+    }
+  }
+  if (!isNum) { const d = (v.dictCols && v.dictCols[c.name]) || (v.live && !c.derived && v.live.dictOf ? v.live.dictOf(c.name) : null); if (d && d.ids.length === n && c.type !== 'date') return { ids: d.ids, dict: d.dict }; if (n > PICTURE_TALL && c.type === 'string' && !v.cols.has(c.name)) return null; }
+  if (!v.cols.has(c.name) && !/AppleWebKit(?!.*Chrome)/.test(self.navigator.userAgent || '')) await warmSome([c.name]);
+  if (view !== v) return null;
+  const a = (await loadColumns([c.name], false))[c.name]; if (!a) return null;
+  if (isNum) { if (ArrayBuffer.isView(a)) return { num: a, scale: c.decimals ? 10 ** c.decimals : 1 }; const nc = (v.picNums ||= new Map()); let f = nc.get(c.name); if (!f) nc.set(c.name, f = make(a)); return { num: f }; }   // a number column with a text cell in it, or kept as text by the import
+  if (c.type === 'date') { const dc = (v.picDates ||= new Map()); let f = dc.get(c.name); if (!f) { f = new Float64Array(n); const seen = new Map(); for (let i = 0; i < n; i++) { const x = a[i]; if (x == null || x === '') { f[i] = NaN; continue; } let t = seen.get(x); if (t === undefined) { const s = String(x).replace(' ', 'T'); t = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) || s.length < 11 ? s : s + 'Z'); if (seen.size < 100000) seen.set(x, t); } f[i] = t; } dc.set(c.name, f); } return { num: f }; }
+  return ArrayBuffer.isView(a) ? { num: a } : { text: a };
+}
+async function pictureView(m) {
+  const seq = ++picSeq, v = view; if (!v) return send('error', m.id, { message: 'No dataset is open.' });
+  try {
+    if (v.total > MAX_COLUMN_ROWS || (!v.flat && v.total > MAX_DECODE_ROWS)) throw new Error('The picture works up to ' + (v.flat ? MAX_COLUMN_ROWS : MAX_DECODE_ROWS).toLocaleString() + ' rows for now.');
+    picMod ||= MODS() || await import('../src/picture/squeeze.mjs'); colMod ||= MODS() || await import('../src/query/columnar.mjs');
+    const t0 = performance.now(); let busy = 0, worst = 0; await ensureFullA(); if (view !== v || seq !== picSeq) return send('pictured', m.id, { stale: true });
+    const order = v.filtered ? v.indices : null, n = order ? order.length : v.total, sc = m.sort && v.columns.find((c) => c.name === m.sort.col);
+    if (!n) return send('pictured', m.id, { rows: 0, total: v.total, bins: 0, cols: [], left: 0 });
+    const many = v.total > PICTURE_TALL ? 8 : PICTURE_COLS, pick = [...(sc ? [sc] : []), ...v.columns.filter((c) => c !== sc)].slice(0, many), cols = [];
+    let plan = null, marks = null;
+    for (const c of sc ? pick : [null, ...pick]) {
+      const s = c && await pictureCol(v, c); if (view !== v || seq !== picSeq || (v.filtered ? v.indices : null) !== order) return send('pictured', m.id, { stale: true });
+      const t1 = performance.now(); if (!plan) { plan = picMod.planSlices(n, order, c && s); if (s && !s.num) marks = picMod.sortedMarks(s, plan); } if (!c) continue;
+      const r = s ? picMod.squeezeColumn(s, plan) : { kind: 'skipped' }; cols.push(Object.assign({ name: c.name, type: c.type, at: v.columns.indexOf(c) }, r)); const d = performance.now() - t1; busy += d; if (d > worst) worst = d;
+      await yieldNow();
+    }
+    send('pictured', m.id, { rows: n, total: v.total, bins: plan.m, cut: plan.cut, cols, marks, left: v.columns.length - pick.length, ms: Math.round(performance.now() - t0), squeezeMs: Math.round(busy), worstMs: Math.round(worst) });
+  } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); }
 }
 
 // Big-file check support: builds a deterministic CSV of about m.mb megabytes, on disk (OPFS) when available.
