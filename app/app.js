@@ -180,10 +180,10 @@
   function viewCols() { const nc = G.cols.length; if (nc <= 24) return null; const sc = $('gridscroll'), CW = colWidth(), c0 = Math.max(0, Math.floor(sc.scrollLeft / CW) - 1), c1 = Math.min(nc, Math.ceil((sc.scrollLeft + sc.clientWidth) / CW) + 1); return [Math.max(0, c0 - 8), Math.min(nc, c1 + 8)]; }
   function colsHeld() { if (!G.cr) return true; const v = viewCols(); return !v || (v[0] + 8 >= G.cr[0] && v[1] - 8 <= G.cr[1]) || (G.cr[0] <= v[0] && G.cr[1] >= v[1]); }
   let winSeq = 0;   // the newest request wins: a slower, older reply (scrolling fast, or the worker busy) must not replace the rows for the place the person is now at
-  async function loadWindow() {
+  async function loadWindow(pre) {
     const sc = $('gridscroll'), first = Math.max(0, topIndex() - 10), mine = ++winSeq;
     if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length && colsHeld()) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
-    const cr = viewCols(); const r = await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {})); if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
+    const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
   function previewOpen(m) { if (pic) pic.close();
@@ -200,13 +200,13 @@
   }
   function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); }
   async function applyQuery() {
-    const mine = G.asked = (G.asked || 0) + 1, r = await call({ type: 'query', filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
+    const mine = G.asked = (G.asked || 0) + 1, r = await call({ type: 'query', pg: { count: WINDOW, cols: viewCols() || undefined }, filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
     if (mine !== G.asked && !(r && r.type === 'error')) return r;   // a newer filter or sort is on its way: a late answer to the older one must not set the count or the rows
     if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.prototype.hasOwnProperty.call(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
-    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); await loadWindow(); if (pic) pic.refresh();
+    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); const first = r.first; r.first = null; await loadWindow(first); if (pic) pic.refresh();
     return r;
   }
   let typedQ = null;   /* Dec 23: a filter typed less than 0.2 s ago has not run yet: a Save or export tapped then runs it first (it used to take the rows of the view before, the whole table when no other filter was on) */
@@ -665,7 +665,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.0156 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.0230 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
