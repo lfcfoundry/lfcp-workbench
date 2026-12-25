@@ -141,6 +141,7 @@ async function doImport1(m, src, qs) { if (m.type === 'import' && CUTOFF.has(m.i
   }
   if (pq) srcSize = file.size;
   if (lazy) plan = final; else { plan = final; let wait = N; await new Promise((res, rej) => owners.forEach((w) => { const prev = w.onmessage; w.onmessage = (e) => { if (e.data.t === 'pqerr') rej(new Error(e.data.message)); else if (e.data.t === 'replanned') { const lw = e.data.lcw; if (lw) for (let i = 0; i < lw.length; i += 2) { let st = LCW.get(lw[i + 1]); if (!st) LCW.set(lw[i + 1], (st = new Set())); st.add(lw[i]); } else LCW = null; w.onmessage = prev; if (--wait === 0) res(); } else if (prev) prev(e); }; w.postMessage({ t: 'replan', plan, enc }); })); }
+  if (m.type === 'import' && CUTOFF.has(m.id)) return;   /* (Dec 25) a newer file was picked while the last details of this one were settled: it no longer takes the table over (before: its rows could show, or no table at all, when the newer file was refused) */
   if (lfc && PH) PH.replan = performance.now() - PH.t0; lastFk = null; lastGroup = null; hookOwners(); columns = headers.map((h, c) => ({ name: h, type: colType(c), kind: plan[c].kind })); viewCount = 0; filtered = false; order = null; if (/pqwarm/.test(location.hash)) setTimeout(() => askAll({ op: 'pqwarm' }).catch(() => {}), 0);
   importGen++; storeUrgent = false; const gen = importGen; storeDone = null; if (lfc) { storeDone = { name: srcName, file: async () => file, columns: pq.entryColumns }; storeP = Promise.resolve(storeDone); } else storeP = /nostore/.test(location.hash) ? null : storeTable(gen).catch(() => null).then((r) => { if (gen === importGen) storeDone = r; return r; }); if (storeP) { const src0 = srcName, p0 = storeP, st = ALIAS.get(src0) || []; const it = { p: p0 }; st.push(it); ALIAS.set(src0, st); p0.then((r) => { if (r && r.name) it.name = r.name; else { const k = st.indexOf(it); if (k >= 0) st.splice(k, 1); if (!st.length && ALIAS.get(src0) === st) ALIAS.delete(src0); } }); }   /* the page knows this table by its file name until storing gives it the stored name */
   tmark('parsed'); const rows = shardRows.reduce((a, b) => a + b, 0);
@@ -331,14 +332,19 @@ async function openSaved(m) { const optok = OPTOK;
   await LfcPack.init(); R = await LfcPack.open(rdc); } PH.foot = performance.now() - p0; PH.t0 = p0;
   if (!R.blocks.length || R.blocks.some((b) => b.kind !== 'f' || b.table)) throw new Error('not flat');
   const cols = got.entry.columns.map((c) => ({ name: c.name, type: c.type, decimals: c.decimals || 0, fmt: c.fmt || 0, said: c.type === 'string' ? 1 : 0, nt: c.nt }));   /* nt: only for a table brought back after its tab was hidden: which columns are exact-text numbers, as before */
+  /* (Dec 25) a table kept by the current engine lists dates like 12/31/2010 as text: seen in block 0, they are read as dates, as in a file picked from disk. If a later cell is no date the column is read again as text (lfcImport) */
+  let shown = got.entry.columns; if (got.entry.engine !== 'rebuild' && !/noslashsaved/.test(location.hash) && cols.some((c) => c.type === 'string')) { if (!b0p) { const B = R.columns(0, { text: 'bytes' }); b0p = B; } const b = await b0p.catch(() => null), up = new Set(b ? cols.filter((c) => c.type === 'string' && slashCol(b.cols[c.name])).map((c) => c.name) : []);
+    if (up.size) { for (const c of cols) if (up.has(c.name)) { c.type = 'date'; c.said = 0; } shown = shown.map((c) => (up.has(c.name) ? Object.assign({}, c, { type: 'date' }) : c)); } }
   SAVEDCOLS = { name: m.name, cols: got.entry.columns };   /* an unfiltered Save hands this stored file back, which may hold decimals as scaled whole numbers */
   const file = got.file instanceof File && got.file.name === m.name ? got.file : new File([got.file], m.name);
-  if (optok !== OPTOK) throw new Error(OVER); await lfcImport({ id: m.id, type: 'import', file, eager: m.eager, quiet: m.quiet }, { pq: { lfc: true, R, b0p, foot: seen, cols, entryColumns: got.entry.columns, guess: !!got.entry.recovered, groups: R.blocks.map((b, i) => ({ blk: i, rows: b.rows, off: b.offset, len: b.length })) } });
+  if (optok !== OPTOK) throw new Error(OVER); await lfcImport({ id: m.id, type: 'import', file, eager: m.eager, quiet: m.quiet }, { pq: { lfc: true, R, b0p, foot: seen, cols, entryColumns: shown, guess: !!got.entry.recovered, groups: R.blocks.map((b, i) => ({ blk: i, rows: b.rows, off: b.offset, len: b.length })) } });
   PICKF = null; OPF = { gen: importGen, file, cols, bytes: got.bytes || null }; if (!/opidle/.test(location.hash)) opPrefetch();   // wide files: the file read starts at once (off this thread); #opidle = wait for a quiet moment   // one place: this saved file can be summarized here from the file itself (see onePlace)
 }
 // A .lfcp file picked from disk (Dec 11): opened in the rebuild the way a saved file is (lazily, each flat block one shard), not read by the current engine. The file carries no column types
 // (the rebuild writes none), so they come from block 0: numbers saved as whole numbers within 32 bits are 'integer', numbers saved as floating point (as the rebuild saves every 'number' column, whole-looking or not) 'number' (shown shortest, as a reopened save shows them), text that reads as a date 'date'
 // (the owners check every date and hand the file to the current engine if one does not print back the same), other text 'string'. #nolfcpick = the current engine reads it
+const slashCol = (v) => { const x = v && v.ids && v.labels ? v.labels : v; if (!x || !x.bytes || !x.start) return false; let n = 0; const L = x.start.length, st = Math.max(1, Math.floor(L / 200)), d = new TextDecoder();   /* some 200 of the first block's cells, all 12/31/2010 with or without a time */
+  for (let k = 0; k < L; k += st) { if (x.end[k] === x.start[k]) continue; if (x.end[k] - x.start[k] > 24 || (RbParse.guessDate([d.decode(x.bytes.subarray(x.start[k], x.end[k]))]) & 15) !== 3) return false; n++; } return n > 0; };
 function pickCols(b, R) {
   const dec = new TextDecoder(), cols = [], zc = R && R.zone && !/nozonecols/.test(location.hash);
   for (const name of Object.keys(b.cols)) { const v = b.cols[name]; let type = 'string', fmt = 0;
@@ -510,9 +516,15 @@ function noteTsNeg(meta, pl) { let add = false; for (let c = 0; c < meta.length;
 let tsNeg = null;   // date-time columns with a value before 1970 in this table (owners' read-in lowest values): saved as dates in text (lfc-pack time columns start at 1970)
 const tsDesc = (c) => { const p = plan[c], fw = (p.fmt >> 8) & 15; if (tsNeg && tsNeg.has(c)) return { text: 1, pfmt: p.fmt }; return { kind: 'ts', unit: 'ms', fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; };
 const colType = (c) => ((qk(c) === 'num' || plan[c].numText) && !plan[c].blank ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');   // numText: exact text cells that are all plain numbers filter by value (Dec 19 fix: 'Amount (USD)' with 12.50 and 12.5 compared as text)
-/* a filter compares dates by value only when they are written year first (2010-12-31), as the current engine does; 12/31/2010 is compared as it is written there, and here since Dec 25: read as a date with
-   a time it matched nothing (0 rows), or asked for another way of writing it */
-const filtType = (c) => { const t = colType(c); return t === 'date' && (plan[c].fmt & 15) > 2 ? 'text' : t; };
+/* The date typed in a filter, as the helpers hold dates: the time on the page's clock face, with no time zone (Dec 25: Date.parse read "2010-12-15 10:00" in the device's own zone, so the rows were off by hours outside UTC).
+   Every column of dates is compared by the calendar, 12/31/2010 too (owner, Dec 25; the current engine compares those as text) */
+function typedDate(t, slash) {
+  t = t.trim(); let m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T]+(\d{1,2}):(\d\d)(?::(\d\d))?(?: *([ap])m)?)?$/i.exec(t), y; if (m) y = [m[3], m[1], m[2]]; else if ((m = /^(\d{4})-(\d\d?)-(\d\d?)(?:[ T]+(\d{1,2}):(\d\d)(?::(\d\d(?:\.\d+)?))?()Z?)?$/i.exec(t))) y = [m[1], m[2], m[3]];
+  if (y) { let h = +(m[4] || 0); if (m[7]) h = h % 12 + (/p/i.test(m[7]) ? 12 : 0); const D = new Date(0); D.setUTCFullYear(+y[0], y[1] - 1, +y[2]); return D.getUTCMonth() !== y[1] - 1 || D.getUTCDate() !== +y[2] || h > 23 || +(m[5] || 0) > 59 ? NaN : D.getTime() + h * 36e5 + (m[5] || 0) * 6e4 + (m[6] || 0) * 1e3; }
+  if (/^\d{4}$/.test(t)) return Date.UTC(+t, 0, 1); if ((m = /^(\d{4})-(\d\d)$/.exec(t))) return m[2] > 0 && m[2] < 13 ? Date.UTC(+m[1], m[2] - 1, 1) : NaN; if (slash) return NaN;
+  const d = new Date(Date.parse(t.replace(' ', 'T'))); return /Z$|[+-]\d\d:?\d\d$/.test(t) || d.getTime() !== d.getTime() ? d.getTime() : Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()); }
+function dateFilter(text, c) { const r = parseFilter(text, colType(c)); if (plan[c].kind !== 'date') return r; const m = /^(>=|<=|>|<)(.*)$/.exec(String(text == null ? '' : text).trim()); if (!m || (r.error == null && !(r.filter && r.filter.kind === 'date'))) return r;
+  const sl = (plan[c].fmt & 15) > 2, v = typedDate(m[2], sl); return v === v ? { filter: { op: { '>=': 'gte', '<=': 'lte', '>': 'gt', '<': 'lt' }[m[1]], value: v, kind: 'date' } } : { error: 'Enter a date like ' + (sl ? '12/31/2010' : '2026-11-05') + ' after ' + m[1] }; }
 const pfP = import('../src/query/query.mjs').then((q) => { parseFilter = q.parseFilter; matchF = q.matches; }, () => {});
 /* Label counts from the helpers (fresh imports): column -> per shard { labels (bytes, offsets), rows per label }. A filter on one such column is counted here, without
    asking the helpers and waiting; they are still asked, and make their row lists before any later step reaches them (they answer in order). */
@@ -535,7 +547,7 @@ function quickCount(out) {
   return k;
 }
 const FINDK = '\u0001find';   /* the filter a search leaves on: { col: a column name, or null for any column, q: what was typed, f: the same without capitals and accents } */
-async function filtersOf(f) { if (!parseFilter) await pfP; const out = [], errors = Object.create(null); for (const [name, text] of Object.entries(f || {})) { if (name === FINDK) { if (text && text.q) { const c = text.col == null ? -1 : headers.indexOf(text.col); if (c < 0 && text.col != null) errors[text.col] = 'No such column'; else out.push([c, { op: 'find', value: text.f }]); } continue; } const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, filtType(c)), q = r.filter; if (r.error) errors[name] = r.error; else if (q) out.push([c, (q.op === 'eq' || q.op === 'ne') && q.value === '' ? { op: q.op === 'eq' ? 'empty' : 'notEmpty' } : q]); } return { out, errors }; }
+async function filtersOf(f) { if (!parseFilter) await pfP; const out = [], errors = Object.create(null); for (const [name, text] of Object.entries(f || {})) { if (name === FINDK) { if (text && text.q) { const c = text.col == null ? -1 : headers.indexOf(text.col); if (c < 0 && text.col != null) errors[text.col] = 'No such column'; else out.push([c, { op: 'find', value: text.f }]); } continue; } const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = dateFilter(text, c), q = r.filter; if (r.error) errors[name] = r.error; else if (q) out.push([c, (q.op === 'eq' || q.op === 'ne') && q.value === '' ? { op: q.op === 'eq' ? 'empty' : 'notEmpty' } : q]); } return { out, errors }; }
 /* Label columns sorted by the helpers come back as each helper's sorted entries (uq) and a rank per row (K): one global order of the entries turns the
    ranks into numbers that compare the same as the strings (empty = NaN, last), so the merge compares numbers and no string per row is copied (Dec 10).
    A helper that sent strings (a shard that is not a label column) gets the others' rows as strings instead. */
@@ -964,7 +976,7 @@ async function doPicture(m) {
   let AT = null, room = null; const places = () => { const k = new Int32Array(NO), O = W.O; for (let i = 0; i < n; i++) k[O[i]]++; AT = Array.from(k, (x) => new Int32Array(x)); k.fill(0); for (let i = 0; i < n; i++) { const o = O[i]; AT[o][k[o]++] = i; } };   /* where each helper's rows stand in the view, worked out once for all columns */
   const lay = (a, w, to) => { for (let j = 0, z = w.length; j < z; j++) to[w[j]] = a[j]; };
   const put = (A, to) => { if (!W) { for (const [o, a, q, k] of runs) to.set(A[o].subarray(a, a + q), k); return to; } if (!AT) places(); for (let o = 0; o < NO; o++) lay(A[o], AT[o], to); return to; };
-  const capOf = (c) => (plan[c].kind === 'dict' ? 65000 : 1000), typeOf = (c) => { const t = oldType(c); return t === 'date' && (plan[c].fmt & 15) > 2 ? 'string' : t; }, wantOf = (c) => { const type = typeOf(c);   /* a date written 12/31/2010 is sorted as text by the table, so the picture treats it as text too */ return type === 'integer' || type === 'number' ? 'num' : type === 'date' ? 'date' : 'text'; };
+  const capOf = (c) => (plan[c].kind === 'dict' ? 65000 : 1000), typeOf = (c) => oldType(c), wantOf = (c) => { const type = typeOf(c);   /* a date written 12/31/2010 too: the table sorts it by the calendar (Dec 25) */ return type === 'integer' || type === 'number' ? 'num' : type === 'date' ? 'date' : 'text'; };
   let pl = null, planned = null;   /* set once the slices are known: from then on the helpers add number columns up themselves and send only the sums */
   const share = async (pl) => {   // each helper's rows are a run of its own list in every part: where those runs begin, and which rows the sample takes
     const pts = pl.parts, NP = pts.length, B = own.map(() => new Int32Array(NP + 1)), SI = own.map(() => []), SK = own.map(() => []), st = picMod.pullStep(n); let nth = 0, f = 0, nx = 0;
@@ -1138,7 +1150,8 @@ function placeLines(own, ps) { let tot = 0; const NO = ps.length, B = [], LN = [
   for (let i = 0; i < m; i++) { const o = own[i], L = LN[o][cur[o]++], src = B[o]; let s0 = off[o]; off[o] = s0 + L; const e = at + L; while (at < e) out[at++] = src[s0++]; }
   return out; }
 async function doExport(m) {   // owners write the CSV lines of their own rows; rows in file order come back as one text per owner piece, a sorted view per row
-  const t0 = performance.now(); const { csvHeader } = await (csvP ||= import('../src/export/csv.mjs')); const d = m.delim || ',';
+  const t0 = performance.now(); const OW = owners; const { csvHeader } = await (csvP ||= import('../src/export/csv.mjs')); if (OW !== owners) throw new Error(GONE);   /* (Dec 25) a file picked at this very moment: before, a CSV with only the headings */
+  const d = m.delim || ',';
   const parts = [...(m.bom ? ['\uFEFF'] : []), csvHeader(columns.map((c) => ({ name: c.name })), d)];
   if (order && order.ready) await order.ready(Infinity); const tot = totalRows(); let S, R; if (order) { if (order.need) order.need(viewCount); if (order.PS && !/oldcsv/.test(location.hash)) S = 1; else ({ S, R } = order); } else if (filtered) { fileOrd ||= await fileOrder(); ({ S, R } = fileOrd); }
   const n = order || filtered ? viewCount : tot;
