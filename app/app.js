@@ -110,7 +110,7 @@
       r.datasets.map((d) => '<button data-open="' + esc(d.name) + '">Open ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
       r.datasets.map((d) => '<button data-del="' + esc(d.name) + '">Delete ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
       r.incomplete.map((o) => '<button data-del="' + esc(o.name) + '">Remove incomplete ' + esc(o.name.slice(0, 24)) + '…</button>').join('');
-    host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openGrid(b.dataset.open)));
+    host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', async () => { if (SAVERUN.size) await savesDone(); openGrid(b.dataset.open); }));
     host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { const r = await call({ type: 'delete', name: b.dataset.del }); if (r.type === 'error') status('The table could not be deleted: ' + r.message, true); refresh(); }));
     host.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'recover', name: b.dataset.rec }); status(x.type === 'error' ? x.message : 'Recovered ' + x.name + ': ' + x.rows.toLocaleString() + ' rows. It is back in the list.', x.type === 'error'); refresh(); }));
     spaceLine(r.storage);
@@ -123,7 +123,16 @@
       el.textContent = 'Space: ' + fmt(e.usage || 0) + ' used, about ' + fmt(left) + ' left for this site. ' + (p ? 'The browser has agreed to keep saved files.' : 'The browser may clear saved files when the computer runs low on space.');
       el.className = low ? 'bad' : '';
     } catch { el.textContent = ''; } }
+  /* A Save or export reads its rows from the worker's helpers, and a new file or another table ends them. Before (Dec 25), a file picked 0.06 s after Save gave a saved file with 0 rows under the new
+     table's name. Now the new file waits until every running Save or export has its answer; Stop drops the waiting file. #nosavewait = as before */
+  const SAVERUN = new Set();
+  const saveHold = () => { const h = {}; h.p = new Promise((r) => { h.end = () => { SAVERUN.delete(h); r(); }; }); SAVERUN.add(h); return h.end; };
+  const savesDone = async () => { while (SAVERUN.size && !/nosavewait/.test(location.hash)) { status('Finishing the Save first…'); await Promise.all([...SAVERUN].map((h) => h.p)); } };
+  let importWait = null;
   async function runImport(file, inline, opts) {
+    if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
+      const stopped = await Promise.race([savesDone().then(() => false), w.stop]); if (importWait === mine) importWait = null;
+      if (stopped) { $('cancel').hidden = true; $('go').disabled = !$('file').files.length; status('Canceled. Nothing was kept.'); return { type: 'canceled' }; } }
     ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
     const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
@@ -238,11 +247,11 @@
   window.addEventListener('resize', () => { if (typeof G !== 'undefined' && G.rows && G.rows.length) renderRows(); });
   // Export the rows now shown (filter and sort applied) as CSV. Returns the worker's reply; with download=true also saves the file.
   async function exportCsv(download, bom) {
-    const w = settled(); if (w) await w; status('Preparing CSV…');
-    const r = await call({ type: 'export', delim: ',', bom: bom === undefined ? $('excelbom').checked : bom });
+    const title = $('gridtitle').textContent, end = saveHold(); let r;
+    try { const w = settled(); if (w) await w; status('Preparing CSV…'); r = await call({ type: 'export', delim: ',', bom: bom === undefined ? $('excelbom').checked : bom }); } finally { end(); }
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) {
-      const a = document.createElement('a'), name = String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.csv';
+      const a = document.createElement('a'), name = String((title || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.csv';
       a.href = URL.createObjectURL(r.blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       status('Saved ' + name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(1) + ' MB.');
     }
@@ -251,11 +260,11 @@
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Save the rows now shown (filter and sort applied) as a Parquet file (rebuild engine: rb/pqw.js; DuckDB, pandas and Spark read it)
   async function exportParquet(download) {
-    const w = settled(); if (w) await w; status('Preparing Parquet…');
-    const r = await call({ type: 'exportParquet' });
+    const title = $('gridtitle').textContent, end = saveHold(); let r;
+    try { const w = settled(); if (w) await w; status('Preparing Parquet…'); r = await call({ type: 'exportParquet' }); } finally { end(); }
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) {
-      const a = document.createElement('a'), name = String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.parquet';
+      const a = document.createElement('a'), name = String((title || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.parquet';
       a.href = URL.createObjectURL(r.blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       status('Saved ' + name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(1) + ' MB.');
     }
@@ -330,11 +339,11 @@
   async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   async function toFormat3(r) { if (REB) worker.postMessage({ type: 'outside', on: true }); try { const d = await f3Call({ type: 'save', blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); r.f3split = d.split; return d.bytes; } finally { if (REB) worker.postMessage({ type: 'outside', on: false }); } }
-  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; try { return await saveLfcpRun(download); } finally { saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
-  async function saveLfcpRun(download) {
+  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; const end = saveHold(); try { return await saveLfcpRun(download, end); } finally { end(); saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  async function saveLfcpRun(download, answered) {
     askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
     const ready = download && pre && pre.g === viewSig() ? pre : null;
-    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
+    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0;
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
@@ -348,7 +357,7 @@
   $('dgo').addEventListener('click', () => addColumn($('dsrc').value, $('dfn').value, $('dname').value || $('dfn').value));
   $('ggo').addEventListener('click', () => summarize($('gkey').value, $('gfn').value, $('gcol').value, $('geq').value, $('gkey2').value));
   async function saveSummary(download) {
-    status('Saving summary as LFCP…'); const r = await call({ type: 'exportSummary' });
+    status('Saving summary as LFCP…'); const end = saveHold(); let r; try { r = await call({ type: 'exportSummary' }); } finally { end(); }
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) { const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
     status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' groups, ' + (r.bytes / 1024).toFixed(1) + ' KB (also kept in this browser).'); return r;
@@ -656,7 +665,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.0144 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.0156 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
@@ -683,7 +692,7 @@
   let goN = 0; $('go').addEventListener('click', () => { const f = $('file').files[0]; if (f) goImport(f, $('zipbox').hidden ? { live: true } : { live: true, zipEntry: $('zipentry').value }); });
   /* A file the current engine reads (Excel, Arrow and others) opens its table by itself too. Before, the page kept showing the table before it, and after two quick picks the wrong name above it */
   async function goImport(f, o) { const n = ++goN, r = await runImport(f, false, o); if (n === goN && r && r.type === 'done' && r.dataset && openName !== r.dataset.name) await openGrid(r.dataset.name); }
-  $('cancel').addEventListener('click', () => { if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
+  $('cancel').addEventListener('click', () => { if (importWait) { const w = importWait; importWait = null; w.end(); return; } if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   $('selftest').addEventListener('click', selfTest);
   // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
   let cmpP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */

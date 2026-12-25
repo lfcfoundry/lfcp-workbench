@@ -467,7 +467,7 @@ function qview(sh) {   // lazy: a column that needs a copy (whole numbers with e
     if (sh.cold && c >= sh.plan.length) { kind.push(sh.kind[c] === 'text' ? 'text' : 'num'); Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); continue; }   /* added columns of a compact shard */
     if (sh.cold && c < sh.plan.length) { const p = sh.plan[c]; kind.push(!p || p.kind === 'number' || p.kind === 'whole' || p.numText ? 'num' : isoTs(p) ? 'ts' : 'text'); if (p.kind === 'number' || isoTs(p) || (p.kind === 'text' && !p.numText)) Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { return sh.cols[c]; } }); else lazyCol(cols, c, 'q' + sh.id + ':' + c, () => qmake(sh, c), sh.id); continue; }   /* a cold shard: nothing is read until a step asks */
     const p = sh.plan[c], x = sh.cols[c], n = sh.n;
-    if (!p || p.kind === 'number') { kind.push('num'); cols[c] = x; continue; }   // derived columns are numbers
+    if (!p || p.kind === 'number') { kind.push(!p && sh.kind[c] === 'text' ? 'text' : 'num'); cols[c] = x; continue; }   // an added column is a number or a text (Dec 25: an added text column read again after memory was tight counted as numbers, and a filter on it found 0 rows)
     if (isoTs(p)) { kind.push('ts'); cols[c] = x; continue; }
     if (p.kind === 'text' && !p.numText) { kind.push('text'); cols[c] = x; continue; }
     let make;
