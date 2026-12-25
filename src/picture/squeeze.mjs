@@ -1,6 +1,6 @@
 // Whole-table picture, the counting half: every row of the view, in its current order, squeezed into at most BINS thin slices, one average per column and slice.
 // Pure functions over whole columns: no page, no engine state, so any engine that can hand over its columns and its row order can use them.
-//   col = { num: typed array, NaN = empty, scale } | { ids, dict } (one id per row, '' = empty) | { text: array of strings }
+//   col = { num: typed array, NaN = empty, scale } | { ids, dict } (one id per row, '' = empty) | { text: array of strings } | { mask: 1 = filled in, empty: how many are not } (nearly every value different)
 //   order = Uint32Array of row numbers as shown, or null for file order; n = rows shown
 // CREDITS: the picture is the Table Lens (Rao and Card, 1994) and the Tableplot (Tennekes and de Jonge, tabplot): rows sorted by one column, then averaged in slices.
 // Rows with equal values in the sorted column have no real order among themselves, so a run of equal values that spans several slices gives each of them the run's
@@ -42,11 +42,16 @@ function deal(plan, part, out, at, total) {
 function sumRows(v, o, a, b, r) { let s = 0, q = 0, z = 0; if (o) for (let i = a; i < b; i++) { const x = v[o[i]]; if (x === x) { s += x; z += x * x; q++; } } else for (let i = a; i < b; i++) { const x = v[i]; if (x === x) { s += x; z += x * x; q++; } } r[0] = s; r[1] = q; r[2] = z; }
 // How much of a number column's spread the place in the order explains (see pull), worked out on about 60,000 rows spread over the view, with wild cells cut off first:
 // a few 300,000 mile taxi trips would otherwise hide how trip length moves with the fare. A row inside a run of equal sorted values gets a place anywhere in the run.
-function pullNum(v, plan) {
-  const { n, order: o, parts } = plan, st = Math.max(1, n / 60000), G = 20, x = [], at = [], q = new Float64Array(G), s = new Float64Array(G); let k = 0, h = 7, z = 0;
-  for (let f = 0; f < n; f += st) { const i = Math.floor(f), y = v[o ? o[i] : i]; if (y !== y) continue; while (parts[k][1] <= i) k++; const p = parts[k]; h = (Math.imul(h, 1664525) + 1013904223) >>> 0; x.push(y); at.push(Math.floor((p[2] < 0 ? p[0] + h / 4294967296 * (p[1] - p[0]) : i) * G / n)); }
-  if (x.length < 3) return 0; const l = Float64Array.from(x).sort(), a = l[Math.floor(l.length * 0.01)], b = l[Math.floor(l.length * 0.99)], w = b - a, lo = w > 0 ? a - w : -Infinity, hi = w > 0 ? b + w : Infinity;
-  for (let i = 0; i < x.length; i++) { const y = x[i] < lo ? lo : x[i] > hi ? hi : x[i]; s[at[i]] += y; q[at[i]]++; z += y * y; }
+const pullNum = (v, plan) => { const o = plan.order; return pullAt((i) => v[o ? o[i] : i], plan); };
+function nthOf(l, k) {   // the value at place k if the list were sorted (Hoare's selection: only the side that holds it is looked at again)
+  let a = 0, b = l.length - 1; while (a < b) { const v = l[(a + b) >> 1]; let i = a, j = b; while (i <= j) { while (l[i] < v) i++; while (l[j] > v) j--; if (i <= j) { const t = l[i]; l[i++] = l[j]; l[j--] = t; } } if (k <= j) b = j; else if (k >= i) a = i; else return l[k]; } return l[k];
+}
+export const pullStep = (n) => Math.max(1, n / 60000);
+function pullAt(val, plan) {   // val(place in the view, how many places were asked before it)
+  const { n, parts } = plan, st = pullStep(n), G = 20, room = Math.ceil(n / st) + 2, x = new Float64Array(room), at = new Uint8Array(room), q = new Float64Array(G), s = new Float64Array(G); let k = 0, h = 7, z = 0, nth = 0, N = 0;
+  for (let f = 0; f < n; f += st) { const i = Math.floor(f), y = val(i, nth++); if (y !== y) continue; while (parts[k][1] <= i) k++; const p = parts[k]; h = (Math.imul(h, 1664525) + 1013904223) >>> 0; x[N] = y; at[N++] = Math.floor((p[2] < 0 ? p[0] + h / 4294967296 * (p[1] - p[0]) : i) * G / n); }
+  if (N < 3) return 0; const l = x.slice(0, N), a = nthOf(l, Math.floor(N * 0.01)), b = nthOf(l, Math.floor(N * 0.99)), w = b - a, lo = w > 0 ? a - w : -Infinity, hi = w > 0 ? b + w : Infinity;
+  for (let i = 0; i < N; i++) { const y = x[i] < lo ? lo : x[i] > hi ? hi : x[i]; s[at[i]] += y; q[at[i]]++; z += y * y; }
   return pull(s, q, z);
 }
 function countIds(ids, o, a, b, h) { if (o) for (let i = a; i < b; i++) h[ids[o[i]]]++; else for (let i = a; i < b; i++) h[ids[i]]++; }
@@ -80,7 +85,7 @@ export function squeezeColumn(col, plan) {
     const yes = zero && k === 1 && only01(col.num, plan);   // 0 and 1 only: a share, in percent
     return { kind: yes ? 'share' : 'num', value: yes ? '1' : undefined, sum, cnt, empty: n - q, pull: pullNum(col.num, plan) };
   }
-  const c = col.ids ? col : idsOf(col.text, plan);
+  const c = col.ids || col.mask ? col : idsOf(col.text, plan);
   let empty = c.empty, best = null;
   if (c.ids) {
     const h = new Float64Array(c.dict.length); countIds(c.ids, o, 0, n, h); let none = 0, used = 0; const list = [];
@@ -97,9 +102,33 @@ export function squeezeColumn(col, plan) {
     }
   }
   if (!empty) return { kind: 'varied', empty: 0 };
-  const full = col.ids ? (i) => c.dict[c.ids[i]] !== '' && c.dict[c.ids[i]] != null : (i) => col.text[i] != null && col.text[i] !== '';
+  const full = col.mask ? (i) => col.mask[i] === 1 : col.ids ? (i) => c.dict[c.ids[i]] !== '' && c.dict[c.ids[i]] != null : (i) => col.text[i] != null && col.text[i] !== '';
   for (const p of parts) { let q = 0; for (let i = p[0]; i < p[1]; i++) if (full(o ? o[i] : i)) q++; deal(plan, p, sum, 0, q); deal(plan, p, cnt, 0, p[1] - p[0]); }
   return { kind: 'filled', sum, cnt, empty, pull: pull(sum, cnt, n - empty) };
+}
+// A number column whose rows were already added up part by part, where they are kept: r = [{ s, q, z: sum, filled cells and sum of squares of each part, bad: a value other than 0 and 1, one, nil }], x: the cells at the places pullStep picks
+export function squeezeSums(r, x, plan) {
+  const { m, parts, n } = plan, sum = new Float64Array(m), cnt = new Float64Array(m); let q = 0;
+  for (let t = 0; t < parts.length; t++) { let a = 0, b = 0; for (const y of r) { a += y.s[t]; b += y.q[t]; } deal(plan, parts[t], sum, 0, a); deal(plan, parts[t], cnt, 0, b); q += b; }
+  if (!q) return { kind: 'empty', empty: n };
+  const yes = !r.some((y) => y.bad) && r.some((y) => y.one) && r.some((y) => y.nil);
+  return { kind: yes ? 'share' : 'num', value: yes ? '1' : undefined, sum, cnt, empty: n - q, pull: pullAt((i, nth) => x[nth], plan) };
+}
+// A column of labels counted where it is kept: h[id] = how often label id stands in the picture (dict[0] = '', empty), E[t] = the empty cells of part t.
+// askTop(texts) gives, part by part, how often each of those few labels stands there: only needed when one label is common enough for a share
+export async function squeezeCounts(h, dict, E, plan, askTop) {
+  const { m, parts, n } = plan, NP = parts.length, cnt = new Float64Array(m); let none = 0; for (const x of E) none += x; if (none === n) return { kind: 'empty', empty: n };
+  if (h) {
+    const list = []; for (let q = 1; q < h.length; q++) if (h[q]) list.push(q); const used = list.length; list.sort((a, b) => h[b] - h[a]); const top = list.slice(0, TOP), W = top.length; let best = null;
+    if (h[top[0]] >= 0.03 * (n - none) && used < 0.5 * (n - none) + 2) {
+      const C = await askTop(top.map((q) => dict[q])); if (!C) return null; for (let t = 0; t < NP; t++) { const f = parts[t][1] - parts[t][0] - E[t]; if (f) deal(plan, parts[t], cnt, 0, f); }
+      top.forEach((q, i) => { const s = new Float64Array(m); for (let t = 0; t < NP; t++) if (C[t * W + i]) deal(plan, parts[t], s, 0, C[t * W + i]); const g = pull(s, cnt, h[q]); if (!best || g > best.pull * 1.02) best = { kind: 'share', value: String(dict[q]), values: used, sum: s, cnt, pull: g, empty: none }; });
+      return best;
+    }
+  }
+  if (!none) return { kind: 'varied', empty: 0 };
+  const sum = new Float64Array(m); for (let t = 0; t < NP; t++) { const f = parts[t][1] - parts[t][0]; deal(plan, parts[t], sum, 0, f - E[t]); deal(plan, parts[t], cnt, 0, f); }
+  return { kind: 'filled', sum, cnt, empty: none, pull: pull(sum, cnt, n - none) };
 }
 function only01(v, plan) { const { n, order: o } = plan; let one = false, nil = false; for (let i = 0; i < n; i++) { const x = v[o ? o[i] : i]; if (x === 1) one = true; else if (x === 0) nil = true; else if (x === x) return false; } return one && nil; }
 // The sorted column's own values down the picture: the blocks of equal values, else a value at each slice (cut to 60 characters)

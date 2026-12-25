@@ -7,10 +7,11 @@
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench (import)</title>
 <link rel="stylesheet" href="app.css">
+<script src="../vendor/field-report/field-report.js"></script>   <!-- hidden speed report and error log (JS-modules field-report 1.1.1): five quick taps in the top-left corner -->
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.24.1955</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.25.1358</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -20,7 +21,15 @@
     <button id="go" disabled>Import</button> <button id="cancel" hidden>Cancel</button> <button id="selftest">Run self-test</button>
     <progress id="prog" max="1" value="0" hidden></progress>
     <p id="status" role="status">Choose a file, or run the self-test.</p>
+    <p id="keep" role="status" hidden></p>
   </section>
+  <details id="cmpbox"><summary><h2>Compare two files</h2></summary>
+    <p class="hint" id="cmphint">See which rows were added, removed or changed between an older and a newer version of a table.</p>
+    <div id="cmppick"><label>Older file <input id="cmpa" type="file" accept=".csv,.tsv,.txt,.gz,text/csv,text/tab-separated-values,application/gzip"></label>
+    <label>Newer file <input id="cmpb" type="file" accept=".csv,.tsv,.txt,.gz,text/csv,text/tab-separated-values,application/gzip"></label></div>
+    <button id="cmpgo" disabled>Compare</button> <span id="cmpmsg" role="status"></span>
+    <div id="cmpout" hidden></div>
+  </details>
   <section id="earlychart" hidden>
     <h2>Preview chart</h2>
     <p id="ecnote" class="hint"></p>
@@ -35,17 +44,21 @@
   </section>
   <section id="gridbox" hidden>
     <h2 id="gridtitle">Data</h2>
+    <div id="find" role="search" hidden><label for="findq">Search every column</label><div class="fnbar"><input id="findq" type="search" maxlength="200" placeholder="Words, a number or a date" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-describedby="findmsg"></div><p id="findmsg" role="status" hidden></p><div id="findres" hidden></div></div>
     <p id="gridinfo"></p>
+    <button id="whygo" hidden>What sets these rows apart?</button> <span id="whymsg" role="status"></span>
+    <div id="why" hidden></div>
     <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p>
     <button id="picgo" aria-expanded="false">See the whole table as one picture</button>
     <div id="pic" hidden></div>
+    <div id="lookbox" hidden><button id="lookgo">Rows worth a look</button> <span id="lookmsg" role="status"></span><div id="look" hidden></div></div>
     <div id="tools">
       <div><b>Add column</b> <label>from <select id="dsrc"></select></label> <label>work out <select id="dfn"></select></label> <label>named <input id="dname" size="10" placeholder="hour"></label> <button id="dgo">Add column</button></div>
-      <div><b>Summarize</b> <label>group by <select id="gkey"></select></label> <label>then by <select id="gkey2"></select></label> <label>also <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label> <select id="gcol"></select> <input id="geq" size="8" placeholder="true"> <button id="ggo">Summarize</button> <button id="gsave" disabled>Save summary as LFCP</button> <span id="gmsg" role="status"></span></div>
+      <div><b>Summarize</b> <label>group by <select id="gkey"></select></label> <label>then by <select id="gkey2"></select></label> <label>also <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label> <select id="gcol"></select> <input id="geq" size="8" placeholder="true"> <button id="ggo">Summarize</button> <button id="gsave" disabled>Save summary as LFCP</button> <button id="gmap" disabled title="Not in a one-file Workbench opened from disk">Put summary on a map</button> <span id="gmsg" role="status"></span></div>
       <div id="gres"></div>
     </div>
-    <button id="exportcsv">Export CSV</button> <button id="exportlfcp">Save as LFCP</button> <label><input type="checkbox" id="excelbom"> Excel-friendly (adds a byte-order mark)</label> <button id="closegrid">Close data view</button>
+    <button id="exportcsv">Export CSV</button> <button id="exportparquet">Save as Parquet</button> <button id="exportlfcp">Save as LFCP</button> <button id="exportpage">Save as web page</button> <button id="putonmap" title="Not in a one-file Workbench opened from disk">Put on a map</button> <label><input type="checkbox" id="excelbom"> Excel-friendly (adds a byte-order mark)</label> <button id="closegrid">Close data view</button>
   </section>
   <section>
     <h2>Saved in this browser</h2><div id="saved">Loading…</div>
