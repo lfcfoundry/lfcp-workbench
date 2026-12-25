@@ -237,7 +237,7 @@ function topMerge(per, dir, T) {   /* the first T of several shards' first-T lis
   const sg = dir === 'desc' ? -1 : 1, K = [], S = [], R = []; let n = 0; for (const p of per.values()) { n = p.n; for (let i = 0; i < p.K.length; i++) { K.push(p.K[i]); S.push(p.S[i]); R.push(p.R[i]); } }
   const ix = Array.from(K, (_, i) => i).sort((a, b) => { const x = K[a], y = K[b], ex = x !== x, ey = y !== y; if (ex !== ey) return ex ? 1 : -1; if (!ex && x !== y) return sg > 0 ? x - y : y - x; return S[a] - S[b] || R[a] - R[b]; }).slice(0, T);
   return { K: Float64Array.from(ix, (i) => K[i]), S: Int32Array.from(ix, (i) => S[i]), R: Int32Array.from(ix, (i) => R[i]), text: null, top: T, n }; }
-const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find', 'rules', 'pic']);
+const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find', 'rules', 'pic', 'dots']);
 function pgCells(part, m) {   /* (Dec 17) the cells of this helper's first m.pg sorted rows, sent with the sorted list (the first page then needs no second ask); a row whose cells are not in memory yet is left out (null) and asked for as before */
   if (!m.pg || !part || !part.S || !headers) return; const k = Math.min(m.pg, part.S.length), ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length, out = new Array(k);
   for (let i = 0; i < k; i++) { const sh = shards.get(part.S[i]), r = part.R[i]; if (!sh || sh.cold) { out[i] = null; continue; } let ok = true;   /* a packed (cold) shard unpacks a whole column per cell read here: left to the rows ask */ if (sh.lz) for (let c = ca; c < cb && c < sh.plan.length; c++) if (sh.cols[c] === undefined) { ok = false; break; } if (!ok) { out[i] = null; continue; }
@@ -293,7 +293,7 @@ function zoneVerdict(sh, filters) {
     if (!(LZC[c] && LZC[c].full && z.count === sh.n && (op === 'gt' ? lo > v : op === 'gte' ? lo >= v : op === 'lt' ? hi < v : hi <= v))) all = false; }
   return all ? 1 : -1; }
 async function ensureFor(m) {   // the columns (and shards) a request reads
-  if (!anyLazy()) return; const all = [...shards.keys()], ci = (n) => headers.indexOf(n), fc = (f) => (f || []).flatMap((x) => (x[0] < 0 ? all0() : x[0])), all0 = () => allCols();
+  if (!anyLazy()) return; const all = [...shards.keys()], ci = (n) => headers.indexOf(n), fc = (f) => (f || []).flatMap((x) => (x[0] < 0 ? all0() : x[1] && x[1].op === 'dots' ? [x[0], x[1].c2] : x[0])), all0 = () => allCols();
   if (m.op === 'filter') return ensure(all.filter((id) => zoneVerdict(shards.get(id), m.filters) < 0), fc(m.filters));
   if (m.op === 'group') return ensure(all, [ci(m.key), m.key2 != null ? ci(m.key2) : -1, ...m.aggs.map((a) => (a.col != null ? ci(a.col) : -1)), ...fc(m.filters)]);
   if (m.op === 'derive') return ensure(all, [ci(m.source)]);
@@ -301,6 +301,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
   if (m.op === 'rules') return m.s === 'codes' ? ensure(all, m.cols.filter((x) => !x.skip).map((x) => x.c)) : undefined; if (m.op === 'merge') return ensure(all, allCols());   /* every column is read before the first cell changes: a block that does not fit (pqfallback) must not show up after it, when the file is read again */
   if (m.op === 'pqwarm') return; if (m.op === 'find') return ensure(all, m.cols.filter((c) => !plan[c] || findCan(c, m.q)).concat(fc(m.filters))); if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
+  if (m.op === 'dots') return ensure(all, m.cs.concat(fc(m.filters)));
   if (m.op === 'pic') return m.c == null ? undefined : ensure(all, [m.c]);
   if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
   if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
@@ -843,6 +844,7 @@ function dateMask(raw, k, c, n, f, mask) {
 }
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
   if (f.op === 'find') { const x = findMask(sh.id, c, f); for (let r = 0; r < mask.length; r++) mask[r] &= x[r]; return; }
+  if (f.op === 'dots') return dotsMask(shards.get(sh.id), c, f, mask);
   const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
   if (exactTest(raw, c, f)) { if (rk !== 'dict') { textMask(raw.cols[c], n, f, mask); return; } }   /* labels: the label test below reads the same text */
   else { f = fixedTest(raw, c, f); if (f.op === 'none') { mask.fill(0, 0, n); return; } if (f.op === 'all') return;
@@ -874,7 +876,7 @@ const WFILT = !/nowfilt/.test((self.location && self.location.hash) || '') && ty
 const filtWasm = () => { if (!FX) { try { FX = SHM1 ? shmWrap(new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(FILT64S), (ch) => ch.charCodeAt(0))), { env: { memory: SHM1 } }).exports) : new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(FILT64), (ch) => ch.charCodeAt(0))), {}).exports; } catch (e) { FX = false; } } return FX; };
 const WOP = { gt: 0, gte: 1, lt: 2, lte: 3, eq: 4, ne: 5 };
 function wCmp(sh, c, f) {   // [kind, column, op, value] when rb/filt.c gives the same answer as maskFor for this test, else null (the same choices, in the same order)
-  if (f.op === 'find') return null; const raw = shards.get(sh.id), rk = raw.kind[c];
+  if (f.op === 'find' || f.op === 'dots') return null; const raw = shards.get(sh.id), rk = raw.kind[c];
   if (exactTest(raw, c, f) || (CMASK && coldRef(sh.id, c))) return null; f = fixedTest(raw, c, f); if (f.op === 'none' || f.op === 'all') return null;
   if (rk === 'whole') { const x = raw.cols[c]; let op, val; if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; } else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); } else op = null;
     if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val, x.nullBits]; }   /* an empty cell is stored as 0: wFilterShard takes the empty rows out again */
@@ -1722,6 +1724,30 @@ const asIs = (sh) => { const p = sh.plan[c]; return !!p && p.kind === 'date' && 
   run((L, r, i) => { if (!mask[i]) h[i] = NaN; else if (L.v) { const y = L.v[r]; let k = L.vh.get(y); if (k === undefined) L.vh.set(y, k = whole(RbParse.dateText(y, L.f))); h[i] = k; } else if (L.d) { const k = L.d[r]; L.h ||= new Float64Array(L.l.length).fill(NaN); h[i] = L.h[k] === L.h[k] ? L.h[k] : (L.h[k] = whole(L.l[k])); } else h[i] = L.b ? sum(L.b, L.s[r], L.e[r]) : whole(text(L.sh, r)); });
   return { mask, h };
 }
+/* Every row as a dot (app/dots-ui.js): two number or date columns of this helper's rows. A column's numbers: as stored where that is a number already, dates as milliseconds.
+   dotFrac: where a number stands between the picture's two ends (0 to 1); past them it stands at the edge. The picture and the outline's filter use the same line, so a row is in when its dot is */
+function dotNums(sh, c, want) { const q = qview(sh); if (want === 'num') { if (q.kind[c] === 'num') return { x: q.cols[c], k: 1 }; } else { const p = sh.plan[c]; if (p && p.kind === 'date' && sh.cols[c] instanceof Float64Array) return { x: sh.cols[c], k: unitMs(tsUnit[c]) }; if (q.kind[c] === 'ts') return { x: q.cols[c], k: unitMs(tsUnit[c]) }; }
+  throw new Error('The column "' + headers[c] + '" cannot be drawn as numbers.'); }
+const dotFrac = (v, lo, hi) => { const u = (v - lo) / (hi - lo); return u < 0 ? 0 : u > 1 ? 1 : u; };
+function dotsMask(sh, c, f, mask) {
+  const X = dotNums(sh, c, f.wa), Y = dotNums(sh, f.c2, f.wb), L = f.line, n = L.length / 2; let a = 9, b = -9, d = 9, e = -9; for (let i = 0; i < n; i++) { a = Math.min(a, L[2 * i]); b = Math.max(b, L[2 * i]); d = Math.min(d, L[2 * i + 1]); e = Math.max(e, L[2 * i + 1]); }
+  for (let r = 0; r < sh.n; r++) { if (!mask[r]) continue; mask[r] = 0; const v = X.x[r] * X.k, w = Y.x[r] * Y.k; if (v !== v || w !== w) continue; const x = dotFrac(v, f.da[0], f.da[1]); if (x < a || x > b) continue; const y = dotFrac(w, f.db[0], f.db[1]); if (y < d || y > e) continue;
+    let q = 0; for (let j = 0, m = n - 1; j < n; m = j++) { const yj = L[2 * j + 1], ym = L[2 * m + 1]; if (yj > y !== ym > y && x < (L[2 * m] - L[2 * j]) * (y - yj) / (ym - yj) + L[2 * j]) q ^= 1; } mask[r] = q; } }
+function dotsPart(m) {
+  const all = [...shards.keys()].sort((a, b) => a - b).map((id) => shards.get(id));
+  if (m.s === 'look') {   /* some rows of the number columns, the same rows for each: which two are worth a first picture */
+    let n = 0; for (const sh of all) n += sh.n; const st = Math.max(1, Math.floor(n / m.k)), C = m.cs.length, v = new Float64Array(Math.ceil(n / st) * C); let at = 0, i = 0;
+    for (const sh of all) { const N = m.cs.map((c, j) => dotNums(sh, c, m.want[j])); let r = i - at; for (; r < sh.n; r += st, i += st) for (let j = 0; j < C; j++) v[i / st * C + j] = N[j].x[r] * N[j].k; at += sh.n; } return { v }; }
+  const [a, b] = m.cs, fl = m.filters && m.filters.length ? m.filters : null; let n = 0, rows = 0; const P = [];
+  for (const sh of all) { const rs = fl ? keptRows(sh, fl) : null, X = dotNums(sh, a, m.want[0]), Y = dotNums(sh, b, m.want[1]), z = rs ? rs.length : sh.n; P.push([rs, X, Y, z]); rows += z; }
+  if (m.s === 'ends') {   /* smallest and largest, how many rows have both numbers, and some of the pairs */
+    const o = { ax: 1 / 0, bx: -1 / 0, ay: 1 / 0, by: -1 / 0, n: 0, rows }, st = Math.max(1, Math.floor(rows / m.k)), v = []; let q = 0;
+    for (const [rs, X, Y, z] of P) for (let i = 0; i < z; i++) { const r = rs ? rs[i] : i, x = X.x[r] * X.k, y = Y.x[r] * Y.k; if (x !== x || y !== y) continue; n++; if (x < o.ax) o.ax = x; if (x > o.bx) o.bx = x; if (y < o.ay) o.ay = y; if (y > o.by) o.by = y; if (++q >= st) { q = 0; v.push(x, y); } }
+    o.n = n; o.v = Float64Array.from(v); return o; }
+  const x = new Float32Array(rows), y = new Float32Array(rows), [l0, h0] = m.da, [l1, h1] = m.db;
+  for (const [rs, X, Y, z] of P) for (let i = 0; i < z; i++) { const r = rs ? rs[i] : i, v = X.x[r] * X.k, w = Y.x[r] * Y.k; if (v !== v || w !== w) continue; x[n] = dotFrac(v, l0, h0); y[n++] = dotFrac(w, l1, h1); }
+  return n === rows ? { x, y } : { x: x.slice(0, n), y: y.slice(0, n) };
+}
 const opQ = []; let opRun = null;
 /* First rows ready before a sort is tapped (Dec 23): after a filter each helper works out the first TPT rows of every number and date-time column, both directions, among the rows it keeps, and sends them to the
    page's worker, so a sort tapped next is a lookup there instead of a whole sort in every helper. All of it runs in pieces of about 1 ms: a tapped step waits for one piece at most, and the work goes on after
@@ -1782,6 +1808,7 @@ async function runOp(m) {
     else if (m.op === 'why') { part = whyPart(m); const tr = part.g && part.r ? [part.g.buffer, part.r.buffer] : []; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'find') part = findPart(m);
     else if (m.op === 'pic') { part = picPart(m); self.postMessage({ t: 'part', qid: m.qid, part }, ['v', 'ids', 'mask', 'x', 'C'].concat(part.E ? [] : ['h']).filter((k) => part[k]).map((k) => part[k].buffer)); return; }
+    else if (m.op === 'dots') { part = dotsPart(m); self.postMessage({ t: 'part', qid: m.qid, part }, ['x', 'y', 'v'].filter((k) => part[k]).map((k) => part[k].buffer)); return; }
     else if (m.op === 'rules') part = rulesPart(m);
     else if (m.op === 'merge') part = mergePart(m);
     else if (m.op === 'unmerge') part = unmergePart(m);

@@ -73,7 +73,7 @@ const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js
 if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
 for (const [n, t] of Object.entries(RB)) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 // page scripts read on first use: kept as text, run when asked (each one's hash is in the page's security rule)
-const UI = ['app/pagekit.js', 'rb/table-compare.js', 'app/compare.js'].filter(have).map((n) => [n.replace(/^.*\//, ''), safe(rd(n))]);
+const UI = ['app/dots.js', 'app/dots-ui.js', 'app/pagekit.js', 'rb/table-compare.js', 'app/compare.js'].filter(have).map((n) => [n.replace(/^.*\//, ''), safe(rd(n))]);
 const TCW = have('rb/table-compare-worker.js') ? safe(rd('rb/table-compare-worker.js')) : '';   // Compare two files: its helper, started from a blob like the others
 for (const [n, t] of [...UI, ['table-compare-worker.js', TCW]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 // page side: blob addresses for every script, then the engine's worker sources with their lookup tables
