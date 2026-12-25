@@ -54,21 +54,27 @@ node tests/lfcp-variable-length-string-roundtrip.cjs
 
 The second test is intentionally expected to demonstrate the defect against the pinned vendor in its default mode; consult the test comments and retained results before interpreting its exit status. Browser results are specific to the recorded Android Chrome environment. No general Workbench test command is established.
 
-## Live Workbench on format 3: measured speed
+## Measured speed
 
-The public page (version 2026.12.24.1955) opens and saves LFCP format 3 and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again). Measured on the cloud test machine (4 cores, one browser at a time: Firefox 158, Chromium 156, WebKitGTK 2.54.5), 2026-12-23. These are Save times for the Workbench alone; no Arrow, Parquet or DuckDB race was run on this build.
+Version 2026.12.25.1248 (the public page, 2026.12.25.1503, runs the same engine steps) against the page before it (2026.12.24.1955) and three rivals, on the cloud test machine (4 processors, one browser at a time: Chromium 156, Firefox 158, WebKitGTK 2.54.5), 2026-12-25. One job: open a CSV file, sort, filter, sum up and save. Middle run in seconds; 5 runs each, 13 for Chromium shop (new and page before), 2 in WebKitGTK.
 
-**Faster.** Save after a pause, middle of 2 rounds, pre-release build 2026.12.05.0930 (never public) against the format 3 build, milliseconds: online shop (541,909 rows) Chromium 334 to 24, Firefox 276 to 59, WebKitGTK 526 to 18; airports (86,585 rows) 283 to 22, 310 to 26, 337 to 16; NYC taxi (1,500,000 rows) 1,183 to 46, 822 to 68, 1,896 to 1,549. Files are smaller too: shop 1.77 MB against 3.67 MB, taxi 14.19 against 19.31.
+| File, browser | Workbench | Page before | DuckDB-Wasm | Arrow JS | Arquero |
+|---|---|---|---|---|---|
+| Online shop, 541,909 rows, Chromium | 0.50 | 1.40 | 1.05 | 1.19 | 1.75 |
+| Online shop, Firefox | 0.42 | 1.36 | 0.95 | 1.70 | 1.53 |
+| Online shop, WebKitGTK | 0.72 | 2.25 | 1.50 | 1.11 | 1.83 |
+| NYC taxi, 1,500,000 rows, Chromium | 0.83 | 2.54 | 1.68 | 3.67 | 6.64 |
+| NYC taxi, Firefox | 0.80 | 2.29 | 1.71 | 5.02 | 5.58 |
+| NYC taxi, WebKitGTK | 1.57 | 4.25 | 3.15 | 3.92 | 5.75 |
 
-**Taxi Save 3 s after opening**, public page 2026.12.23.1039 against 2026.12.23.1259 (2 runs each, so read the dots as a range): Chromium 2.1 to 3.4 s down to 0.11 to 0.41 s, Firefox 1.4 to 1.5 s down to 0.10 s, WebKitGTK 3.2 to 4.1 s down to 1.2 s.
+**Where it is slower.**
+- Against the page before: sorting the shop file in Chromium (41 against 24 ms), summing it up in WebKitGTK (32 against 26 ms), the first visit (the page is 2.8 MB to download, was 1.6 MB: ready after 1.06 against 0.84 s on a 20 Mbit line), and storing a large file in the browser (done 1.5 s after opening, was about 1 s).
+- Against the best rival, one step at a time: Arrow filters 12 to 32 ms sooner and saves 10 to 26 ms sooner (220 ms on taxi in WebKitGTK); DuckDB or Arquero sum up the taxi file 9 to 65 ms sooner; DuckDB sorts 14 to 15 ms sooner on shop in Chromium and taxi in WebKitGTK.
 
-**Slower, and not fixed.**
-- Online shop Save right after a few steps: Chromium 263 against 726 ms, Firefox 375 against 717, WebKitGTK 393 against 1,360 (pre-release 2026.12.05.0930 against the format 3 build).
-- Taxi Save 8 s after opening: Firefox 4 ms slower (106 against 101), Chromium 20 ms slower (83 against 63).
-- One JSON log import is 10% slower in Chromium.
+The page opens and saves LFCP format 3 and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again).
 
 ## Maturity and limitations
 
-Version 2026.12.24.1955 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
+Version 2026.12.25.1503 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
 
 The LFC-pack correction remains an isolated proposal. Its issue draft and Phase 11 evidence package are preserved, and the Phase 14 audit says the draft is ready for submission while production integration remains NO-GO. The Codex-to-Claude handoff is on the `codex/lfc-pack-0419-empty-string-investigation-handoff` branch in [JS-modules](https://github.com/lfcfoundry/JS-modules/tree/codex/lfc-pack-0419-empty-string-investigation-handoff). No maintainer communication has been sent.

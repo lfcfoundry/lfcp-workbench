@@ -4,6 +4,15 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## December 25
+
+- **2026.12.25.1503**: The Workbench now runs on a rebuilt engine. Opening, sorting, filtering, summaries and Save finish sooner on every table we race.
+- Your tables stay in this browser as before: tables and files saved by the earlier page open here.
+- Dates like 12/31/2010 now sort and filter in calendar order; they used to follow the order of the letters.
+- New buttons: Save as Parquet, Save as web page, Compare two files, Search every column, What sets these rows apart?, Rows worth a look, Put on a map (opens the United States map with your table; nothing is uploaded).
+- Numbers from JSON files are exported the way the file wrote them (1.5e-07 stays 1.5e-07).
+- The page is a larger download (2.8 MB, was 1.6 MB), so the first visit takes a little longer.
+
 ## December 24
 
 - **2026.12.24.1955**: Excel (.xlsx, .xlsm, .xlsb, .xls) and OpenDocument (.ods) files keep the blank rows between data rows; they were dropped before. A very large .ods file no longer loses 1 or 2 rows, and an .ods row repeated several times comes out the right number of times. Files with blank rows open about 19% to 41% slower, and files without them 1% to 14% slower (3 test browsers, 300,000 rows).
