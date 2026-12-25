@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 24
 
+- **2026.12.24.1916**: After quick sort or filter taps, the newest one wins, so the exported CSV matches the page.
 - **2026.12.24.1842**: When browser storage is full, or the tab closes at a bad moment, the list of saved tables is no longer lost, and lost lists are found again.
 - **2026.12.24.1817**: A table with one column of text such as "name 12" (also under a heading such as "full name" in a CSV or TSV file) is no longer split into two columns, which also lost its empty rows.
 - **2026.12.24.1804**: A button under the table, "See the whole table as one picture", draws the table in its current sort and filter and says the main pattern in words.
