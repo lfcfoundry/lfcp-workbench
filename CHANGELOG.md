@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 25
 
+- **2026.12.25.1629**: New button, See every row as a dot. Pick two number or date columns, circle some dots, and the table, the summaries and Save use only those rows.
 - **2026.12.25.1503**: The Workbench now runs on a rebuilt engine. Opening, sorting, filtering, summaries and Save finish sooner on every table we race.
 - Your tables stay in this browser as before: tables and files saved by the earlier page open here.
 - Dates like 12/31/2010 now sort and filter in calendar order; they used to follow the order of the letters.

@@ -10,7 +10,7 @@ self.WhyPanel = (function () {
   const OPS = { '=': 'is ', '!=': 'is not ', '>': 'is over ', '<': 'is under ', '>=': 'is at least ', '<=': 'is at most ' };
   function called(ctx, r) {
     const F = (ctx && ctx.filters) || {}, ks = Object.keys(F).filter((k) => F[k]), v = ks.length === 1 && ks[0] >= ' ' && typeof F[ks[0]] === 'string' ? F[ks[0]].trim() : '', m = /^([<>!]?=|[<>])\s*(.+)$/.exec(v), named = m && m[1] === '=' && m[2].length <= 24 && !/^[-+\d.,:/ ]+$/.test(m[2]);
-    const what = m ? ' where <b>' + nice(ks[0]) + '</b> ' + OPS[m[1]] + '<b>' + esc(m[2]) + '</b>' : v && !/^[=!]/.test(v) ? ' where <b>' + nice(ks[0]) + '</b> contains <b>' + esc(v) + '</b>' : ' your filter keeps';
+    const what = m ? ' where <b>' + nice(ks[0]) + '</b> ' + OPS[m[1]] + '<b>' + esc(m[2]) + '</b>' : v && !/^[=!]/.test(v) ? ' where <b>' + nice(ks[0]) + '</b> contains <b>' + esc(v) + '</b>' : ks.length === 1 && ks[0] === '\u0001dots' ? ' you circled' : ' your filter keeps';
     return { tag: named ? esc(m[2]) + ' rows' : 'Your rows', intro: 'You picked the rows' + what + ': ' + num(r.group) + ' of ' + num(r.group + r.rest) + (ctx && ctx.file ? ' in ' + esc(ctx.file) : '') + '. This is how they differ from all the other rows.' };
   }
   function outOf(l) { const D = l.share >= 0.1 || l.rest * 100 >= 1 ? 100 : 1000, one = (x) => { const n = Math.round(x * D); return (x > 0 && n < 1 ? 'under 1' : n >= D && x < 1 ? D - 1 : n) + ''; }; return { a: one(l.share), b: one(l.rest), D: num(D) }; }

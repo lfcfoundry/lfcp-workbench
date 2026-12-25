@@ -95,7 +95,7 @@
   let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '';
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
 
-  function show(d, extra) {
+  function show(d, extra) { G.saved = d.name;
     last = { dataset: d, extra: extra || null };
     $('result').hidden = false;
     $('summary').textContent = `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total.`;
@@ -186,7 +186,7 @@
     const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { if (pic) pic.close();
+  function previewOpen(m) { if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
@@ -206,7 +206,7 @@
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.prototype.hasOwnProperty.call(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
-    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); const first = r.first; r.first = null; await loadWindow(first); if (pic) pic.refresh();
+    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); const first = r.first; r.first = null; await loadWindow(first); if (pic) pic.refresh(); if (dots) dots.refresh();
     return r;
   }
   /* Dec 25: no fixed wait after typing in a filter (press-ahead work of Dec 23). The filter starts with the letter; one runs at a time and the newest text wins, so fast typing never piles up work. A half-typed condition
@@ -233,6 +233,20 @@
     }); }
     $('picgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return pic.show();
   });
+  /* An Excel-type table just imported is held by the engine before the rebuild, which has no dots: the same table is opened in the rebuilt one, with the filters and sort kept. First its stored copy; where the browser stores nothing (a page
+     opened by double-click), a copy made in memory. Says whether it is worth asking again */
+  async function moveHere(turn) {
+    const name = G.saved, total = G.total; if (!name || turn > 1) return false; let got; if (turn) { await call({ type: 'query', filters: NOF() }); const r = await call({ type: 'exportLfcp', dry: true }); if (r.type === 'error' || !r.blob || !r.cols3) { await applyQuery(); return false; } got = { file: r.blob, entry: { columns: r.cols3 } }; }
+    const r = await call({ type: 'open', name, move: true, got }); await applyQuery(); return r.type !== 'error' && r.total === total;
+  }
+  // Every row as a dot (rebuild engine only: rb/worker.js doDots; the panel is app/dots-ui.js with app/dots.js, read on the first tap)
+  let dots = null, dotsJs = null;
+  $('dotgo').hidden = !REB; $('dotgo').addEventListener('click', async () => {
+    if (dots && dots.open) return dots.close(); if (G.preview) { status('The file is still being read; try again when the rows are all in.', true); return; }
+    try { dotsJs = dotsJs || (window.DotsPanel ? Promise.resolve() : pageScript('dots.js').then(() => pageScript('dots-ui.js'))); await dotsJs; } catch { dotsJs = null; status('The picture could not be read. Reload the page and try again.', true); return; }
+    dots = dots || window.DotsPanel.start($('dots'), { G, call, applyQuery, move: moveHere, closed: () => $('dotgo').setAttribute('aria-expanded', 'false') });
+    $('dotgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return dots.show();
+  });
   function buildHead() {
     $('gridhead').innerHTML = G.cols.map((c, i) => '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(c.name) + '">' + esc(c.name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(c.name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>').join('');
     if (G.preview) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
@@ -246,10 +260,10 @@
   }
   // openGrid also starts the format 3 helper 1.5 s after a table opens, so the first Save does not wait for it to load.
   async function openGrid(name) {
-    status('Opening ' + name + '…');
+    G.saved = name; status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    if (pic) pic.close(); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -314,7 +328,7 @@
   // A page script read on first use: a file beside the page, or in the one-file page its own text carried inside (allowed by its hash)
   const pageScript = (name) => new Promise((res, rej) => { const s = document.createElement('script'), own = document.getElementById('ui-' + name); if (own) { s.textContent = own.textContent; document.head.appendChild(s); res(); } else { s.src = name; s.onload = res; s.onerror = rej; document.head.appendChild(s); } });
   // What sets the filtered rows apart from all others (rebuild engine only: rb/why.js; the panel is app/why-ui.js, read on the first tap)
-  const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => (k === '\u0001find') ? (G.filters[k].col == null ? 'any column' : G.filters[k].col) + ' has \u201c' + G.filters[k].q + '\u201d' : k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
+  const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => k === '\u0001dots' ? 'the dots you circled' : (k === '\u0001find') ? (G.filters[k].col == null ? 'any column' : G.filters[k].col) + ' has \u201c' + G.filters[k].q + '\u201d' : k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
   function whyShow() { const on = REB && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
   let whyJs = null; async function whyRun() {
     const b = $('whygo'), t = whyText(), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('whymsg').textContent = 'Comparing…'; }, 150);
@@ -406,7 +420,7 @@
     if (!window.__PAGE) await pageScript('pagekit.js');
     window.__PAGE.open({ call, name: String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/(-view)?-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]*$/, ''), count: G.count, total: G.total });
   });
-  window.__wb = { lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
+  window.__wb = { get dots() { return dots; }, lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
   $('closegrid').addEventListener('click', () => { $('gridbox').hidden = true; });
 
   // Self-test: messy generated CSV, imported in the worker, read back, compared row by row.
@@ -456,6 +470,12 @@
         const okpFile = !/^https?:/.test(location.protocol) && one.type === 'done' && many.type === 'done' && many.dataset.rows === 6000 && (many.dataset.bytes === one.dataset.bytes || (many.dataset.timing.columns && Math.abs(many.dataset.bytes - one.dataset.bytes) < one.dataset.bytes * 0.02));   // a page opened from a file may not get helper threads: same result on one thread is enough
         if (REB) add('6,000 plain rows are read back cell for cell', await sameCells(many, 'id,name,score\r\n' + plain.join('')), many.type === 'done' ? many.dataset.rows + ' rows' : many.message);
         else add('pieces that fit are accepted without parsing twice', okp || okpFile, many.type === 'done' ? many.dataset.rows + ' rows, ' + (many.dataset.serialTail ? 'rest parsed in order' : 'pieces fit') + ', ' + many.dataset.bytes + ' vs ' + one.dataset.bytes + ' bytes' : many.message);
+        if (REB && many.type === 'done') {   // every row as a dot: opened with its button, then an outline around the rows with id under 1,500 and score over 4
+          let ok = false, why = ''; try { $('dotgo').click(); const till = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); };
+            const noGl = () => /WebGL 2/.test($('dtwait').textContent); await till(() => dots && ((dots.D && $('dtwait').hidden) || noGl())); if (noGl()) { ok = true; await dots.close(); throw new Error('not tried: this browser cannot draw it (no WebGL 2)'); } $('dta').value = 'id'; $('dtb').value = 'score'; $('dta').dispatchEvent(new Event('change')); await till(() => dots.D && dots.D.a === 'id' && dots.D.b === 'score' && $('dtwait').hidden);
+            const D = dots.D, x = (v) => (v - D.da[0]) / (D.da[1] - D.da[0]), y = (v) => (v - D.db[0]) / (D.db[1] - D.db[0]), n0 = $('dtsay').textContent; let want = 0; for (let i = 0; i < 1500; i++) if (i % 9 >= 4) want++;
+            await dots.keep([x(-1), y(4), x(1499.5), y(4), x(1499.5), y(20), x(-1), y(20)]); const got = G.count; await dots.close(); why = n0.split('.')[0] + ', circled ' + got + ' of ' + want + ', then all ' + G.count + ' rows again'; ok = /^6,000 rows/.test(n0) && got === want && G.count === 6000; } catch (e) { why = String(e && e.message || e); }
+          add('every row is a dot, and circled dots are the rows in the table', ok, why); }
         {   // every cell quoted, a quoted line break and an empty quoted cell in each row (like real exports): pieces start at a real row start (no re-parse) and the cells read back the same
           const qr = []; for (let i = 0; i < 3000; i++) qr.push('"' + i + '","row ' + i + '","' + (i % 5 ? i + '.50' : '') + '","' + (i % 4 ? '' : 'two\nlines ' + i) + '"\n');
           const qf = new File(['"id","name","score","note"\n', ...qr], 'quoted.csv', { type: 'text/csv' }), qm = await runImport(qf, false, { segBytes: 2048 });
