@@ -1480,7 +1480,10 @@ function sortPartText(col, dir) {   // this owner's kept rows, sorted: keys + (s
       for (let k = 0; k < N; k++) if (used[k]) { if (v) str[k] = cellText(v, k); u.add(str[k]); } usedBy.set(id, { used, str }); }
     const L = [...u].sort(), at = new Map(); L.forEach((t, j) => at.set(t, t ? j : NaN)); rankOf = at; rank = new Float64Array(n);
     if (!/nouq/.test(location.hash) && ids.every((id) => isLab(shards.get(id), c))) UQ = L; }   /* every shard a label column: send the sorted entries once and a rank per row, not a string per row */
-  for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c] === 'dict' && !isLab(raw, c) ? 'num' : raw.kind[c];
+  if (dir !== 'none' && !rank && ids.length && ids.every((id) => { const raw = shards.get(id), p = raw.plan[c]; return p && p.kind === 'date' && p.fmt === shards.get(ids[0]).plan[c].fmt && qview(raw).kind[c] === 'text' && raw.cols[c] instanceof Float64Array; })) {   /* dates sorted by the way they are written (12/31/2010): each different date is written once, not once a row */
+    const at = new Map(), f = shards.get(ids[0]).plan[c].fmt, num = new Float64Array(n), T = []; for (const id of ids) { const raw = shards.get(id), v = raw.cols[c], rows = rowsOf(raw), m = rows ? rows.length : raw.n; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q, y = v[r]; sid[i] = id; row[i] = r; if (y !== y) { num[i] = -1; continue; } let k = at.get(y); if (k === undefined) { at.set(y, k = T.length); T.push(RbParse.dateText(y, f)); } num[i] = k; } }
+    const by = T.map((t, k) => k).sort((a, b) => (T[a] < T[b] ? -1 : T[a] > T[b] ? 1 : 0)), to = new Float64Array(T.length); by.forEach((k, j) => { to[k] = j; }); UQ = by.map((k) => T[k]); rank = new Float64Array(n); for (let q = 0; q < n; q++) rank[q] = num[q] < 0 ? NaN : to[num[q]]; }
+  else for (const id of ids) { const raw = shards.get(id), sh = qview(raw), rows = rowsOf(raw), m = rows ? rows.length : raw.n, rk = raw.kind[c] === 'dict' && !isLab(raw, c) ? 'num' : raw.kind[c];
     if (dir === 'none') { for (let q = 0; q < m; q++, i++) { sid[i] = id; row[i] = rows ? rows[q] : q; } continue; }   /* file order: no keys read */
     if (rk === 'whole') { const v = raw.cols[c].v, nb = raw.cols[c].nullBits; for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; key[i] = nb && isNull(nb, r) ? NaN : v[r]; } continue; }
     if (rk === 'dict' && UQ) { const ub = usedBy.get(id), cd = raw.cols[c].codes, rr = rankFor(ub.str, ub.used, rankOf); for (let q = 0; q < m; q++, i++) { const r = rows ? rows[q] : q; sid[i] = id; row[i] = r; rank[i] = rr[cd[r]]; } continue; }
@@ -1611,33 +1614,54 @@ function memPart() {
 let PIC = null;
 function picPart(m) {
   if (m.s === 'on') { PIC = { S: m.S, R: m.R }; return {}; } if (m.s === 'off') { PIC = null; return {}; }
+  if (m.s === 'plan') {   /* which part of the picture each row belongs to (0: not shown), and the places of the sample */
+    const { S, R } = PIC, B = m.B, SI = m.SI, NP = B.length - 1, P = [], SS = new Int32Array(SI.length), SR = new Int32Array(SI.length); for (const sh of shards.values()) P[sh.id] = new Uint16Array(sh.n);
+    if (S) { for (let t = 0; t < NP; t++) for (let i = B[t]; i < B[t + 1]; i++) P[S[i]][R[i]] = t + 1; for (let i = 0; i < SI.length; i++) { SS[i] = S[SI[i]]; SR[i] = R[SI[i]]; } }
+    else { let at = 0, t = 0, k = 0; for (const id of [...shards.keys()].sort((a, b) => a - b)) { const p = P[id], z = shards.get(id).n; for (let r = 0; r < z;) { while (t < NP && B[t + 1] <= at + r) t++; const e = t < NP ? Math.min(z, B[t + 1] - at) : z; p.fill(t + 1, r, e); r = e; } for (; k < SI.length && SI[k] < at + z; k++) { SS[k] = id; SR[k] = SI[k] - at; } at += z; } }
+    Object.assign(PIC, { P, NP, SS, SR }); return {};
+  }
   const c = m.c, { S, R } = PIC, ids = [...shards.keys()].sort((a, b) => a - b), all = ids.map((id) => shards.get(id)); let n = 0; if (S) n = S.length; else for (const sh of all) n += sh.n;
   const each = (f) => { if (S) return f(null, 0, n); let at = 0; for (const sh of all) { f(sh, at, at + sh.n); at += sh.n; } };
   const QX = new Map(); const text = (sh, r) => { let y = QX.get(sh); if (!y) { const q = qview(sh); QX.set(sh, y = { k: q.kind[c], x: q.cols[c] }); } const x = y.x; if (y.k === 'text') return x.start[r] === x.end[r] ? '' : utf.decode(x.bytes.subarray(x.start[r], x.end[r])); const v = x[r]; return v !== v ? '' : y.k === 'ts' ? tsText(v, c) : String(v); };
   if (m.s === 'text') return { t: m.at.map((i) => { if (S) return text(shards.get(S[i]), R[i]); for (const sh of all) { if (i < sh.n) return text(sh, i); i -= sh.n; } return ''; }) };
   if (m.want !== 'text') {
-    const ms = (t) => { if (!t) return NaN; if (m.want === 'num') return +t; const s = t.replace(' ', 'T'); return Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) || s.length < 11 ? s : s + 'Z'); }, made = (sh) => { const a = new Float64Array(sh.n); for (let r = 0; r < sh.n; r++) a[r] = ms(text(sh, r)); return a; };
-    const asIs = (sh) => { const p = sh.plan[c], x = sh.cols[c]; if (!p || p.kind !== 'date' || !(x instanceof Float64Array)) return false; let k = 0; for (let r = 0; r < sh.n && k < 5; r++) if (x[r] === x[r]) { k++; if (ms(text(sh, r)) !== x[r]) return false; } return true; };   /* the piece already holds the dates as the numbers wanted: looked up on its first five filled cells */
+    const ms = (t) => { if (!t) return NaN; if (m.want === 'num') return +t; const u = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(t); if (u) return Date.UTC(+u[3], u[1] - 1, +u[2], +(u[4] || 0), +(u[5] || 0), +(u[6] || 0)); const s = t.replace(' ', 'T'); return Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) || s.length < 11 ? s : s + 'Z'); }, made = (sh) => { const a = new Float64Array(sh.n); for (let r = 0; r < sh.n; r++) a[r] = ms(text(sh, r)); return a; };
+const asIs = (sh) => { const p = sh.plan[c]; return !!p && p.kind === 'date' && sh.cols[c] instanceof Float64Array; };   /* dates are kept as the numbers wanted, whatever way they are written */
     const nums = (sh) => (m.want === 'num' ? (qview(sh).kind[c] === 'num' ? qview(sh).cols[c] : made(sh)) : asIs(sh) ? sh.cols[c] : made(sh));
+    if (m.s === 'sum') {   /* each part's sum and filled cells, read in the order the cells are stored: no cell is fetched out of turn */
+      const { P, NP, SS, SR } = PIC, s = new Float64Array(NP + 1), q = new Float64Array(NP + 1), x = new Float64Array(SS.length), V = []; let bad = false, one = false, nil = false;
+      for (const sh of all) { const v = V[sh.id] = nums(sh), p = P[sh.id], z = sh.n; for (let r = 0; r < z; r++) { const y = v[r], t = p[r]; if (y === y && t) { s[t] += y; q[t]++; if (y === 0) nil = true; else if (y === 1) one = true; else bad = true; } } }
+      for (let i = 0; i < x.length; i++) x[i] = V[SS[i]][SR[i]]; return { s: s.subarray(1), q: q.subarray(1), bad, one, nil, x };
+    }
     const v = new Float64Array(n); if (S) { const T = []; for (const sh of all) T[sh.id] = null; for (let i = 0; i < n; i++) { const s = S[i]; v[i] = (T[s] || (T[s] = nums(shards.get(s))))[R[i]]; } } else each((sh, a) => v.set(nums(sh), a));
     return { v };
   }
-  const cap = m.cap, map = new Map([['', 0]]), dict = [''], out = new Int32Array(n); let over = false;
+  const cap = m.cap, map = new Map([['', 0]]), dict = [''], out = m.s === 'sum' || m.s === 'top' ? null : new Int32Array(n); let over = false;
   const idText = (t) => { let k = map.get(t); if (k === undefined) { k = dict.length; dict.push(t); map.set(t, k); if (k > cap) over = true; } return k; };
   let size = 4096, H = new Int32Array(size).fill(-1), hs = [], hB = [], ha = [], hl = [], hk = [];   /* texts seen, found by their bytes */
   const grow = () => { size *= 4; H = new Int32Array(size).fill(-1); for (let j = 0; j < hs.length; j++) { let q = hs[j] & (size - 1); while (H[q] >= 0) q = (q + 1) & (size - 1); H[q] = j; } };
   const idBytes = (B, a, b) => { let h = 0x811c9dc5; for (let i = a; i < b; i++) h = Math.imul(h ^ B[i], 0x01000193); h ^= h >>> 15; let q = h & (size - 1);
     for (; H[q] >= 0; q = (q + 1) & (size - 1)) { const j = H[q]; if (hs[j] !== h || hl[j] !== b - a) continue; const D = hB[j]; let k = 0; for (const s = ha[j]; k < b - a && D[s + k] === B[a + k]; k++); if (k === b - a) return hk[j]; }
     const id = idText(utf.decode(B.subarray(a, b))); H[q] = hs.length; hs.push(h); hB.push(B); ha.push(a); hl.push(b - a); hk.push(id); if (hs.length * 2 > size) grow(); return id; };
-  const look = (sh) => { if (sh.kind[c] === 'dict') { const x = sh.cols[c]; return { d: x.codes, l: dictStr(x), m: new Int32Array(dictStr(x).length).fill(-1) }; } const q = qview(sh), x = q.cols[c]; return q.kind[c] === 'text' ? { b: x.bytes, s: x.start, e: x.end } : { sh }; };
-  const cell = (L, r) => { if (L.d) { const k = L.d[r]; return L.m[k] >= 0 ? L.m[k] : (L.m[k] = idText(L.l[k])); } if (L.b) { const a = L.s[r], b = L.e[r]; return a === b ? 0 : idBytes(L.b, a, b); } return idText(text(L.sh, r)); };
+  const look = (sh) => { const p = sh.plan[c]; if (p && p.kind === 'date' && sh.cols[c] instanceof Float64Array) return { v: sh.cols[c], vm: new Map(), vh: new Map(), f: p.fmt }; if (sh.kind[c] === 'dict') { const x = sh.cols[c]; return { d: x.codes, l: dictStr(x), m: new Int32Array(dictStr(x).length).fill(-1) }; } const q = qview(sh), x = q.cols[c]; return q.kind[c] === 'text' ? { b: x.bytes, s: x.start, e: x.end } : { sh }; };
+  const cell = (L, r) => { if (L.v) { const y = L.v[r]; if (y !== y) return 0; let k = L.vm.get(y); if (k === undefined) L.vm.set(y, k = idText(RbParse.dateText(y, L.f))); return k; } if (L.d) { const k = L.d[r]; return L.m[k] >= 0 ? L.m[k] : (L.m[k] = idText(L.l[k])); } if (L.b) { const a = L.s[r], b = L.e[r]; return a === b ? 0 : idBytes(L.b, a, b); } return idText(text(L.sh, r)); };
   const T = [], LK = (id) => T[id] || (T[id] = look(shards.get(id)));
   const run = (f) => { if (S) { for (let i = 0; i < n; i++) if (f(LK(S[i]), R[i], i)) return; return; } let at = 0; for (const sh of all) { const L = LK(sh.id); for (let r = 0; r < sh.n; r++) if (f(L, r, at + r)) return; at += sh.n; } };
+  if (m.s === 'sum') {   /* labels, in the order the cells are stored: how often each one stands in the picture (h), and the empty cells of each part (E); `over`: too many different ones, only E counts */
+    const { P, NP } = PIC, E = new Float64Array(NP + 1), KEEP = { ids: [], dict }, KM = PIC.KM ||= new Map(); KM.set(c, KEEP); if (KM.size > 6) KM.delete(KM.keys().next().value);   /* the page asks at most 3 columns ahead */ let h = new Float64Array(1024), gone = false;
+    for (const sh of all) { const L = LK(sh.id), p = P[sh.id], z = sh.n;
+      if (L.d) { const N = L.l.length, k = new Float64Array(N), d = L.d, none = L.l.indexOf(''); for (let r = 0; r < z; r++) { const t = p[r]; if (t) { const q = d[r]; k[q]++; if (q === none) E[t]++; } } const to = new Int32Array(N).fill(-1); if (!gone) for (let q = 0; q < N && !gone; q++) if (k[q]) { const g = to[q] = idText(L.l[q]); if (g >= h.length) { const y = new Float64Array(Math.max(g + 1, h.length * 4)); y.set(h); h = y; } h[g] += k[q]; gone = over; } KEEP.ids[sh.id] = to; continue; }
+      const I = gone ? null : (KEEP.ids[sh.id] = new Int32Array(z)); for (let r = 0; r < z; r++) { const t = p[r]; if (!t) continue; if (gone) { if (L.v ? L.v[r] !== L.v[r] : L.b ? L.s[r] === L.e[r] : text(sh, r) === '') E[t]++; continue; } const g = I[r] = cell(L, r); if (g === 0) E[t]++; if (g >= h.length) { const y = new Float64Array(h.length * 4); y.set(h); h = y; } h[g]++; if (over) gone = true; } }
+    return gone ? { E, over: true } : { E, h: h.slice(0, dict.length), dict }; }
+  if (m.s === 'top') {   /* how often each of a few labels stands in each part */
+    const { P, NP, KM } = PIC, KEEP = KM.get(c), W = m.top.length, C = new Float64Array((NP + 1) * W), at = new Int32Array(KEEP.dict.length).fill(-1); KEEP.dict.forEach((t, k) => { at[k] = m.top.indexOf(t); });
+    for (const sh of all) { const L = LK(sh.id), p = P[sh.id], z = sh.n, I = KEEP.ids[sh.id]; if (L.d) { const to = Int32Array.from(I, (g) => (g < 0 ? -1 : at[g])), d = L.d; for (let r = 0; r < z; r++) { const g = to[d[r]]; if (g >= 0) C[p[r] * W + g]++; } } else for (let r = 0; r < z; r++) { const g = at[I[r]]; if (g >= 0) C[p[r] * W + g]++; } }
+    return { C }; }
   run((L, r, i) => { out[i] = cell(L, r); return over; }); if (!over) return { ids: out, dict };
-  const mask = new Uint8Array(n); run((L, r, i) => { mask[i] = L.d ? (L.l[L.d[r]] === '' ? 0 : 1) : L.b ? (L.s[r] === L.e[r] ? 0 : 1) : text(L.sh, r) === '' ? 0 : 1; });
+  const mask = new Uint8Array(n); run((L, r, i) => { mask[i] = L.v ? (L.v[r] === L.v[r] ? 1 : 0) : L.d ? (L.l[L.d[r]] === '' ? 0 : 1) : L.b ? (L.s[r] === L.e[r] ? 0 : 1) : text(L.sh, r) === '' ? 0 : 1; });
   if (!m.sorted) return { mask };
   const h = new Float64Array(n), sum = (B, a, b) => { let x = 0x811c9dc5, y = 0x1b873593; for (let i = a; i < b; i++) { const z = B[i]; x = Math.imul(x ^ z, 0x01000193); y = Math.imul(y ^ z, 0x5bd1e995); y ^= y >>> 13; } return (x >>> 0) * 1048576 + (y & 1048575); }, te = new TextEncoder(), whole = (t) => { const u = te.encode(t); return sum(u, 0, u.length); };
-  run((L, r, i) => { if (!mask[i]) h[i] = NaN; else if (L.d) { const k = L.d[r]; L.h ||= new Float64Array(L.l.length).fill(NaN); h[i] = L.h[k] === L.h[k] ? L.h[k] : (L.h[k] = whole(L.l[k])); } else h[i] = L.b ? sum(L.b, L.s[r], L.e[r]) : whole(text(L.sh, r)); });
+  run((L, r, i) => { if (!mask[i]) h[i] = NaN; else if (L.v) { const y = L.v[r]; let k = L.vh.get(y); if (k === undefined) L.vh.set(y, k = whole(RbParse.dateText(y, L.f))); h[i] = k; } else if (L.d) { const k = L.d[r]; L.h ||= new Float64Array(L.l.length).fill(NaN); h[i] = L.h[k] === L.h[k] ? L.h[k] : (L.h[k] = whole(L.l[k])); } else h[i] = L.b ? sum(L.b, L.s[r], L.e[r]) : whole(text(L.sh, r)); });
   return { mask, h };
 }
 const opQ = []; let opRun = null;
@@ -1682,7 +1706,7 @@ async function runOp(m) {
       part = { n: sh0.reduce((a, r) => a + r.n, 0), cols: sh0.length ? cols : null }; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'why') { part = whyPart(m); const tr = part.g && part.r ? [part.g.buffer, part.r.buffer] : []; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'find') part = findPart(m);
-    else if (m.op === 'pic') { part = picPart(m); self.postMessage({ t: 'part', qid: m.qid, part }, ['v', 'ids', 'mask', 'h'].filter((k) => part[k]).map((k) => part[k].buffer)); return; }
+    else if (m.op === 'pic') { part = picPart(m); self.postMessage({ t: 'part', qid: m.qid, part }, ['v', 'ids', 'mask', 'x', 'C'].concat(part.E ? [] : ['h']).filter((k) => part[k]).map((k) => part[k].buffer)); return; }
     else if (m.op === 'rules') part = rulesPart(m);
     else if (m.op === 'merge') part = mergePart(m);
     else if (m.op === 'unmerge') part = unmergePart(m);
