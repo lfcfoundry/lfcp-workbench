@@ -829,6 +829,16 @@ function fixedTest(raw, c, f) {
   if (f.op === 'in') { const l = [...f.set].map(canon).filter((t) => t !== null); return !l.length ? { op: 'none' } : { op: 'in', values: l, set: new Set(l) }; }
   const t = canon(f.value); return t === null ? { op: f.op === 'eq' ? 'none' : 'all' } : { op: f.op, value: t };
 }
+/* Dates compared as they are written (12/31/2010 8:26, "contains", =): each different date is written out and tested once, not once a row. Before, every cell of the column was written out first
+   (shop file, 542,000 rows: 0.2-0.4 s for the first such filter). #nodatemask = the old way */
+const DMASK = !/nodatemask/.test((self.location && self.location.hash) || '');
+function dateMask(raw, k, c, n, f, mask) {
+  const p = raw.plan && raw.plan[c]; if (!DMASK || !p || p.kind !== 'date' || (k === 'ts' && f.kind === 'date') || (k !== 'text' && k !== 'ts')) return false; const x = raw.cols[c]; if (!(x instanceof Float64Array)) return false;
+  const M = self.__matches, none = M(f, k === 'ts' ? null : '', 0) ? 1 : 0; let seen = new Map(), lv = NaN, lh = none;
+  for (let r = 0; r < n; r++) { if (!mask[r]) continue; const v = x[r]; if (v !== v) { mask[r] = none; continue; }
+    if (v !== lv) { let h = seen.get(v); if (h === undefined) { if (seen.size > 200000) seen = new Map(); seen.set(v, (h = M(f, RbParse.dateText(v, p.fmt), 0) ? 1 : 0)); } lv = v; lh = h; } mask[r] = lh; }
+  return true;
+}
 function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell passes
   if (f.op === 'find') { const x = findMask(sh.id, c, f); for (let r = 0; r < mask.length; r++) mask[r] &= x[r]; return; }
   const raw = shards.get(sh.id), rk = raw.kind[c], n = sh.n;
@@ -841,6 +851,7 @@ function maskFor(sh, c, f, mask) {   // mask[r] stays 1 only where the cell pass
     if (op) { coldMask(z, n, op, val, mask); return; } } }
   if (rk === 'whole' && wholeMask(raw.cols[c], n, f, mask)) return;
   if (rk === 'dict') { const ds = dictStr(raw.cols[c]), pass = new Uint8Array(ds.length), cd = raw.cols[c].codes, M = self.__matches; for (let k = 0; k < ds.length; k++) pass[k] = M(f, ds[k], 0) ? 1 : 0; for (let r = 0; r < n; r++) mask[r] &= pass[cd[r]]; return; }
+  if (dateMask(raw, sh.kind[c], c, n, f, mask)) return;
   const k = sh.kind[c], x = sh.cols[c];
   if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) { const v = f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1), op = f.op;
     if (op === 'gt') for (let r = 0; r < n; r++) mask[r] &= x[r] > v; else if (op === 'gte') for (let r = 0; r < n; r++) mask[r] &= x[r] >= v; else if (op === 'lt') for (let r = 0; r < n; r++) mask[r] &= x[r] < v; else for (let r = 0; r < n; r++) mask[r] &= x[r] <= v; return; }
@@ -866,7 +877,7 @@ function wCmp(sh, c, f) {   // [kind, column, op, value] when rb/filt.c gives th
   if (rk === 'whole') { const x = raw.cols[c]; let op, val; if (f.kind === 'num') { op = f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'; val = f.value; } else if ((f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) { op = f.op; val = Number(f.value); } else op = null;
     if (op) return x.nullBits && op === 'ne' || !(x.v instanceof Int32Array) ? null : [1, x.v, WOP[op], val, x.nullBits]; }   /* an empty cell is stored as 0: wFilterShard takes the empty rows out again */
   if (rk === 'dict') return null;
-  const k = sh.kind[c], x = sh.cols[c]; if (!(x instanceof Float64Array)) return null;
+  const k = sh.kind[c]; if (k === 'text') return null;   /* before its cells are read: that writes out every date of a date column */ const x = sh.cols[c]; if (!(x instanceof Float64Array)) return null;
   if ((k === 'num' && f.kind === 'num') || (k === 'ts' && f.kind === 'date')) return [0, x, WOP[f.op === 'gt' || f.op === 'gte' || f.op === 'lt' ? f.op : 'lte'], f.value / (k === 'ts' ? unitMs(tsUnit[c]) : 1)];
   if (k === 'num' && (f.op === 'eq' || f.op === 'ne') && String(Number(f.value)) === f.value) return [0, x, WOP[f.op], Number(f.value)];
   return null;

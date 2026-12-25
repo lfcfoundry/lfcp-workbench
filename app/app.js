@@ -209,9 +209,19 @@
     gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); const first = r.first; r.first = null; await loadWindow(first); if (pic) pic.refresh();
     return r;
   }
-  let typedQ = null;   /* Dec 23: a filter typed less than 0.2 s ago has not run yet: a Save or export tapped then runs it first (it used to take the rows of the view before, the whole table when no other filter was on) */
-  const typedRun = () => { clearTimeout(G.timer); G.timer = 0; const p = typedQ = applyQuery().finally(() => { if (typedQ === p) typedQ = null; }); return p; };
-  const settled = () => (G.timer ? typedRun() : typedQ);
+  /* Dec 25: no fixed wait after typing in a filter (press-ahead work of Dec 23). The filter starts with the letter; one runs at a time and the newest text wins, so fast typing never piles up work. A half-typed condition
+     (">", "=", ">2026-1") and a table whose last filter took over 150 ms keep the 0.2 s wait. A Save or export tapped right after typing takes the rows for the text in the box. #keywait = the old wait everywhere */
+  let LQ = null, lqAgain = false, lqMs = 0;
+  function liveQuery() {
+    clearTimeout(G.timer); G.timer = 0; if (LQ) { lqAgain = true; return LQ; }
+    LQ = (async () => { do { lqAgain = false; const t = performance.now(); await applyQuery(); lqMs = performance.now() - t; } while (lqAgain); })().finally(() => { LQ = null; }); return LQ;
+  }
+  const settled = () => (G.timer ? liveQuery() : LQ);
+  function halfTyped(text, type) {
+    const m = /^(>=|<=|!=|>|<|=|!)(.*)$/.exec(String(text).trim()); if (!m) return false; const v = m[2].trim(); if (!v || (m[1] === '=' && /\|$/.test(v))) return true; if (!/[<>]/.test(m[1])) return false;
+    return type === 'integer' || type === 'number' ? Number.isNaN(Number(v)) : type === 'date' ? !/^(\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}\/\d{4})/.test(v) : false;
+  }
+  const KEYWAIT = !REB || /keywait/.test(location.hash), typed = (text, type) => { clearTimeout(G.timer); G.timer = 0; if (KEYWAIT || lqMs > 150 || halfTyped(text, type)) G.timer = setTimeout(liveQuery, 200); else liveQuery(); };
   // The whole-table picture (src/picture/): made on the first tap of its button; it follows the table's sort and filters through this small set of hooks.
   let pic = null;
   $('picgo').addEventListener('click', async () => {
@@ -231,7 +241,7 @@
       buildHead(); applyQuery();
     }));
     $('gridhead').querySelectorAll('[data-filter]').forEach((inp) => inp.addEventListener('input', () => {
-      G.filters[G.cols[+inp.dataset.filter].name] = inp.value; clearTimeout(G.timer); G.timer = setTimeout(typedRun, 200);
+      const c = G.cols[+inp.dataset.filter]; G.filters[c.name] = inp.value; typed(inp.value, c.type);
     }));
   }
   // openGrid also starts the format 3 helper 1.5 s after a table opens, so the first Save does not wait for it to load.
@@ -665,7 +675,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.0257 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.1113 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

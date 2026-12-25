@@ -510,6 +510,9 @@ function noteTsNeg(meta, pl) { let add = false; for (let c = 0; c < meta.length;
 let tsNeg = null;   // date-time columns with a value before 1970 in this table (owners' read-in lowest values): saved as dates in text (lfc-pack time columns start at 1970)
 const tsDesc = (c) => { const p = plan[c], fw = (p.fmt >> 8) & 15; if (tsNeg && tsNeg.has(c)) return { text: 1, pfmt: p.fmt }; return { kind: 'ts', unit: 'ms', fmt: 'YYYY-MM-DD' + (p.fmt & 16 ? 'T' : ' ') + 'HH:MM:SS' + (fw ? '.' + 'f'.repeat(fw) : '') }; };
 const colType = (c) => ((qk(c) === 'num' || plan[c].numText) && !plan[c].blank ? 'number' : plan[c].kind === 'date' ? 'date' : 'text');   // numText: exact text cells that are all plain numbers filter by value (Dec 19 fix: 'Amount (USD)' with 12.50 and 12.5 compared as text)
+/* a filter compares dates by value only when they are written year first (2010-12-31), as the current engine does; 12/31/2010 is compared as it is written there, and here since Dec 25: read as a date with
+   a time it matched nothing (0 rows), or asked for another way of writing it */
+const filtType = (c) => { const t = colType(c); return t === 'date' && (plan[c].fmt & 15) > 2 ? 'text' : t; };
 const pfP = import('../src/query/query.mjs').then((q) => { parseFilter = q.parseFilter; matchF = q.matches; }, () => {});
 /* Label counts from the helpers (fresh imports): column -> per shard { labels (bytes, offsets), rows per label }. A filter on one such column is counted here, without
    asking the helpers and waiting; they are still asked, and make their row lists before any later step reaches them (they answer in order). */
@@ -532,7 +535,7 @@ function quickCount(out) {
   return k;
 }
 const FINDK = '\u0001find';   /* the filter a search leaves on: { col: a column name, or null for any column, q: what was typed, f: the same without capitals and accents } */
-async function filtersOf(f) { if (!parseFilter) await pfP; const out = [], errors = Object.create(null); for (const [name, text] of Object.entries(f || {})) { if (name === FINDK) { if (text && text.q) { const c = text.col == null ? -1 : headers.indexOf(text.col); if (c < 0 && text.col != null) errors[text.col] = 'No such column'; else out.push([c, { op: 'find', value: text.f }]); } continue; } const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, colType(c)), q = r.filter; if (r.error) errors[name] = r.error; else if (q) out.push([c, (q.op === 'eq' || q.op === 'ne') && q.value === '' ? { op: q.op === 'eq' ? 'empty' : 'notEmpty' } : q]); } return { out, errors }; }
+async function filtersOf(f) { if (!parseFilter) await pfP; const out = [], errors = Object.create(null); for (const [name, text] of Object.entries(f || {})) { if (name === FINDK) { if (text && text.q) { const c = text.col == null ? -1 : headers.indexOf(text.col); if (c < 0 && text.col != null) errors[text.col] = 'No such column'; else out.push([c, { op: 'find', value: text.f }]); } continue; } const c = headers.indexOf(name); if (c < 0) { errors[name] = 'No such column'; continue; } const r = parseFilter(text, filtType(c)), q = r.filter; if (r.error) errors[name] = r.error; else if (q) out.push([c, (q.op === 'eq' || q.op === 'ne') && q.value === '' ? { op: q.op === 'eq' ? 'empty' : 'notEmpty' } : q]); } return { out, errors }; }
 /* Label columns sorted by the helpers come back as each helper's sorted entries (uq) and a rank per row (K): one global order of the entries turns the
    ranks into numbers that compare the same as the strings (empty = NaN, last), so the merge compares numbers and no string per row is copied (Dec 10).
    A helper that sent strings (a shard that is not a label column) gets the others' rows as strings instead. */
