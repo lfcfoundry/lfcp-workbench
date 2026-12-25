@@ -40,8 +40,14 @@
   }
   const table = (rows, keys) => rows.length ? '<div class="wrap"><table><thead><tr>' + keys.map((k) => '<th>' + esc(k) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + keys.map((k) => '<td title="' + esc(r[k]) + '">' + esc(r[k]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p>No rows.</p>';
 
+  // Nothing waits forever without saying so. While a call is unanswered the engine is asked every 5 s whether it is alive. After 45 s of silence, or 2 minutes of an import
+  // with no progress (a helper that never starts), the page says so, offers to keep waiting, and takes the words back when the engine gets on again.
+  const STUCK = 'No answer for a while. With a very large file you can keep waiting. If nothing changes, reload the page and try again; tables already saved in this browser are kept.';
+  let quiet = 0, idle = 0, before = null;
+  const unstick = () => { if (before !== null && $('status').textContent === STUCK) status(before[0], before[1]); before = null; };
+  setInterval(() => { if (!waiters.size) { quiet = idle = 0; unstick(); return; } quiet++; idle = $('prog').hidden ? 0 : idle + 1; if ((quiet > 9 || idle > 24) && before === null) { before = [$('status').textContent, $('status').classList.contains('bad')]; status(STUCK, true); } worker.postMessage({ type: 'ping' }); }, 5000);
   worker.onmessage = (e) => {
-    const m = e.data || {};
+    const m = e.data || {}; quiet = 0; if (m.type !== 'pong') { idle = 0; unstick(); } else if (idle <= 24) unstick();
     if (m.type === 'progress') { $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice' && m.bad) { status(m.text, true); refresh(); return; }
@@ -52,7 +58,7 @@
     if (m.type === 'live' && G.preview && !liveHook) { liveSeen = performance.now(); liveDone = finishPreview(m); return; }
     if (m.type === 'live') { liveSeen = performance.now(); liveDone = (liveHook || ((x) => { status('Ready to use. Storing a copy in this browser…'); return openGrid(x.name); }))(m); return; }   // the worker has parsed the file and keeps the columns: the grid can open before the save ends
     if (m.type === 'liveclosed') { G.preview = false; $('gridbox').hidden = true; return; }
-    if (m.type === 'stored' && m.where) { keepShow(m); return; }   // where a Save or an import copy really ended up, once its write finished or failed
+    if (m.type === 'stored' && m.where) { keepShow(m); listSoon(); return; }   // where a Save or an import copy really ended up, once its write finished or failed
     const w = waiters.get(m.id); if (w) { waiters.delete(m.id); w(m); }
   };
   // Honest storage state: one plain line under the status saying where the newest file is kept, and the saved list shows space used and whether the browser may clear it.
@@ -66,12 +72,13 @@
       : 'Not kept in this browser.' + why;
   }
   let keepSafe = false;
+  let listT = 0; const listSoon = () => { const q = seq; clearTimeout(listT); listT = setTimeout(() => (waiters.size || q !== seq ? listSoon() : refresh()), 2000); };   // the new table joins the saved list once nothing has been asked for 2 s (reading the list during the first steps slows them)
   function keepShow(m) { if (m.name) KEPT.set(m.name, m); keepLast = m.name || ''; const k = $('keep'); if (k) { k.hidden = false; k.textContent = keepText(m); k.className = m.where === 'browser' ? '' : 'bad'; } if (m.where === 'unlisted') refresh(); else spaceLine(); }   /* no saved-list call here: a list read while the first steps run cost Chromium's first summary up to 17% */
   function askKeep() {   // first Save: ask the browser to keep saved files when space runs low (Firefox shows a small prompt; Chromium decides by itself). Not awaited: the Save does not wait for it.
     if (persistAsked || !navigator.storage || !navigator.storage.persist || /[?&]nopersist/.test(location.search)) return; persistAsked = true;
     navigator.storage.persisted().then((p) => p || navigator.storage.persist()).then((p) => { keepSafe = !!p; }).catch(() => {});
   }
-  // Early chart: a grey DRAFT of the most common values in the first rows while the file is read, then the same chart in blue with the counts of every row.
+  // Early chart: a gray DRAFT of the most common values in the first rows while the file is read, then the same chart in blue with the counts of every row.
   let ecFinal = false, ecKey = '';
   function ecHide() { $('earlychart').hidden = true; ecFinal = false; ecKey = ''; }
   function ecDraw(key, bars, rows, final) {
@@ -129,13 +136,13 @@
       catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
     }
     const once = (id) => new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });    if (!res) { res = await once(id);
-      /* Chromium gives one process room for about 124 WebAssembly memories, and the Save helper that practised early holds up to 32. Two Workbench windows in one process: when a file finds no room, the early helpers (here and in the other windows) are ended and the file is read once more. */
+      /* Chromium gives one process room for about 124 WebAssembly memories, and the Save helper that practiced early holds up to 32. Two Workbench windows in one process: when a file finds no room, the early helpers (here and in the other windows) are ended and the file is read once more. */
       if (F3Q && res.type === 'error' && /WebAssembly.*memory|ran out of memory/i.test(res.message) && active === id) { f3Free(); if (f3Bus) f3Bus.postMessage('free'); await new Promise((r) => setTimeout(r, 300)); if (active === id) { const id2 = 'j' + (++seq); active = id2; res = await once(id2); } } }
     if (h0) f3Hold(-1);
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('selftest').disabled = false; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '')); encNote = ''; if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
-    else status((res.type === 'cancelled' ? 'Cancelled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'cancelled');
+    else status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled');
     return res;
   }
 
@@ -170,7 +177,7 @@
     const cr = viewCols(); const r = await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {})); if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) {
+  function previewOpen(m) { if (pic) pic.close();
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
@@ -190,12 +197,23 @@
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.prototype.hasOwnProperty.call(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
-    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); await loadWindow();
+    gridInfo(); $('gridinfo').textContent += ' · ' + r.ms + ' ms'; whyShow(); await loadWindow(); if (pic) pic.refresh();
     return r;
   }
   let typedQ = null;   /* Dec 23: a filter typed less than 0.2 s ago has not run yet: a Save or export tapped then runs it first (it used to take the rows of the view before, the whole table when no other filter was on) */
   const typedRun = () => { clearTimeout(G.timer); G.timer = 0; const p = typedQ = applyQuery().finally(() => { if (typedQ === p) typedQ = null; }); return p; };
   const settled = () => (G.timer ? typedRun() : typedQ);
+  // The whole-table picture (src/picture/): made on the first tap of its button; it follows the table's sort and filters through this small set of hooks.
+  let pic = null;
+  $('picgo').addEventListener('click', async () => {
+    if (pic && pic.open) return pic.close();
+    if (!pic) { const { makePicture } = window.__M || await import('../src/picture/panel.mjs'); pic ||= makePicture($('pic'), {
+      call, state: () => ({ cols: G.cols, sort: G.sort, name: $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, '') }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
+      sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
+      goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
+    }); }
+    $('picgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return pic.show();
+  });
   function buildHead() {
     $('gridhead').innerHTML = G.cols.map((c, i) => '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(c.name) + '">' + esc(c.name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(c.name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>').join('');
     if (G.preview) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
@@ -212,7 +230,7 @@
     status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    if (pic) pic.close(); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -290,7 +308,7 @@
   }
   // Format 3 helper (app/f3.js, lfc-pack 2.0): started at the first Save and kept for the next one.
   let F3 = null, f3seq = 0; const f3wait = new Map();
-  /* Dec 24: the Save helper practises once. Chromium: 1.2 s after the page starts, before a file is picked, so the practice is out of the way of the first steps (started 0.5 s after a file opened, it made a first sort or summary
+  /* Dec 24: the Save helper practices once. Chromium: 1.2 s after the page starts, before a file is picked, so the practice is out of the way of the first steps (started 0.5 s after a file opened, it made a first sort or summary
      tapped about 1 s after opening take 0.05 to 0.14 s longer). A file picked before that: 1.5 s after the table opened or after the last step (at most 4 s after opening). #f3late = never before a file is open */
   const F3Q = REB && /Chrome\/|Chromium\//.test(navigator.userAgent); let f3T = 0, f3At = 0, f3Pre = false, f3In = 0;
   const f3Free = () => { if (!f3Pre || !F3 || f3Busy) return; f3End('its memory was needed for a file'); f3Pre = false; }; let f3Busy = 0, f3Bus = null;
@@ -506,7 +524,7 @@
       const bad = await runImport(new File([badRows.join('\r\n') + '\r\n'], 'bad.csv', { type: 'text/csv' }));
       add('a file that is mostly bad rows stops the import and names its line', bad.type === 'error' && /Line 3/.test(bad.message), bad.message);
       const idc = 'j' + (++seq), pc = new Promise((r) => waiters.set(idc, r)); worker.postMessage({ type: 'import', id: idc, file, delimiter: ',' }); worker.postMessage({ type: 'cancel', id: idc });
-      const cr = await pc; add('cancel stops the import', cr.type === 'cancelled', cr.type);
+      const cr = await pc; add('cancel stops the import', cr.type === 'canceled', cr.type);
       add('footer validated', d.validation.ok, d.validation.level);
       add('types: id integer, score number, when date', d.columns[0].type === 'integer' && d.columns[2].type === 'number' && d.columns[3].type === 'date', d.columns.map((c) => c.type).join(','));
       const v = await call({ type: 'verify', name: d.name, expectJson: expJson0 });
@@ -638,7 +656,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.1946 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.24.2036 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

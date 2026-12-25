@@ -15,6 +15,7 @@ const rd = (p) => readFileSync(join(root, p), 'utf8');
 // The ES modules under src/ are found by following the imports in app.js and worker.js, so a new module cannot be left out.
 // Each one is wrapped in its own scope and hands its exports to one shared object, __M.
 const IMPORT_CALL = /\bimport\(\s*'((?:\.\.\/src|\.\/)[^']*\.mjs)'\s*\)/g, IMPORT_LINE = /^import\s*\{([^}]*)\}\s*from\s*'([^']+)';.*$/gm;
+const ONE_SIDE = { 'src/picture/panel.mjs': 'page', 'src/picture/squeeze.mjs': 'worker' };   // read by one side only: left out of the other, so the page starts with less code
 const parts = [], seen = new Set(), names = new Set();
 function addModule(file) {
   if (seen.has(file)) return; seen.add(file);
@@ -23,7 +24,7 @@ function addModule(file) {
   const own = [];
   src = src.replace(/^export (class|function|const|let|async function) (\w+)/gm, (_, kind, name) => { if (names.has(name) && !['formatScaled'].includes(name)) throw new Error(name + ' is exported by two modules'); names.add(name); own.push(name); return kind + ' ' + name; });
   if (/^\s*(import|export)\b/m.test(src)) throw new Error(file + ' has an import or export form this builder does not handle');
-  parts.push('(function(){\n' + src + '\nObject.assign(__M, { ' + own.join(', ') + ' });\n})();');
+  parts.push([ONE_SIDE[file] || '', '(function(){\n' + src + '\nObject.assign(__M, { ' + own.join(', ') + ' });\n})();']);
 }
 const inline = (code, dir) => code.replace(IMPORT_CALL, (_, from) => { addModule(posix.join(dir, from)); return 'Promise.resolve(self.__M)'; });
 // '<!--' inside a string would upset the HTML parser; '<\!--' is the same string to JavaScript
@@ -62,11 +63,11 @@ const PRE = `self.__ONE=1;self.__wasm=(n)=>Promise.resolve(new Response(Uint8Arr
 // helpers without their own port switch get one (owner.js and sqlitew.js have it)
 const PORT = `{let port=null;const pm=self.postMessage.bind(self);self.postMessage=(m,t)=>port?port.postMessage(m,t):pm(m,t);self.addEventListener('message',(e)=>{if(!port&&e.data&&e.data.t==='__rbport'){e.stopImmediatePropagation();port=e.ports[0];port.onmessage=(x)=>self.onmessage&&self.onmessage(x);}});}`;
 const appSrc = ['find-ui.js', 'why-ui.js', 'look-ui.js'].filter((n) => have('app/' + n)).map((n) => safe(rd('app/' + n)) + '\n;\n').join('') + safe(inline(rd('app/app.js'), 'app'));
-const mods = safe('(function(){\nconst __M = {};\n' + parts.join('\n') + '\nreturn __M;\n})()');
+const modsFor = (side) => safe('(function(){\nconst __M = {};\n' + parts.filter((x) => !x[0] || x[0] === side).map((x) => x[1]).join('\n') + '\nreturn __M;\n})()'), mods = modsFor('page'), workerMods = modsFor('worker');
 // lfc-pack 1.4.1 keeps some maps keyed by column names in plain objects, where a column called "constructor" or "toString" already "exists": they are made without a prototype here (the vendored file stays as released).
 const openMaps = (lib) => lib.replace(/(?<![\w.])(seen|cols|out|o|r|at|row|obj|m|map|idx|types|byKey|keyset|present)( = |=)\{\}(?=[,;])/g, '$1$2Object.create(null)');
 const lfc = openMaps(rd('vendor/lfcp/1.4.1/lfc-pack-format1.js'));
-const workerSrc = 'self.__M = ' + mods + ';\n' + lfc + '\n;\n' + safe(rd('rb/find.js')) + '\n;\n' + safe(rd('rb/findold.js')) + '\n;\n' + worker;
+const workerSrc = 'self.__M = ' + workerMods + ';\n' + lfc + '\n;\n' + safe(rd('rb/find.js')) + '\n;\n' + safe(rd('rb/findold.js')) + '\n;\n' + worker;
 for (const [n, t] of [['worker source', workerSrc], ['page script', appSrc], ['mods', mods]]) if (/<\/script|<!--/i.test(t)) throw new Error(n + ' contains a sequence that cannot sit inside a script element');
 const f3Src = safe(rd('vendor/lfcp/2.0.0/lfc-pack.js') + '\n;\n' + rd('app/f3.js').replace(/^importScripts\(.*$/m, ''));   // the format 3 helper (lfc-pack 2.0), started from a blob like the worker
 if (/<\/script|<!--/i.test(f3Src)) throw new Error('format 3 helper source contains a sequence that cannot sit inside a script element');
@@ -78,7 +79,7 @@ for (const [n, t] of [...UI, ['table-compare-worker.js', TCW]]) if (/<\/script|<
 // page side: blob addresses for every script, then the engine's worker sources with their lookup tables
 const boot = `{const P=${JSON.stringify(PARTS)},T=(id)=>document.getElementById(id).textContent,B=(t)=>URL.createObjectURL(new Blob([t],{type:'text/javascript'}));const head=${JSON.stringify(PRE)}+'self.__W='+T('rbwasm')+';self.__M='+window.__Msrc+';\\n';const U={},BL={};for(const n of ${JSON.stringify(Object.keys(CHILD))}){BL[n]=new Blob([head+(n==='jsonw.js'||n==='packer.js'?${JSON.stringify(PORT)}:'')+P[n].map(T).join('\\n;\\n')],{type:'text/javascript'});U[n]=URL.createObjectURL(BL[n]);}U['../app/worker.js']=window.__WORKER_URL;window.__RB=U;if(!/Firefox\\//.test(navigator.userAgent)&&(/Chrome\\//.test(navigator.userAgent)||location.protocol!=='file:'))window.__KIDS=BL;}\n`;
 const css = rd('app/app.css').trim();
-const app = safe(rd('vendor/field-report/field-report.js')).replace(/<\/script/gi, '<\\/script') + '\n' + 'window.__Msrc = ' + JSON.stringify(mods) + ';\nwindow.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\nwindow.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src").textContent], { type: "text/javascript" }));\n' + boot + appSrc
+const app = safe(rd('vendor/field-report/field-report.js')).replace(/<\/script/gi, '<\\/script') + '\n' + 'window.__Msrc = ' + JSON.stringify(workerMods) + ';\nwindow.__M = ' + mods + ';\nwindow.__WORKER_URL = URL.createObjectURL(new Blob([document.getElementById("wsrc").textContent], { type: "text/javascript" }));\nwindow.__F3_URL = URL.createObjectURL(new Blob([document.getElementById("f3src").textContent], { type: "text/javascript" }));\n' + boot + appSrc
 // --autobig=N: the page runs the N MB big-file test by itself when it opens (a phone cannot add ?bigtest=N to a downloaded file)
 const autoBig = (process.argv.find((a) => a.startsWith('--autobig=')) || '').slice(10);
 const appFinal = autoBig ? app.replace('const bt = /[?&]bigtest=(\\d+)/.exec(location.search);', 'const bt = /[?&]bigtest=(\\d+)/.exec(location.search) || [0, ' + Number(autoBig) + '];') : app;

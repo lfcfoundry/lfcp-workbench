@@ -18,7 +18,7 @@ const SKIP = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 't
 function engine(url) {
   const w = new Worker(url); if (self.RbHost && url === rebuild) RbHost.attach(w, url); let seq = 0; const wait = new Map(); const errs = [];
   w.onerror = (e) => errs.push(e.message);
-  const E = {}; w.onmessage = (e) => { const m = e.data || {}; if (m.type === 'stored') E.stored = m; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'cancelled') return; wait.delete(m.id); g.r(m); };
+  const E = {}; w.onmessage = (e) => { const m = e.data || {}; if (m.type === 'stored') E.stored = m; const g = wait.get(m.id); if (!g || SKIP.has(m.type)) return; if (g.imp && m.type !== 'done' && m.type !== 'error' && m.type !== 'canceled') return; wait.delete(m.id); g.r(m); };
   const call = (m, ms = 120000) => new Promise((r) => { const id = 'u' + (++seq); const t = setTimeout(() => { wait.delete(id); r({ type: 'error', message: 'no answer in ' + ms / 1000 + ' s to ' + m.type }); }, ms); wait.set(id, { imp: m.type === 'import', r: (x) => { clearTimeout(t); r(x); } }); w.postMessage(Object.assign({ id }, m)); });
   return Object.assign(E, { call, errs, end: () => w.terminate(), next: () => 'u' + (seq + 1), post: (m) => w.postMessage(m) });
 }
@@ -196,7 +196,7 @@ const SMALL = {   // what a user must see for each file (the app's own self-test
   arrowLz4: ['an Arrow file with LZ4 buffers, nulls, a dictionary column and timestamps is read', (a) => a.rows === 300],
   arrowZstd: ['an Arrow file compressed with ZSTD is read', (a) => a.rows === 4],
   mostlyBad: ['a file that is mostly bad rows stops the import and names its line', (a) => a.type === 'error' && /Line 3/.test(a.message)],
-  cancel: ['cancel stops the import', (a) => a.type === 'cancelled'],
+  cancel: ['cancel stops the import', (a) => a.type === 'canceled'],
 };
 const LABEL = {
   imported: 'import finishes', rows: 'row count', columns: 'column names and types', all: 'every cell read back (whole table exported)',
@@ -259,7 +259,7 @@ for (const [k, [name, want, exact]] of Object.entries(SMALL)) {
   const why = !right ? 'rebuild gives the wrong answer: ' + JSON.stringify(r).slice(0, 200) + (same ? ' (so does the current engine)' : '') : !same ? 'right, but differs from the current engine' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : '';
   out.push({ name, ok: right && (same || !!exact), why: right && !same && exact ? 'right; the current engine differs' + firstDiff(JSON.stringify(l), JSON.stringify(r)) : why });
 }
-/* Dec 23: an imported table is kept by itself while the page is quiet (no step, no Save). With browser storage it must open, cell for cell, in a page started afterwards; without it (some WebKitGTK builds) it is kept
+/* Dec 23: an imported table is kept by itself while the page is quiet (no step, no Save). With browser storage it must open, cell for cell, in a page started afterward; without it (some WebKitGTK builds) it is kept
    in the tab and must open after another import. And a second file opened then must not take much longer than the first. Uses the raw worker: a call of any kind would count as a step. */
 async function kept() {
   const big = (tag, n) => { const L = ['id,label,amount,day\n']; for (let i = 0; i < n; i++) L.push(`${i},${tag} ${i % 900},${(i * 37 % 9000) / 100},2026-${String(1 + i % 12).padStart(2, '0')}-${String(1 + i % 28).padStart(2, '0')}\n`); return new File(L, tag + '.csv', { type: 'text/csv' }); };
@@ -271,12 +271,12 @@ async function kept() {
   t = performance.now(); while (!A.stored && performance.now() - t < 25000) await new Promise((r) => setTimeout(r, 100)); const took = Math.round(performance.now() - t), st = A.stored;
   if (!st) { A.end(); return [[false, 'not kept after 25 quiet seconds'], [false, 'not tried: the first table was never kept']]; }
   let t2 = 0, i2 = null, B = A; const second = async () => { t = performance.now(); i2 = await A.call({ type: 'import', file: f2, delimiter: ',', live: true }); t2 = performance.now() - t; };
-  await second(); if (st.where !== 'tab') { A.end(); B = start(); const l = await B.call({ type: 'list' }); if (!(l.datasets || []).some((d) => d.name === st.name)) { B.end(); return [[false, 'not in the list of a page started afterwards'], [i2.type === 'done' && t2 <= 2 * t1 + 500, '']]; } }
+  await second(); if (st.where !== 'tab') { A.end(); B = start(); const l = await B.call({ type: 'list' }); if (!(l.datasets || []).some((d) => d.name === st.name)) { B.end(); return [[false, 'not in the list of a page started afterward'], [i2.type === 'done' && t2 <= 2 * t1 + 500, '']]; } }
   const o = await B.call({ type: 'open', name: st.name }); await B.call({ type: 'query', filters: {}, sort: null }); const got = norm(await text(await B.call({ type: 'export', delim: ',', bom: false }))); if (st.where !== 'tab') await B.call({ type: 'delete', name: st.name }); B.end();
   const ok = i1.type === 'done' && o.type === 'opened' && got === norm(want), fast = i2.type === 'done' && t2 <= 2 * t1 + 500;
   return [[ok, ok ? '' : o.type + ' ' + (o.message || '') + firstDiff(want, got)], [fast, fast ? '' : `second file ${Math.round(t2)} ms, first ${Math.round(t1)} ms`], took, st.where];
 }
-/* Dec 23: a kept table opened in a page started afterwards (what a reload does) sorts and saves right. Long decimals are kept as exact text and were sorted as text (-0.003 before -90), and a sorted Save with date-times
+/* Dec 23: a kept table opened in a page started afterward (what a reload does) sorts and saves right. Long decimals are kept as exact text and were sorted as text (-0.003 before -90), and a sorted Save with date-times
    before 1970 failed. Where the browser keeps nothing between pages, the saved file is picked instead. The true cells are made here. */
 async function reloaded() {
   const N = 20000, rows = [], p2 = (x) => String(x).padStart(2, '0'), norm = (t) => t.replace(/\r\n/g, '\n').trim(), head = 'seq,lat,at', out = [];
@@ -370,7 +370,7 @@ async function longFilters() {
 }
 for (const [name, ok, why] of await again()) out.push({ name, ok, why });
 const K = await kept(); console.log('kept after ' + K[2] + ' ms, ' + K[3]);
-out.push({ name: 'an imported table is kept without a Save, and opens with every cell afterwards', ok: K[0][0], why: K[0][1] }, { name: 'a second file opens about as quickly as the first', ok: K[1][0], why: K[1][1] });
+out.push({ name: 'an imported table is kept without a Save, and opens with every cell afterward', ok: K[0][0], why: K[0][1] }, { name: 'a second file opens about as quickly as the first', ok: K[1][0], why: K[1][1] });
 // Dec 24: a table hidden and shown again, and a kept table opened again, give what they gave before: filters on mostly empty numbers, last zeros, groups by spelling, the filter in use.
 async function again() {
   const N = 12000, rows = [['id', 'amt', 'e', 'w']]; for (let i = 0; i < N; i++) { const v = ((i * 37) % 900 - 300) / 10; rows.push([String(i), i % 3 ? v.toFixed(1) : i % 2 ? v.toFixed(2) : v.toFixed(4), i % 10 ? '' : String(i / 10 % 500), String(i % 7)]); }

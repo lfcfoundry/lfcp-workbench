@@ -11,7 +11,7 @@
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.24.1946</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.24.2036</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
@@ -50,6 +50,8 @@
     <div id="why" hidden></div>
     <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p>
+    <button id="picgo" aria-expanded="false">See the whole table as one picture</button>
+    <div id="pic" hidden></div>
     <div id="lookbox" hidden><button id="lookgo">Rows worth a look</button> <span id="lookmsg" role="status"></span><div id="look" hidden></div></div>
     <div id="tools">
       <div><b>Add column</b> <label>from <select id="dsrc"></select></label> <label>work out <select id="dfn"></select></label> <label>named <input id="dname" size="10" placeholder="hour"></label> <button id="dgo">Add column</button></div>

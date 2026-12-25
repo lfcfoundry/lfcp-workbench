@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1946 */
+/* build 2026.12.24.2036 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -70,14 +70,20 @@ function portWorker(p) {
   return w;
 }
 function mkWorker() {
-  try { return new Worker(self.location.href); } catch (e) { if (!POOL.length) throw e; return portWorker(POOL.shift()); }
+  try { return calmStop(new Worker(self.location.href)); } catch (e) { if (!POOL.length) throw e; return portWorker(POOL.shift()); }
+}
+// Firefox 158: when helpers are stopped the moment they finish, a helper started around then sometimes never starts, with no error, and the import or Save waits for it forever (stress page: 9 of 9 runs stuck; 0 of 9 when stopped 0.4 s later). So there a stop takes effect at once for this thread, and the browser is asked 0.4 s later.
+function calmStop(w) {
+  if (!/Firefox\//.test((self.navigator && navigator.userAgent) || '')) return w;
+  let stopped = false; w.terminate = () => { if (stopped) return; stopped = true; w.onmessage = null; w.onerror = null; w.postMessage = () => {}; setTimeout(() => Worker.prototype.terminate.call(w), 400); };
+  return w;
 }
 if (self.origin === 'null' && /^blob:/.test(self.location.href)) { let blocked = false; try { new Worker(self.location.href).terminate(); } catch { blocked = true; } if (blocked) { poolP = new Promise((r) => { poolOk = r; setTimeout(r, 3000); }); toPage({ type: 'helperPool', n: 8 }); } }   // opaque origin (a page opened from a file): ask the page for helpers
 self.addEventListener('message', (e) => {   // a helper made by the page: talk to the importing worker over the port
   const m = e.data; if (!m || m.type !== 'attachPort') return;
   const port = m.port; self.postMessage = (x, t) => port.postMessage(x, t || []); port.onmessage = (ev) => self.onmessage(ev);
 });
-const stop = (job) => { if (job.cancelled) { const e = new Error('Import cancelled.'); e.cancelled = true; throw e; } };
+const stop = (job) => { if (job.canceled) { const e = new Error('Import canceled.'); e.canceled = true; throw e; } };
 
 let dateGate = null;   // set while the date columns of a live import are made
 let dateWait = null;   // the date columns of a live import still being made, each with its own promise: an op waits only for the date columns it reads (an open or a summary does not wait)
@@ -87,11 +93,29 @@ let dateHurry = false;   // an op waits for a date column: the column being made
 // Maps keyed by names from the user's file have no prototype: a column called "constructor", "toString" or "__proto__" is an ordinary entry.
 const byName = () => Object.create(null);
 delete Object.prototype.__proto__;   // in this worker "__proto__" is then an ordinary name in plain objects too (lfc-pack's row objects)
+// A Save reads the open view over many turns, so a step that changes the view waits for it (and a Save waits for a step still running).
+let saving = 0, moving = null; const held = [];
+const CHANGES = new Set(['query', 'derive', 'open', 'import', 'delete', 'picture']), READS = new Set(['export', 'groupby', 'exportSummary', 'exportLfcp']);
+const move = (p) => { const r = Promise.resolve(p).catch(() => {}); moving = moving ? Promise.all([moving, r]) : r; };
+async function saveTurn(m) {
+  saving++;
+  try { await moving; const w = dateGate && view && dateNeeds(m); if (w) { m.__d = performance.now(); await w; m.__d2 = performance.now(); } await exportLfcp(m); }
+  finally { release(); }
+}
+// Export (CSV) reads the open view over many turns too: it waits for a filter or sort still running, and later changes wait for it.
+const release = () => { if (!--saving) while (held.length && !saving) self.onmessage({ data: held.shift() }); };
+async function exportTurn(m) {
+  saving++;
+  try { await moving; await exportView(m); }
+  finally { release(); }
+}
 self.onmessage = async (e) => {
   if (e.data && e.data.type === 'ping') return send('pong', e.data.id, {});   // the page asks while a Save runs: a frozen engine does not answer
   const m = e.data || {}; if (m.filters) m.filters = Object.assign(byName(), m.filters); if (m.type !== 'list' && !m.dry) msgEpoch++; if (m.type === 'exportLfcp' && !m.__a) m.__a = performance.now();   // Save's own split (tester raw lines): when the message came in
   await storageReady; if (poolP && m.type === 'import') await poolP;
-  if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.cancelled = true; if (j.abort) j.abort(); } }
+  if (saving && !m.dry && (CHANGES.has(m.type) || (held.length && READS.has(m.type)))) { held.push(m); return; }
+  if (m.type === 'cancel' && held.some((h) => h.id === m.id)) { held.splice(held.findIndex((h) => h.id === m.id), 1); send('canceled', m.id, {}); }
+  else if (m.type === 'cancel') { const j = jobs.get(m.id); if (j) { j.canceled = true; if (j.abort) j.abort(); } }
   else if (m.type === 'ports') { m.ids.forEach((id, i) => POOL.push({ id, port: m.ports[i] })); if (poolOk) poolOk(); }
   else if (m.type === 'attachPort') { /* handled above */ }
   else if (m.type === 'parseJob') parseJob(m);
@@ -114,14 +138,16 @@ self.onmessage = async (e) => {
   else if (m.type === 'verify') verify(m);
   else if (m.type === 'gen') genBig(m);
   else if (m.type === 'genclean') store.remove('scratch-big.csv').then(() => send('cleaned', m.id, {}));
-  else if (dateGate && (m.type === 'query' || m.type === 'find' || m.type === 'derive' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
-  else if (view && view.preview && (m.type === 'query' || m.type === 'find' || m.type === 'derive' || m.type === 'groupby' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
-  else if (m.type === 'open') openView(m);
-  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; }); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
+  else if (m.type === 'exportLfcp' && !m.dry && !(view && view.preview)) saveTurn(m);
+  else if (dateGate && (m.type === 'query' || m.type === 'find' || m.type === 'derive' || m.type === 'picture' || m.type === 'export' || m.type === 'exportLfcp') && dateNeeds(m)) { m.__d = performance.now(); dateNeeds(m).then(() => { m.__d2 = performance.now(); self.onmessage({ data: m }); }); }
+  else if (view && view.preview && (m.type === 'query' || m.type === 'find' || m.type === 'derive' || m.type === 'groupby' || m.type === 'picture' || m.type === 'export' || m.type === 'exportLfcp')) send('error', m.id, { message: 'The file is still being read; sorting and filtering start when the rows are all in.' });
+  else if (m.type === 'open') move(openView(m));
+  else if (m.type === 'query') { const v = view, c0 = v && v.cgen; move(queryView(m).finally(() => { if (v && v.cgen !== c0) v.cgen++; })); }   // a query that changed the rows counts again when it ends, so a Save made ahead while it ran is not kept
   else if (m.type === 'find') findView(m);
   else if (m.type === 'page') pageView(m);
-  else if (m.type === 'export') exportView(m);
-  else if (m.type === 'derive') deriveColumn(m);
+  else if (m.type === 'export') exportTurn(m);
+  else if (m.type === 'derive') move(deriveColumn(m));
+  else if (m.type === 'picture') pictureView(m);
   else if (m.type === 'groupby') groupView(m);
   else if (m.type === 'exportSummary') exportSummary(m);
   else if (m.type === 'exportLfcp') exportLfcp(m);
@@ -807,7 +833,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
     }
     return new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); h.postMessage(Object.assign({ type: 'seg', rid: id }, msg), tr); });
   };
-  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import cancelled.'), { cancelled: true })); };
+  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import canceled.'), { canceled: true })); };
   const t0 = performance.now();
   try {
     let hdr; try { hdr = pre ? await pre.hdr : await rpc(helpers[0], { file, delimiter, headerOnly: true, e: 0 }); } catch { closeAll(); return null; }
@@ -826,7 +852,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
       while (!quit && nextD < total) {
         if (nextD >= nextP + SEG_WINDOW + nh - 2) { await wait(); continue; }
         const k = nextD++, s = hdrEnd + k * SEGB, e = Math.min(file.size, s + SEGB);
-        done.set(k, await rpc(h, { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), cancelled: !!(err && err.cancelled) })));
+        done.set(k, await rpc(h, { collect: !!(col && col.demote), tsChunks: !!col && tsHelp, file, delimiter, headers, plan, dict, cols, survey, plainTidy: !!t.plainTidy, noQuote: NOQ, noSample: k > 0 && noSample, seed: k > 0 && noSample ? t.seed : null, dup: !!(col && col.dup), first: k === 0, hdrEnd, s, e }).catch((err) => ({ error: String(err && err.message || err), canceled: !!(err && err.canceled) })));
         signal();
       }
     };
@@ -860,7 +886,7 @@ async function runSegmented(file, delimiter, job, packBytes, progress, t, SEGB, 
     }
     t.parseMs = performance.now() - t0; t.readMs = 0;
     return { headers, types: agg.map((x) => ({ type: x.type, nullable: x.nullable })), rows, sample, pieces: total };
-  } finally { const nHand = typeof t.wantHand === 'function' ? t.wantHand() : t.wantHand || 0; if (nHand && !job.cancelled && !redoH) { for (const h of helpers.splice(0, nHand)) { h.onmessage = null; h.postMessage({ type: 'dropParse' }); (t.hand ||= []).push(h); } } closeAll(); }
+  } finally { const nHand = typeof t.wantHand === 'function' ? t.wantHand() : t.wantHand || 0; if (nHand && !job.canceled && !redoH) { for (const h of helpers.splice(0, nHand)) { h.onmessage = null; h.postMessage({ type: 'dropParse' }); (t.hand ||= []).push(h); } } closeAll(); }
 }
 
 // Which columns are stored as numbers: those whose first 2,000 rows (from the first MB) are all plain whole numbers or empty, with at least one number.
@@ -2307,7 +2333,7 @@ async function keepBlankRows(file, delim) {
 async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if (m.sortHelper != null) sortHelperOn = !!m.sortHelper; tsHelp = m.tsChunks != null ? !!m.tsChunks : ((self.navigator && navigator.hardwareConcurrency) || 4) >= 8; if (m.forceShared) sharedForce = true; if (m.noSaveHelpers) sharedOff = true; dictWide = m.dictWide != null ? !!m.dictWide : !isChromium;   // Chromium off (owner laptop Chrome 158, stamp 1600: ids-on legs Save 0.35 vs 0.25 s, first summarize only 0.10 -> 0.08 s); Firefox and WebKit on (Firefox first summarize 0.19 -> 0.07 s)   // on by default (owner card 11.28 3:01 PM: e-commerce total -10% on the laptop; the Save step only overlaps the stored copy, same work)   // test pages: text columns with up to 35% distinct values in the sample kept as dictionary ids (the tester's on/off row; off by default until the owner's laptop run)
     // test pages: the parallel Save path forced on below 8 threads, or off (the tester's on/off row)
 
-  const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
+  const early = { canceled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
   try {
     for (let hop = 0; hop < 2 && m.file; hop++) {   // a .zip or .gz is unpacked first (a .gz inside a .zip too); an unpack error is reported, not imported as text
       if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') + (x.blanks ? ' ' + x.blanks.toLocaleString('en-US') + (x.blanks === 1 ? ' blank row between the rows was kept.' : ' blank rows between the rows were kept.') : '') + (x.blankNote || '') }); }
@@ -2416,7 +2442,7 @@ async function surveyMixed(m, demote) {
   if (delimiter === 'auto') delimiter = core.detectDelimiter(new TextDecoder().decode(new Uint8Array(await file.slice(0, 65536).arrayBuffer())));
   let plan = await samplePlan(file, delimiter); if (!plan) return []; const plainT = !!samplePlan.plainTidy;
   plan = plan.map((x, c) => (demote.has(c) ? false : x)); if (!plan.some(Boolean)) return [];
-  const t = { plainTidy: plainT }, job = jobs.get(m.id) || { cancelled: false }, none = async () => {};
+  const t = { plainTidy: plainT }, job = jobs.get(m.id) || { canceled: false }, none = async () => {};
   const res = await runSegmented(file, delimiter, job, none, () => {}, t, m.segBytes || SEG_BYTES, plan, { begin: none, push: none, dup: false }, samplePlan.dict || null, m.parseHelpers, true);
   return res && t.mixedCols ? [...t.mixedCols] : [];
 }
@@ -2614,7 +2640,7 @@ async function spaceNoQuote(file) {
 }
 async function importOnce(m) {
   let restart = false;
-  const prev = jobs.get(m.id), job = { cancelled: !!(prev && prev.pre && prev.cancelled) }; jobs.set(m.id, job);
+  const prev = jobs.get(m.id), job = { canceled: !!(prev && prev.pre && prev.canceled) }; jobs.set(m.id, job);
   let name = null, writable = null, closed = false, helper = null;
   const t0 = performance.now(), t = { readMs: 0, parseMs: 0, packMs: 0, writeMs: 0 };
   try {
@@ -2658,7 +2684,7 @@ async function importOnce(m) {
         give: (list) => { lendTo = null; for (const w of list) { w.onmessage = onPacked(w); idle.push(w); } pump(); },
       };
       morePack = (k) => { try { for (let i = 0; i < k; i++) { const w = t.hand && t.hand.length ? t.hand.shift() : mkWorker(); w.onmessage = onPacked(w); w.onerror = (e) => { failed = new Error('Pack worker failed: ' + (e && e.message || 'unknown')); pump(); }; ws.push(w); idle.push(w); } pump(); } catch { /* the workers we have keep going */ } };   // parsing is done: its cores join the packing
-      job.abort = () => { failed = Object.assign(new Error('Import cancelled.'), { cancelled: true }); pump(); };
+      job.abort = () => { failed = Object.assign(new Error('Import canceled.'), { canceled: true }); pump(); };
       const send1 = async (msg, tr) => {
         while (!idle.length && !failed) await new Promise((r) => { wake = r; });
         if (failed) throw failed;
@@ -2681,7 +2707,7 @@ async function importOnce(m) {
         colFlush = async () => { if (cq.length) await sendCols(); while (pumping) await pumping; if (pumpErr) throw pumpErr; };
         // Early view: the grid opens on the first parsed chunks and the row count grows while the file is still being read (a preview: no sort or filter until the end).
         const pvStarts = [0], pvDec = new TextDecoder(); let pvSent = 0, pvKind = null, pvOn = liveChunks !== null && m.preview !== false;
-        // Early chart (draft): the first column with 2 to 12 different words is counted from the chunks read so far, at most every 250 ms, each chunk once. The page draws it grey and marks it DRAFT; the final counts come from the group-by when the file is read.
+        // Early chart (draft): the first column with 2 to 12 different words is counted from the chunks read so far, at most every 250 ms, each chunk once. The page draws it gray and marks it DRAFT; the final counts come from the group-by when the file is read.
         let ecK = m.noEarlyChart ? -1 : -2, ecDone = 0, ecRows = 0, ecSent = 0; const ecMap = new Map();
         const ecTick = (now) => {
           if (ecK === -1 || now - ecSent < 250) return;
@@ -2772,7 +2798,7 @@ async function importOnce(m) {
         if (m.parquet) { res = await parseParquet(file, job, (bytes, rows) => send('progress', m.id, { bytes, total: file.size, rows }), t, write, packer, col, (p) => { plan = p; }, m.exact, m.forceColumns, m.forcePool, m.poolK); if (res.plan) plan = res.plan; } else if (m.ndjson) { res = await parseNdjson(file, () => stop(job), packBytes, (bytes, rows) => send('progress', m.id, { bytes, total: file.size, rows }), t); } else if (res) { /* parsed in pieces */ } else if (helper) {   // parse on the helper, pack and write here: both run at once
       res = await new Promise((resolve, reject) => {
         let chain = Promise.resolve();
-        job.abort = () => reject(Object.assign(new Error('Import cancelled.'), { cancelled: true }));
+        job.abort = () => reject(Object.assign(new Error('Import canceled.'), { canceled: true }));
         helper.onerror = (e) => reject(new Error('The import helper failed: ' + (e && e.message || 'unknown error')));
         helper.onmessage = (e) => {
           const d = e.data || {};
@@ -2827,7 +2853,7 @@ async function importOnce(m) {
     else if (!m.reencoded && !m.ndjson && /TextDecoder/.test(String(err && err.message)) && /not valid|decoding failed/i.test(String(err && err.message))) restart = { enc: true };   // a Windows-1252 byte past the sampled start: read the file again as Windows-1252 (valid UTF-8 files never pay for a whole-file check)
     else if (m.normalized && m.fastNorm && !m.strict && NORMALIZE_ERR.test(String(err && err.message || ''))) restart = 'normalize2';   // the quick tidy missed a later irregular row: tidy the original the thorough way
     else if (!m.normalized && !m.strict && !m.ndjson && NORMALIZE_ERR.test(String(err && err.message || ''))) { restart = 'normalize'; m.firstError = String(err.message); m.firstLine = err.line || null; }
-    else send(err && err.cancelled ? 'cancelled' : 'error', m.id, { message: plain(err), line: err && err.line || null });
+    else send(err && err.canceled ? 'canceled' : 'error', m.id, { message: plain(err), line: err && err.line || null });
   } finally { if (helper) helper.terminate(); if (typeof packWorkersToStop !== 'undefined') packWorkersToStop.forEach((w) => { if (!(self.__keep && self.__keep.includes(w))) w.terminate(); }); jobs.delete(m.id); }
   return restart ? (restart === true ? 'mixed' : restart) : null;
 }
@@ -3154,7 +3180,7 @@ async function startLive(id, name, headers, plan, chunks, rows, colsMeta) {
     // a dictionary column's ids and distinct values across all kept chunks (the same shape mergeDicts makes from the packed blocks), made once per column: group by counts by id with no text decoded
     // a text column that is not kept as dictionary ids (StockCode, PULocationID read as text): ids made straight from the kept bytes, one hash per row and one decode per distinct value,
     // so the first group by needs no string per row (e-commerce first summarize: the key column's 541,909 strings were most of its time). Same groups as the strings: equal bytes share an id,
-    // and distinct bytes that decode to the same text (malformed UTF-8) are merged afterwards
+    // and distinct bytes that decode to the same text (malformed UTF-8) are merged afterward
     textIds(nm) {
       const kd = (this._kd ||= new Map()), ck = '\u0001' + nm; if (kd.has(ck)) return kd.get(ck);
       const k = headers.indexOf(nm); if (k < 0 || kindOf[k] || !chunks.length) { kd.set(ck, null); return null; }
@@ -3574,6 +3600,50 @@ async function exportView(m) {
   } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); } finally { opBusy--; }
 }
 
+// Whole-table picture (src/picture/): every row now shown, in the order shown, squeezed into at most 240 slices per column. Runs only when the page asks for it.
+// Column by column with a turn for other messages in between; a newer picture, query or table ends it (the page then asks again).
+const PICTURE_COLS = 40, PICTURE_TALL = 5000000;   // wide tables: the first 40 columns; past 5M rows: the sorted column and 7 more, and only text already held (memory)
+let picMod = null, picSeq = 0;
+async function pictureCol(v, c) {   // one column in the form squeeze.mjs reads, from what the view holds; null when it is left out
+  const n = v.total, isNum = c.type === 'integer' || c.type === 'number';
+  const make = (from) => { const a = new Float64Array(n), k = c.decimals ? 10 ** c.decimals : 1; for (let i = 0; i < n; i++) { const x = from[i]; a[i] = x == null || x === '' ? NaN : typeof x === 'number' ? x / k : +x; } return a; };
+  if (!v.flat) { v.rows ||= await v.R.rows({ from: 0, count: n }); const a = new Array(n); for (let i = 0; i < n; i++) { const x = v.rows[i][c.name]; a[i] = x == null ? '' : isNum || typeof x === 'string' ? x : typeof x === 'object' ? JSON.stringify(x) : String(x); } return isNum ? { num: make(a) } : { text: a }; }
+  if (c.type === 'date') {
+    const ts = await dateKeys(c.name);
+    if (ts && ts.length === n) {   // seconds from the import, else the file's milliseconds (or finer): the unit is read off one cell's text
+      if (ts.fmt) return { num: ts, scale: 0.001 };
+      let i = 0; while (i < n && !(ts[i] === ts[i] && Math.abs(ts[i]) > 1e6)) i++; if (i === n) return { num: ts };
+      const one = (await rowsAt(new Uint32Array([i]), 0, 1))[0][c.name], ms = Date.parse(String(one).replace(' ', 'T')), q = ts[i] / ms; if (ms) return { num: ts, scale: q > 500 ? 1000 : q < 0.01 ? 0.001 : 1 };
+    }
+  }
+  if (!isNum) { const d = (v.dictCols && v.dictCols[c.name]) || (v.live && !c.derived && v.live.dictOf ? v.live.dictOf(c.name) : null); if (d && d.ids.length === n && c.type !== 'date') return { ids: d.ids, dict: d.dict }; if (n > PICTURE_TALL && c.type === 'string' && !v.cols.has(c.name)) return null; }
+  if (!v.cols.has(c.name) && !/AppleWebKit(?!.*Chrome)/.test(self.navigator.userAgent || '')) await warmSome([c.name]);
+  if (view !== v) return null;
+  const a = (await loadColumns([c.name], false))[c.name]; if (!a) return null;
+  if (isNum) { if (ArrayBuffer.isView(a)) return { num: a, scale: c.decimals ? 10 ** c.decimals : 1 }; const nc = (v.picNums ||= new Map()); let f = nc.get(c.name); if (!f) nc.set(c.name, f = make(a)); return { num: f }; }   // a number column with a text cell in it, or kept as text by the import
+  if (c.type === 'date') { const dc = (v.picDates ||= new Map()); let f = dc.get(c.name); if (!f) { f = new Float64Array(n); const seen = new Map(); for (let i = 0; i < n; i++) { const x = a[i]; if (x == null || x === '') { f[i] = NaN; continue; } let t = seen.get(x); if (t === undefined) { const s = String(x).replace(' ', 'T'); t = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) || s.length < 11 ? s : s + 'Z'); if (seen.size < 100000) seen.set(x, t); } f[i] = t; } dc.set(c.name, f); } return { num: f }; }
+  return ArrayBuffer.isView(a) ? { num: a } : { text: a };
+}
+async function pictureView(m) {
+  const seq = ++picSeq, v = view; if (!v) return send('error', m.id, { message: 'No dataset is open.' });
+  try {
+    if (v.total > MAX_COLUMN_ROWS || (!v.flat && v.total > MAX_DECODE_ROWS)) throw new Error('The picture works up to ' + (v.flat ? MAX_COLUMN_ROWS : MAX_DECODE_ROWS).toLocaleString() + ' rows for now.');
+    picMod ||= MODS() || await import('../src/picture/squeeze.mjs'); colMod ||= MODS() || await import('../src/query/columnar.mjs');
+    const t0 = performance.now(); let busy = 0, worst = 0; await ensureFullA(); if (view !== v || seq !== picSeq) return send('pictured', m.id, { stale: true });
+    const order = v.filtered ? v.indices : null, n = order ? order.length : v.total, sc = m.sort && v.columns.find((c) => c.name === m.sort.col);
+    if (!n) return send('pictured', m.id, { rows: 0, total: v.total, bins: 0, cols: [], left: 0 });
+    const many = v.total > PICTURE_TALL ? 8 : PICTURE_COLS, pick = [...(sc ? [sc] : []), ...v.columns.filter((c) => c !== sc)].slice(0, many), cols = [];
+    let plan = null, marks = null;
+    for (const c of sc ? pick : [null, ...pick]) {
+      const s = c && await pictureCol(v, c); if (view !== v || seq !== picSeq || (v.filtered ? v.indices : null) !== order) return send('pictured', m.id, { stale: true });
+      const t1 = performance.now(); if (!plan) { plan = picMod.planSlices(n, order, c && s); if (s && !s.num) marks = picMod.sortedMarks(s, plan); } if (!c) continue;
+      const r = s ? picMod.squeezeColumn(s, plan) : { kind: 'skipped' }; cols.push(Object.assign({ name: c.name, type: c.type, at: v.columns.indexOf(c) }, r)); const d = performance.now() - t1; busy += d; if (d > worst) worst = d;
+      await yieldNow();
+    }
+    send('pictured', m.id, { rows: n, total: v.total, bins: plan.m, cut: plan.cut, cols, marks, left: v.columns.length - pick.length, ms: Math.round(performance.now() - t0), squeezeMs: Math.round(busy), worstMs: Math.round(worst) });
+  } catch (err) { send('error', m.id, { message: String(err && err.message || err) }); }
+}
+
 // Big-file check support: builds a deterministic CSV of about m.mb megabytes, on disk (OPFS) when available.
 async function genBig(m) {
   try {
@@ -3614,12 +3684,13 @@ function mergeDicts(blocks, rows) {
 const ASCII1 = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
 // first code unit and length in UTF-16 units of the text at b[s..e), the same answers as String charAt(0) and length on the decoded text (valid UTF-8: a 4-byte character counts 2 units)
 const CP1 = new Map();
+const firstChar = (t) => (t ? String.fromCodePoint(t.codePointAt(0)) : '');   // a whole character: an emoji is two units long
 function firstUnit(b, s, e, dec) {
   if (s >= e) return ''; const c = b[s]; if (c < 128) return ASCII1[c];
   let cp = -1;   // well-formed 2 and 3 byte sequences are decoded by hand (a decoder call per row costs about 100 ns); anything else (4 byte, damaged) goes to the decoder
   if (c >= 0xC2 && c < 0xE0) { if (s + 1 < e && (b[s + 1] & 0xC0) === 0x80) cp = ((c & 31) << 6) | (b[s + 1] & 63); }
   else if (c >= 0xE0 && c < 0xF0) { if (s + 2 < e && (b[s + 1] & 0xC0) === 0x80 && (b[s + 2] & 0xC0) === 0x80) { cp = ((c & 15) << 12) | ((b[s + 1] & 63) << 6) | (b[s + 2] & 63); if (cp < 0x800 || (cp >= 0xD800 && cp < 0xE000)) cp = -1; } }
-  if (cp < 0) return dec.decode(b.subarray(s, Math.min(e, s + 4))).charAt(0);
+  if (cp < 0) return firstChar(dec.decode(b.subarray(s, Math.min(e, s + 4))));
   let r = CP1.get(cp); if (r === undefined) { r = String.fromCharCode(cp); CP1.set(cp, r); } return r;
 }
 function unitLength(b, s, e) { let n = 0; for (let i = s; i < e; i++) { const c = b[i]; if ((c & 0xC0) !== 0x80) n += c >= 0xF0 ? 2 : 1; } return n; }
@@ -3630,7 +3701,7 @@ async function deriveFromBytes(fn, name, total) {
     if (view !== v) throw new Error('The data changed.');
     const x = e.cols[name], n = e.n;
     if (x == null) { for (let i = 0; i < n; i++) out[at + i] = num ? NaN : ''; }
-    else if (Array.isArray(x)) { for (let i = 0; i < n; i++) { const t = x[i]; out[at + i] = typeof t === 'string' ? (num ? t.length : t.charAt(0)) : (num ? NaN : ''); } }
+    else if (Array.isArray(x)) { for (let i = 0; i < n; i++) { const t = x[i]; out[at + i] = typeof t === 'string' ? (num ? t.length : firstChar(t)) : (num ? NaN : ''); } }
     else if (x.kind === 'dict') { const lb = x.labels, nl = lb.start.length, lab = num ? new Float64Array(nl) : new Array(nl); for (let q = 0; q < nl; q++) lab[q] = one(lb.bytes, lb.start[q], lb.end[q]); const ids = x.ids; for (let i = 0; i < n; i++) out[at + i] = lab[ids[i]]; }
     else { const b = x.bytes, st = x.start, en = x.end; for (let i = 0; i < n; i++) out[at + i] = one(b, st[i], en[i]); }
     at += n; if (++k % 8 === 0) await yieldNow();
@@ -3881,11 +3952,12 @@ async function exportLfcp(m) {
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS || (isChromium && view.live) ? 2 : 13) ? self.__keep : null;
-    const SP = self.__spare, parOK = !/Firefox\//.test(self.navigator.userAgent) && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
+    const ffFew = isFirefox && Math.ceil(count / BATCH) < 32;   // Firefox, up to about 500,000 rows: helpers save no faster (first Save level, second Save 50 ms slower at 200,000 and 400,000 rows), so this thread packs; above that they win (700,000 rows: 2.0 to 1.5 s, second Save 1.04 to 0.48 s)
+    const SP = self.__spare, parOK = !ffFew && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
-    let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || isFirefox || !(kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
-    lent = null; if (!parOK && !npool && !isFirefox && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
-    if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(new Worker(self.location.href)); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
+    let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || ffFew || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
+    lent = null; if (!parOK && !npool && !ffFew && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
+    if (npool > 1 && kept) { clearTimeout(self.__keepT); self.__keepBusy = true; pool = kept; } else if (npool > 1) { try { pool = []; for (let i = 0; i < npool; i++) pool.push(mkWorker()); } catch { if (pool) pool.forEach((w) => w.terminate()); pool = null; } }
     const results = new Map(); let nextW = 0, emit = 0, pending = 0, wake = null, failed = null;
     const drain = async () => { while (results.has(emit)) { const r = results.get(emit); results.delete(emit); emit++; await write(packer2.pushPacked(r)); } };
     const hpT = new Map();   // per-helper Save timing for the raw line (blocks answered, first and last answer, ms from the Save's own clock)
@@ -4554,7 +4626,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   const spare = kBase > 1 ? Math.min(hw - 1 - nw, nw * (kBase - 1)) : 0;
   const dispatch = () => { while (partQ.length && (idle.length || ph.length < spare)) { let h = idle.shift(); if (!h) { try { h = mkWorker(); } catch { return; } h.onmessage = (e) => { const d = e.data || {}; if (d.type !== 'pqpartdone') return; if (d.error) failAll(new Error(d.error)); else { (partsIn.get(d.grp) || partsIn.set(d.grp, new Map()).get(d.grp)).set(d.p, d); idle.push(h); dispatch(); } signal(); }; h.onerror = (e) => { failAll(new Error('A Parquet helper failed: ' + (e && e.message || 'unknown error'))); signal(); }; ph.push(h); } const q = partQ.shift(), trf = []; for (const nm in q.named) { const c = q.named[nm]; if (c instanceof Float64Array) trf.push(c.buffer); else if (c.kind === 'ts') trf.push(c.values.buffer); else if (c.kind === 'dict') trf.push(c.ids.buffer); else trf.push(c.bytes.buffer, c.start.buffer, c.end.buffer); } h.postMessage({ type: 'pqPackPart', grp: q.grp, p: q.p, rows: q.rows, named: q.named, o: q.o }, trf); } };
   for (const h of helpers) { h.onmessage = (e) => { const d = e.data || {}; if (d.type === 'pqPart') { partQ.push(d); dispatch(); return; } if (d.type === 'pqdone') { const p = pending.get(d.rid); if (p) { pending.delete(d.rid); if (d.error) p.rej(Object.assign(new Error(d.error), { pqExact: d.exactCol })); else p.res(d); } } }; h.onerror = (e) => failAll(new Error('A Parquet helper failed: ' + (e && e.message || 'unknown error'))); }
-  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import cancelled.'), { cancelled: true })); };
+  job.abort = () => { closeAll(); failAll(Object.assign(new Error('Import canceled.'), { canceled: true })); };
   const rpc = (h, msg, trf) => new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); h.postMessage(Object.assign({ type: 'pqGroup', rid: id }, msg), trf || []); });
   const rpcCol = (h, msg) => new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); h.postMessage(Object.assign({ type: 'pqCol', rid: id }, msg)); });
   let rows = 0, sample = [], next = 0, nextW = 0; const done = new Map(), waiters = new Set(); const signal = () => { for (const w of [...waiters]) { waiters.delete(w); w(); } }, wait = () => new Promise((r) => waiters.add(r));

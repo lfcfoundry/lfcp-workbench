@@ -211,7 +211,7 @@ function lfcCols(b, cols, want) {
    makes the same plan without asking the others. */
 let LZPRE = null; let LZR = null, LZC = null, LZdrop = null, lzPlanRes = null, lzPlanEarly = null;
 let opT0 = 0;   /* when the running step began (runOp) */
-let JOB = false, HALT = false; const WSTOP = () => (JOB || HALT) && !/nowstop/.test(location.hash);   /* HALT: a user step came in while this spare practised (#nohalt = keep practising) */
+let JOB = false, HALT = false; const WSTOP = () => (JOB || HALT) && !/nowstop/.test(location.hash);   /* HALT: a user step came in while this spare practiced (#nohalt = keep practicing) */
 async function warmRead(blocks) {   /* a spare owner runs the saved-file read a few times on small made-up blocks, so the first real open does not pay for first-run code (Chromium taxi block 0: 27 ms cold, 5-10 ms warm) */
   rsWarm();   /* spares too: they take over after a reopen */
   await LfcPack.init(); const tx = (n, f) => { const parts = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let i = 0; i < n; i++) { const t = f(i); parts.push(t); st[i] = L; L += t.length; en[i] = L; } return { bytes: enc8.encode(parts.join('')), start: st, end: en }; };
@@ -237,7 +237,7 @@ function topMerge(per, dir, T) {   /* the first T of several shards' first-T lis
   const sg = dir === 'desc' ? -1 : 1, K = [], S = [], R = []; let n = 0; for (const p of per.values()) { n = p.n; for (let i = 0; i < p.K.length; i++) { K.push(p.K[i]); S.push(p.S[i]); R.push(p.R[i]); } }
   const ix = Array.from(K, (_, i) => i).sort((a, b) => { const x = K[a], y = K[b], ex = x !== x, ey = y !== y; if (ex !== ey) return ex ? 1 : -1; if (!ex && x !== y) return sg > 0 ? x - y : y - x; return S[a] - S[b] || R[a] - R[b]; }).slice(0, T);
   return { K: Float64Array.from(ix, (i) => K[i]), S: Int32Array.from(ix, (i) => S[i]), R: Int32Array.from(ix, (i) => R[i]), text: null, top: T, n }; }
-const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find', 'rules']);
+const TOPSAFE = new Set(['rows', 'mem', 'sort', 'filter', 'group', 'gjoin', 'gather', 'gatherAll', 'csv', 'csvb', 'pq', 'pqg', 'pqwarm', 'pqe', 'selR', 'packCols', 'why', 'find', 'rules', 'pic']);
 function pgCells(part, m) {   /* (Dec 17) the cells of this helper's first m.pg sorted rows, sent with the sorted list (the first page then needs no second ask); a row whose cells are not in memory yet is left out (null) and asked for as before */
   if (!m.pg || !part || !part.S || !headers) return; const k = Math.min(m.pg, part.S.length), ca = m.cols ? m.cols[0] : 0, cb = m.cols ? m.cols[1] : headers.length, out = new Array(k);
   for (let i = 0; i < k; i++) { const sh = shards.get(part.S[i]), r = part.R[i]; if (!sh || sh.cold) { out[i] = null; continue; } let ok = true;   /* a packed (cold) shard unpacks a whole column per cell read here: left to the rows ask */ if (sh.lz) for (let c = ca; c < cb && c < sh.plan.length; c++) if (sh.cols[c] === undefined) { ok = false; break; } if (!ok) { out[i] = null; continue; }
@@ -301,6 +301,7 @@ async function ensureFor(m) {   // the columns (and shards) a request reads
   if (m.op === 'gather' || m.op === 'csv' || m.op === 'csvb') return ensure([...new Set(m.S)], allCols());
   if (m.op === 'rules') return m.s === 'codes' ? ensure(all, m.cols.filter((x) => !x.skip).map((x) => x.c)) : undefined; if (m.op === 'merge') return ensure(all, allCols());   /* every column is read before the first cell changes: a block that does not fit (pqfallback) must not show up after it, when the file is read again */
   if (m.op === 'pqwarm') return; if (m.op === 'find') return ensure(all, m.cols.filter((c) => !plan[c] || findCan(c, m.q)).concat(fc(m.filters))); if (m.op === 'why') return m.s === 'enc' || m.s === 'scan' || m.s === 'grp' ? ensure(all, allCols()) : undefined;
+  if (m.op === 'pic') return m.c == null ? undefined : ensure(all, [m.c]);
   if (m.op === 'pq') return ensure(m.groups.map((g) => g.id), allCols());
   if (m.op === 'pqg') return ensure([...new Set(m.S)], allCols());
 }
@@ -320,8 +321,8 @@ let GIANTO = false; function setBudget(nOwners, giant) { GIANTO = !/nodirect/.te
 const abytes = (v) => { if (!v) return 0; if (ArrayBuffer.isView(v)) return v.byteLength; let t = 0; if (typeof v === 'object') for (const k in v) { const x = v[k]; if (ArrayBuffer.isView(x)) t += x.byteLength; } return t; };
 function lazyCol(obj, c, key, compute, sid) {
   Object.defineProperty(obj, c, { configurable: true, enumerable: true,
-    get() { const v = compute(), b = abytes(v); Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); LRU.set(key, { b, ep: opEp, sid, c, drop: () => lazyCol(obj, c, key, compute, sid) }); lruBytes += b; trimLRU(key, sid, c); return v; },
-    set(v) { Object.defineProperty(obj, c, { value: v, writable: true, configurable: true, enumerable: true }); } });
+    get() { const o = this, v = compute(), b = abytes(v); Object.defineProperty(o, c, { value: v, writable: true, configurable: true, enumerable: true }); LRU.set(key, { b, ep: opEp, sid, c, drop: () => lazyCol(o, c, key, compute, sid) }); lruBytes += b; trimLRU(key, sid, c); return v; },
+    set(v) { Object.defineProperty(this, c, { value: v, writable: true, configurable: true, enumerable: true }); } });
 }
 function trimLRU(keep, sid, c) { const tight = lruBytes > LRUMAX; for (const [k, e] of LRU) { if (lruBytes <= LRUMAX) break; if (k === keep) continue; if (e.ep === opEp && !(tight && e.sid !== sid && e.c !== c)) continue; LRU.delete(k); lruBytes -= e.b; e.drop(); } }   /* columns unpacked in this request stay, unless that passes the limit: then only the column and the shard being read now stay */
 function shBytes(sh) { if (sh.buf) return sh.buf.byteLength; let t = 0; for (let c = 0; c < sh.plan.length; c++) t += abytes(sh.cols[c]) + (sh.cols[c] && sh.cols[c].v ? 0 : 0); return t; }
@@ -474,7 +475,7 @@ function qview(sh) {   // lazy: a column that needs a copy (whole numbers with e
     else     if (p.kind === 'whole') { kind.push('num'); make = () => { if (!x.nullBits) return Float64Array.from(x.v); const v = new Float64Array(n); for (let r = 0; r < n; r++) v[r] = (x.nullBits[r >> 3] >> (r & 7)) & 1 ? NaN : x.v[r]; return v; }; }
     else if (p.kind === 'dict') { kind.push('text'); make = () => { const st = new Int32Array(n), en = new Int32Array(n), o = x.dict.off; for (let r = 0; r < n; r++) { const k = x.codes[r]; st[r] = o[k]; en[r] = o[k + 1]; } return { bytes: x.dict.bytes, start: st, end: en }; }; }
     else { kind.push('text'); make = () => { const t = [], st = new Int32Array(n), en = new Int32Array(n); let L = 0; for (let r = 0; r < n; r++) { const s = RbParse.cellText(sh, sh.plan, c, r); t.push(s); st[r] = L; L += s.length; en[r] = L; } return { bytes: new TextEncoder().encode(t.join('')), start: st, end: en }; }; }
-    Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { const v = make(); Object.defineProperty(cols, c, { value: v, writable: true, configurable: true, enumerable: true }); return v; } });
+    Object.defineProperty(cols, c, { configurable: true, enumerable: true, get() { const v = make(); Object.defineProperty(this, c, { value: v, writable: true, configurable: true, enumerable: true }); return v; } });   /* `this`, not `cols`: a view made before this one can carry the getter too (a reopened table's columns, lzLoad), and it kept nothing: every read made the column again */
   }
   sh.q = { id: sh.id, n: sh.n, kind, cols }; return sh.q;
 }
@@ -911,13 +912,13 @@ function lcWill() { if (LCMAX <= 256 || !plan || /nolabcount|nolcwill/.test(loca
   for (const sh of shards.values()) { if (sh.lz || sh.cold) continue; for (let c = 0; c < plan.length; c++) { if (sh.kind[c] !== 'dict') continue; const x = sh.cols[c], L = x.dict.off.length - 1; if (L <= 256 || L > LCMAX || !x.cnt || x.cnt.length !== L || x.dict.off[L] - x.dict.off[0] > LCBYTES) continue; out.push(sh.id, c); } }
   return out; }
 const lcDrop = (id) => { if (lcSent) self.postMessage({ t: 'labcount', ix: new Int32Array(0), B: null, O: null, C: null, drop: [id] }); };   /* a shard parsed again or widened at the final plan: its counts are dropped (the coordinator then asks the helpers) */
-const PWK = RD_WK && !/nopwk/.test(location.hash);   /* Dec 18: in WebKitGTK the helpers that do the first import get only 'pwarmEarly' at page load (never 'warm'), so they ran the filter kernels, the number count and the sort for the first time right after the import, beside the first summary. They practise them here on made-up data, before any file; #nopwk = old way, #nopwkrs = without the sort */
+const PWK = RD_WK && !/nopwk/.test(location.hash);   /* Dec 18: in WebKitGTK the helpers that do the first import get only 'pwarmEarly' at page load (never 'warm'), so they ran the filter kernels, the number count and the sort for the first time right after the import, beside the first summary. They practice them here on made-up data, before any file; #nopwk = old way, #nopwkrs = without the sort */
 function pwkWarm() { try { if (WFILT && !/nowfwarm/.test(location.hash)) wWarm(); if (!/nocwwarm/.test(location.hash)) cwWarm(); } catch (e) {} if (!/nopwkrs/.test(location.hash)) setTimeout(rsWarm, 0); }
 function warmFilter() { if (!/norswarm0/.test(location.hash)) setTimeout(rsWarm, 0);   /* Dec 17 (lead 6): the WebAssembly sort warmed right after import too, not only at the quiet moment (WebKitGTK sort right after import was 39.5 vs 24 ms cold); #norswarm0 = quiet moment only */
   if (fWarm || !plan || !self.__matches || /nofwarm|nowarm/.test(location.hash)) return; fWarm = true;
   const F = { op: 'eq', value: '\u0001' }; let c0 = -1; for (let c = 0; c < plan.length; c++) if (plan[c].kind === 'dict') { c0 = c; break; }
   const steps = []; if (WFILT && !/nowfwarm/.test(location.hash)) steps.push(() => wWarm());
-  let left = +((/fwn=(\d+)/.exec(location.hash) || [0, RD_WK ? 1 : 1e9])[1]);   /* WebKitGTK practises the filter on one real piece: going over every piece held up the first summary, none made the e-commerce filter slower (#fwn=N = that many pieces) */
+  let left = +((/fwn=(\d+)/.exec(location.hash) || [0, RD_WK ? 1 : 1e9])[1]);   /* WebKitGTK practices the filter on one real piece: going over every piece held up the first summary, none made the e-commerce filter slower (#fwn=N = that many pieces) */
   for (const sh of qshards.values()) if (left-- > 0) steps.push(() => { const raw = shards.get(sh.id); if (!raw || raw.lz) return; if (c0 >= 0 && raw.kind[c0] === 'dict') keptRows(sh, [[c0, F]]); });
   /* Dec 17: one piece per task, so a user step that arrives meanwhile starts at once (WebKitGTK: the whole warm-up was one 13-19 ms block that held the first summary on one helper); #oldfwarm = one block */
   if (/oldfwarm/.test(location.hash)) { for (const s of steps) { if (busy) { fWarm = false; return; } s(); } return; }
@@ -1230,7 +1231,7 @@ let KCX = null; const KCW = !/nokcw(?!arm)/.test(location.hash); if (KCW) try { 
 if (KCX && (!WKG || /wkkcwarm/.test(location.hash)) && !/nokcwarm/.test(location.hash)) try { const n = 2048, B = new Uint8Array(n * 16), off = new Int32Array(n + 1); for (let r = 0; r < n; r++) { off[r] = r * 16; for (let i = 0; i < 16; i++) B[r * 16 + i] = 97 + ((Math.imul(r % 1500, 2654435761) >>> (i % 24)) & 15); } off[n] = n * 16; const sh = { n, kind: ['text'], cols: [{ bytes: B, start: off.subarray(0, n), end: off.subarray(1) }] };
   for (let k = 0; k < 12; k++) countTextW([sh], 0, null, 5, n);
   if (/uqwarm/.test(location.hash)) { const n2 = 4096, B2 = new Uint8Array(n2 * 32), st = new Int32Array(n2), en = new Int32Array(n2); for (let r = 0; r < n2; r++) { st[r] = r * 32; en[r] = r * 32 + 32; for (let i = 0; i < 32; i++) B2[r * 32 + i] = 97 + ((Math.imul(r + 1, 2654435761 + i * 40503) >>> 20) & 15); for (let i = 0; i < 3; i++) B2[r * 32 + i] = 97 + ((r >> (i * 4)) & 15); }
-    const s2 = { n: n2, kind: ['text'], cols: [{ bytes: B2, start: st, end: en }] }; for (let k = 0; k < 6; k++) uniqTextW([s2], 0, null, n2); }   /* Dec 21: ID columns (uniqTextW) practised too; on the owner's laptop their first real run took 33-38 ms a helper, 10 ms here. OFF by default: in the cloud races it gave no clear gain; #uqwarm turns it on for a laptop run */
+    const s2 = { n: n2, kind: ['text'], cols: [{ bytes: B2, start: st, end: en }] }; for (let k = 0; k < 6; k++) uniqTextW([s2], 0, null, n2); }   /* Dec 21: ID columns (uniqTextW) practiced too; on the owner's laptop their first real run took 33-38 ms a helper, 10 ms here. OFF by default: in the cloud races it gave no clear gain; #uqwarm turns it on for a laptop run */
   } catch (e) {}   /* (Dec 19) a few small counts when the helper starts (well under 1 ms each): the first real count then runs the browser's compiled code; #nokcwarm = off */
 /* (Dec 21) an ID column (no key twice in this helper): only a fingerprint per key and this helper's first 1,000 keys go out (worker.js printJoin). null = some key comes twice, which shows within the first rows of most other columns */
 let UQT = null;   /* timing only, for device runs: the parts of the last ID-column count, in 1/10 ms (start after the step began, memory, copy in, fingerprints, first keys, copy out) */
@@ -1527,7 +1528,7 @@ const RS64 = 'AGFzbQEAAAABHQNgAAF/YAp/f39/f39/f39/AGAIf39/f39/f38AAwUEAAECAQUGAQ
 const GSORT = !/nogsort|norsort/.test(location.hash);   /* (Dec 18) the helpers' sort of number keys gathers the keys inside the WebAssembly module (blocks copied in whole, no JavaScript loop that is cold on the first sort) and sorts with 11-bit digits (less fixed work for a few hundred thousand rows); #nogsort = old way */
 /* no room left in the tab for one more WebAssembly memory (Chromium allows about 124): the plain JavaScript sort does the work, a tapped sort never fails for it. #rsnomem = pretend there is no room (test) */
 function rsInst() { if (RSX) return RSX; if (/rsnomem/.test(location.hash)) return null; try { return new WebAssembly.Instance(RSM ||= new WebAssembly.Module(Uint8Array.from(atob(RS64), (ch) => ch.charCodeAt(0))), {}).exports; } catch (e) { return null; } }
-function gsWarm(x, sign) {   /* the gather and the 11-bit sort practised on made-up keys (WebKitGTK runs new WebAssembly code slowly at first) */
+function gsWarm(x, sign) {   /* the gather and the 11-bit sort practiced on made-up keys (WebKitGTK runs new WebAssembly code slowly at first) */
   const X = rsInst(); if (!X || !X.gat) return; const n = x.length, m = n >> 1;
   const b0 = X.base(), kp = b0, ap = kp + 8 * m, bp = ap + 8 * m, sp = bp + 8 * m, rp = sp + 4 * m, iap = rp + 4 * m, ibp = iap + 4 * m, cp = ibp + 4 * m, xp = cp + 4 * 6 * 2048, ip = xp + 8 * n, need = ip + 4 * m + 64, mem = X.memory;
   if (mem.buffer.byteLength < need) mem.grow(Math.ceil((need - mem.buffer.byteLength) / 65536)); const B = mem.buffer; new Float64Array(B, xp, n).set(x); const ix = new Int32Array(B, ip, m); for (let q = 0; q < m; q++) ix[q] = 2 * q;
@@ -1543,7 +1544,7 @@ function rsortW(key, sid, row, sign) { const n = key.length, X = rsInst(); if (!
   const kp = b0, ap = kp + 8 * n, bp = ap + 8 * n, sp = bp + 8 * n, rp = sp + 4 * n, iap = rp + 4 * n, ibp = iap + 4 * n, cp = ibp + 4 * n; let B = mem.buffer; new Float64Array(B, kp, n).set(key); new Int32Array(B, sp, n).set(sid); new Int32Array(B, rp, n).set(row);
   X.rsort(kp, sp, rp, n, sign, ap, bp, iap, ibp, cp); B = mem.buffer; key.set(new Float64Array(B, kp, n)); sid.set(new Int32Array(B, sp, n)); row.set(new Int32Array(B, rp, n)); if ((RSDROP && !rsPrac) || need > 33554432) RSX = null; else RSX = X;   /* (Dec 17) Chromium keeps no WebAssembly memory is kept between sorts (the compiled code is): Chromium runs out of memory with many helpers each holding WebAssembly memories */
   return { K: key, S: sid, R: row, text: null }; }
-const RSPIECE = (RD_WK || !/rswwkonly/.test(location.hash)) && !/rswone/.test(location.hash);   /* Dec 18 (lead 8): every browser now; 8- and 16-thread desktops waited on the slowest of 7-12 helpers' one-block practice at the first summary (#rswwkonly = WebKitGTK only) */   /* Dec 18: WebKitGTK compiles the sort off the helper's thread and runs the practice sorts one per task, each only while no step waits (one 30-60 ms block right after an import made the first summary wait on helpers that had not practised at page load); #rswone = one block */
+const RSPIECE = (RD_WK || !/rswwkonly/.test(location.hash)) && !/rswone/.test(location.hash);   /* Dec 18 (lead 8): every browser now; 8- and 16-thread desktops waited on the slowest of 7-12 helpers' one-block practice at the first summary (#rswwkonly = WebKitGTK only) */   /* Dec 18: WebKitGTK compiles the sort off the helper's thread and runs the practice sorts one per task, each only while no step waits (one 30-60 ms block right after an import made the first summary wait on helpers that had not practiced at page load); #rswone = one block */
 const RSW2 = RD_WK || /Firefox\//.test((self.navigator && self.navigator.userAgent) || '');   /* WebKitGTK and Firefox */
 /* Dec 22 (lead 10): Chromium's practice goes in smaller rounds, a fourth of the rows, the plain sort and the gathered sort each in a task of its own.
    On the owner's phone one round held one helper 40-90 ms (10-20 ms on the others) and a filter tapped then waited 36-66 ms for it. The first real sort stays as quick (13 vs 12 ms; no practice 21.5; 512 rows 20.5). #rsbig = old way */
@@ -1605,6 +1606,40 @@ function memPart() {
   o.lru = lruBytes; o.coldMs = Math.round(coldMs) * 1048576; o.deepMs = Math.round(deepMs) * 1048576; for (const sh of shards.values()) if (sh.cold && sh.cold.deep) { o.deep = (o.deep || 0) + sh.cold.deep.byteLength; } for (const v of packed.values()) add('packed', v, 0); for (const v of RAW.values()) add('raw', v, 0); o.rawc = 0; for (const v of RAWC.values()) add('rawc', v, 0); for (const v of sel.values()) add('sel', v, 0);
   return o;
 }
+/* The whole-table picture (src/picture/): one column of this helper's rows, in the order the page shows them. s 'on': the rows (S, R: pieces and rows; none = every row, piece by piece); 'col': the column as
+   numbers, as label numbers with their texts (0 = empty), or, past `cap` different texts, only which cells are filled in, with a number made from each text when the table is sorted by it (h: equal texts, equal numbers); 'text': some cells as text */
+let PIC = null;
+function picPart(m) {
+  if (m.s === 'on') { PIC = { S: m.S, R: m.R }; return {}; } if (m.s === 'off') { PIC = null; return {}; }
+  const c = m.c, { S, R } = PIC, ids = [...shards.keys()].sort((a, b) => a - b), all = ids.map((id) => shards.get(id)); let n = 0; if (S) n = S.length; else for (const sh of all) n += sh.n;
+  const each = (f) => { if (S) return f(null, 0, n); let at = 0; for (const sh of all) { f(sh, at, at + sh.n); at += sh.n; } };
+  const QX = new Map(); const text = (sh, r) => { let y = QX.get(sh); if (!y) { const q = qview(sh); QX.set(sh, y = { k: q.kind[c], x: q.cols[c] }); } const x = y.x; if (y.k === 'text') return x.start[r] === x.end[r] ? '' : utf.decode(x.bytes.subarray(x.start[r], x.end[r])); const v = x[r]; return v !== v ? '' : y.k === 'ts' ? tsText(v, c) : String(v); };
+  if (m.s === 'text') return { t: m.at.map((i) => { if (S) return text(shards.get(S[i]), R[i]); for (const sh of all) { if (i < sh.n) return text(sh, i); i -= sh.n; } return ''; }) };
+  if (m.want !== 'text') {
+    const ms = (t) => { if (!t) return NaN; if (m.want === 'num') return +t; const s = t.replace(' ', 'T'); return Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) || s.length < 11 ? s : s + 'Z'); }, made = (sh) => { const a = new Float64Array(sh.n); for (let r = 0; r < sh.n; r++) a[r] = ms(text(sh, r)); return a; };
+    const asIs = (sh) => { const p = sh.plan[c], x = sh.cols[c]; if (!p || p.kind !== 'date' || !(x instanceof Float64Array)) return false; let k = 0; for (let r = 0; r < sh.n && k < 5; r++) if (x[r] === x[r]) { k++; if (ms(text(sh, r)) !== x[r]) return false; } return true; };   /* the piece already holds the dates as the numbers wanted: looked up on its first five filled cells */
+    const nums = (sh) => (m.want === 'num' ? (qview(sh).kind[c] === 'num' ? qview(sh).cols[c] : made(sh)) : asIs(sh) ? sh.cols[c] : made(sh));
+    const v = new Float64Array(n); if (S) { const T = []; for (const sh of all) T[sh.id] = null; for (let i = 0; i < n; i++) { const s = S[i]; v[i] = (T[s] || (T[s] = nums(shards.get(s))))[R[i]]; } } else each((sh, a) => v.set(nums(sh), a));
+    return { v };
+  }
+  const cap = m.cap, map = new Map([['', 0]]), dict = [''], out = new Int32Array(n); let over = false;
+  const idText = (t) => { let k = map.get(t); if (k === undefined) { k = dict.length; dict.push(t); map.set(t, k); if (k > cap) over = true; } return k; };
+  let size = 4096, H = new Int32Array(size).fill(-1), hs = [], hB = [], ha = [], hl = [], hk = [];   /* texts seen, found by their bytes */
+  const grow = () => { size *= 4; H = new Int32Array(size).fill(-1); for (let j = 0; j < hs.length; j++) { let q = hs[j] & (size - 1); while (H[q] >= 0) q = (q + 1) & (size - 1); H[q] = j; } };
+  const idBytes = (B, a, b) => { let h = 0x811c9dc5; for (let i = a; i < b; i++) h = Math.imul(h ^ B[i], 0x01000193); h ^= h >>> 15; let q = h & (size - 1);
+    for (; H[q] >= 0; q = (q + 1) & (size - 1)) { const j = H[q]; if (hs[j] !== h || hl[j] !== b - a) continue; const D = hB[j]; let k = 0; for (const s = ha[j]; k < b - a && D[s + k] === B[a + k]; k++); if (k === b - a) return hk[j]; }
+    const id = idText(utf.decode(B.subarray(a, b))); H[q] = hs.length; hs.push(h); hB.push(B); ha.push(a); hl.push(b - a); hk.push(id); if (hs.length * 2 > size) grow(); return id; };
+  const look = (sh) => { if (sh.kind[c] === 'dict') { const x = sh.cols[c]; return { d: x.codes, l: dictStr(x), m: new Int32Array(dictStr(x).length).fill(-1) }; } const q = qview(sh), x = q.cols[c]; return q.kind[c] === 'text' ? { b: x.bytes, s: x.start, e: x.end } : { sh }; };
+  const cell = (L, r) => { if (L.d) { const k = L.d[r]; return L.m[k] >= 0 ? L.m[k] : (L.m[k] = idText(L.l[k])); } if (L.b) { const a = L.s[r], b = L.e[r]; return a === b ? 0 : idBytes(L.b, a, b); } return idText(text(L.sh, r)); };
+  const T = [], LK = (id) => T[id] || (T[id] = look(shards.get(id)));
+  const run = (f) => { if (S) { for (let i = 0; i < n; i++) if (f(LK(S[i]), R[i], i)) return; return; } let at = 0; for (const sh of all) { const L = LK(sh.id); for (let r = 0; r < sh.n; r++) if (f(L, r, at + r)) return; at += sh.n; } };
+  run((L, r, i) => { out[i] = cell(L, r); return over; }); if (!over) return { ids: out, dict };
+  const mask = new Uint8Array(n); run((L, r, i) => { mask[i] = L.d ? (L.l[L.d[r]] === '' ? 0 : 1) : L.b ? (L.s[r] === L.e[r] ? 0 : 1) : text(L.sh, r) === '' ? 0 : 1; });
+  if (!m.sorted) return { mask };
+  const h = new Float64Array(n), sum = (B, a, b) => { let x = 0x811c9dc5, y = 0x1b873593; for (let i = a; i < b; i++) { const z = B[i]; x = Math.imul(x ^ z, 0x01000193); y = Math.imul(y ^ z, 0x5bd1e995); y ^= y >>> 13; } return (x >>> 0) * 1048576 + (y & 1048575); }, te = new TextEncoder(), whole = (t) => { const u = te.encode(t); return sum(u, 0, u.length); };
+  run((L, r, i) => { if (!mask[i]) h[i] = NaN; else if (L.d) { const k = L.d[r]; L.h ||= new Float64Array(L.l.length).fill(NaN); h[i] = L.h[k] === L.h[k] ? L.h[k] : (L.h[k] = whole(L.l[k])); } else h[i] = L.b ? sum(L.b, L.s[r], L.e[r]) : whole(text(L.sh, r)); });
+  return { mask, h };
+}
 const opQ = []; let opRun = null;
 /* First rows ready before a sort is tapped (Dec 23): after a filter each helper works out the first TPT rows of every number and date-time column, both directions, among the rows it keeps, and sends them to the
    page's worker, so a sort tapped next is a lookup there instead of a whole sort in every helper. All of it runs in pieces of about 1 ms: a tapped step waits for one piece at most, and the work goes on after
@@ -1647,6 +1682,7 @@ async function runOp(m) {
       part = { n: sh0.reduce((a, r) => a + r.n, 0), cols: sh0.length ? cols : null }; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'why') { part = whyPart(m); const tr = part.g && part.r ? [part.g.buffer, part.r.buffer] : []; self.postMessage({ t: 'part', qid: m.qid, part }, tr); return; }
     else if (m.op === 'find') part = findPart(m);
+    else if (m.op === 'pic') { part = picPart(m); self.postMessage({ t: 'part', qid: m.qid, part }, ['v', 'ids', 'mask', 'h'].filter((k) => part[k]).map((k) => part[k].buffer)); return; }
     else if (m.op === 'rules') part = rulesPart(m);
     else if (m.op === 'merge') part = mergePart(m);
     else if (m.op === 'unmerge') part = unmergePart(m);

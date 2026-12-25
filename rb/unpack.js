@@ -76,7 +76,7 @@ self.RbUnpack = (() => {
     push(u) { if (!u.length) return; this.ch.push(u); this.at.push(this.n); this.n += u.length; }
     bytes(a, b) { const out = new Uint8Array(Math.max(0, b - a)); let i = this._find(a); for (let k = i; k < this.ch.length && this.at[k] < b; k++) { const c = this.ch[k], o = this.at[k], s = Math.max(a, o), e = Math.min(b, o + c.length); if (e > s) out.set(c.subarray(s - o, e - o), s - a); } return out; }
     lineEnd(pos) { if (pos >= this.n) return -1; for (let k = this._find(pos); k < this.ch.length; k++) { const c = this.ch[k], o = this.at[k], j = c.indexOf(10, Math.max(0, pos - o)); if (j >= 0) return o + j + 1; } return -1; }
-    // a likely row end at or after `to`, from the 64 KB that follow; the reader says afterwards whether every piece ended outside quotes (worker.js doImport reads again with rowEnd if not); -1 = not here yet
+    // a likely row end at or after `to`, from the 64 KB that follow; the reader says afterward whether every piece ended outside quotes (worker.js doImport reads again with rowEnd if not); -1 = not here yet
     likelyEnd(from, to, nc, D) {
       if (from > to) return from; if (to >= this.n || (!this.done && this.n < to + 65536)) return -1;
       const w = this.bytes(to, Math.min(this.n, to + 65536)), q = cutState(w, 0, nc, D), r = q < 0 ? -1 : qLine(w, 0, q, D)[0]; return r >= 0 ? to + r : this.lineEnd(to); }

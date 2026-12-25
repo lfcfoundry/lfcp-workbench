@@ -15,6 +15,10 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}th,td{border-bottom:1p
 #gridscroll{position:relative;height:24rem;overflow:auto}#gridspace{width:1px}#gridrows{position:absolute;left:0;top:0}
 .gr{display:flex;height:28px;line-height:28px;padding-left:var(--pad,0)}.gc{flex:0 0 11rem;padding:0 .5rem;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid var(--line);font-size:.9rem}
 .gc.num{color:var(--mut);text-align:right}.hint{color:var(--mut);font-size:.85rem}
+.pcm{font-size:1.25rem;line-height:1.3;font-weight:700;margin:.6rem 0 .3rem}.pcs{color:var(--mut);font-size:.9rem;margin:0 0 .7rem;min-height:4.5em}#pic canvas{display:block;width:100%;cursor:crosshair}#pic [hidden]{display:none}
+.pch{display:grid;gap:8px;margin-bottom:.4rem;font-size:.85rem;line-height:1.3}.pch>div{min-width:0}.pch button{all:unset;cursor:pointer;display:block;width:100%;min-height:2.6em;font-size:.95rem;font-weight:600;overflow:hidden;overflow-wrap:anywhere;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}.pch button:focus-visible{outline:2px solid var(--acc)}
+.pch .on button{color:var(--acc)}.pch .say button{color:#c8140c}.pch span,.pch b{display:block;color:var(--mut);font-weight:400;overflow-wrap:anywhere}.pch span{min-height:2.6em}.pch b{min-height:2.6em}.pch .now{max-height:2.6em;overflow:hidden;color:var(--fg);font-weight:700}.pca{margin:.6rem 0}.pcd summary{cursor:pointer}.pcc button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
+@media(prefers-color-scheme:dark){.pch .say button{color:#ff7a6b}}@media(min-width:44rem){.pcs{min-height:3em}.pch button,.pch span{min-height:1.3em}.pch b{min-height:1.3em}}
 .nowrap{white-space:nowrap}#fmts{color:var(--mut);font-size:.9rem}#fmts summary{cursor:pointer}#fmts p{margin:.3rem 0 0}
 
 #earlychart{--ecbar:#8a8f94}#earlychart.final{--ecbar:var(--acc)}
