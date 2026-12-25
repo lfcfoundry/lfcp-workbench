@@ -56,7 +56,7 @@ The second test is intentionally expected to demonstrate the defect against the 
 
 ## Measured speed
 
-Version 2026.12.25.1248 (the public page, 2026.12.25.1358, runs the same engine steps) against the page before it (2026.12.24.1955) and three rivals, on the cloud test machine (4 processors, one browser at a time: Chromium 156, Firefox 158, WebKitGTK 2.54.5), 2026-12-25. One job: open a CSV file, sort, filter, sum up and save. Middle run in seconds; 5 runs each, 13 for Chromium shop (new and page before), 2 in WebKitGTK.
+Version 2026.12.25.1248 (the public page, 2026.12.25.1503, runs the same engine steps) against the page before it (2026.12.24.1955) and three rivals, on the cloud test machine (4 processors, one browser at a time: Chromium 156, Firefox 158, WebKitGTK 2.54.5), 2026-12-25. One job: open a CSV file, sort, filter, sum up and save. Middle run in seconds; 5 runs each, 13 for Chromium shop (new and page before), 2 in WebKitGTK.
 
 | File, browser | Workbench | Page before | DuckDB-Wasm | Arrow JS | Arquero |
 |---|---|---|---|---|---|
@@ -75,6 +75,6 @@ The page opens and saves LFCP format 3 and refuses format 2 files with a plain m
 
 ## Maturity and limitations
 
-Version 2026.12.25.1358 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
+Version 2026.12.25.1503 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
 
 The LFC-pack correction remains an isolated proposal. Its issue draft and Phase 11 evidence package are preserved, and the Phase 14 audit says the draft is ready for submission while production integration remains NO-GO. The Codex-to-Claude handoff is on the `codex/lfc-pack-0419-empty-string-investigation-handoff` branch in [JS-modules](https://github.com/lfcfoundry/JS-modules/tree/codex/lfc-pack-0419-empty-string-investigation-handoff). No maintainer communication has been sent.

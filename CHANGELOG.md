@@ -6,7 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 25
 
-- **2026.12.25.1358**: The Workbench now runs on a rebuilt engine. Opening, sorting, filtering, summaries and Save finish sooner on every table we race.
+- **2026.12.25.1503**: The Workbench now runs on a rebuilt engine. Opening, sorting, filtering, summaries and Save finish sooner on every table we race.
 - Your tables stay in this browser as before: tables and files saved by the earlier page open here.
 - Dates like 12/31/2010 now sort and filter in calendar order; they used to follow the order of the letters.
 - New buttons: Save as Parquet, Save as web page, Compare two files, Search every column, What sets these rows apart?, Rows worth a look, Put on a map (opens the United States map with your table; nothing is uploaded).
