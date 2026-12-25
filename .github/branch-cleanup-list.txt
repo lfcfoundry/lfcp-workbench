@@ -1,0 +1,7 @@
+claude/save-after-open-keep
+claude/big-file-pack-worker
+claude/first-page-sort-proto
+claude/rebuild-tester-next-1797036557
+claude/project-thread-rw99ea
+claude/project-thread-pu01d8
+claude/project-thread-xpuedy

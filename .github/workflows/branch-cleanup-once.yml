@@ -1,0 +1,18 @@
+name: branch-cleanup-once
+on:
+  push:
+    branches: [claude/project-thread-kedkpx]
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while IFS= read -r b; do
+            [ -z "$b" ] && continue
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/$b" && echo "deleted $b" || echo "FAILED $b"
+          done < .github/branch-cleanup-list.txt
