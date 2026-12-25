@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1842 */
+/* build 2026.12.24.1916 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.4.1/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -2892,7 +2892,7 @@ async function openView(m) {
   setTimeout(prepSave, 0);
   if (view && (view.live || view.preview) && view.name === m.name) return send('opened', m.id, { name: m.name, total: view.total, columns: view.columns });   // still being saved: the kept columns answer
   if (view && !view.live && view.name === m.name && view.R && view.cols && !m.fresh) {   // the same dataset is already open (just imported): keep its decoded columns, start with no filter
-    view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map(); if ((view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = PLAINQ;
+    view.qn = (view.qn || 0) + 1; view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map(); if ((view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = PLAINQ;
     send('opened', m.id, { dictKept: Object.keys(view.dictCols || {}), name: m.name, total: view.total, columns: view.columns, reused: true });
     return scheduleWarm(m, view.total, m.warmDelay == null ? 0 : m.warmDelay);   // the columns the import did not keep are decoded in the background, as after a fresh open
   }
@@ -3351,15 +3351,18 @@ async function queryView(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   const t0 = performance.now(), active = Object.keys(m.filters || {}).filter((k) => m.filters[k]), plain = !m.sort && !active.length;
   { const k = qKey(m); if (k !== PLAINQ || (view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = k; }   // only a no-filter query on a no-filter view leaves the rows as they were
+  const v = view, my = v.qn = (v.qn || 0) + 1;   // two steps can run at once: only the newest one may set the rows shown (an earlier, slower sort used to put all rows back for the CSV)
+  const show = (idx, pend) => { if (view !== v || v.qn !== my) return false; v.indices = idx; v.filtered = !!idx; v.pending = pend || null; return true; };
   view.pending = null; zoneMinBlocks = m.gate || 0;
-  if (plain) { view.filtered = false; return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: 0, decodedAll: !!view.rows }); }
+  if (plain) { show(null); return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: 0, decodedAll: !!view.rows }); }
   const colOk = view.flat && view.total <= MAX_COLUMN_ROWS;
   if (colOk && !m.noInside) {
     const rest = await dropFullMatch(m.filters, active);
     if (rest) {   // every row matches some filters: run the query with the others only
       const left = Object.keys(rest);
-      if (!left.length && !m.sort) { view.filtered = false; return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: Math.round(performance.now() - t0), decodedAll: !!view.rows, allInside: true }); }
+      if (!left.length && !m.sort) { show(null); return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: Math.round(performance.now() - t0), decodedAll: !!view.rows, allInside: true }); }
       m = Object.assign({}, m, { filters: rest });
+      if (view !== v || v.qn !== my) return send('queried', m.id, { count: v.total, total: v.total, errors: {}, ms: 0, stale: true });
       return queryView(Object.assign(m, { noInside: true }));
     }
   }
@@ -3369,7 +3372,7 @@ async function queryView(m) {
       const col = view.columns.find((c) => c.name === active[0]), q = col && (posMod ||= MODS() || await import('../src/query/positions.mjs')).positionsQuery(m.filters[active[0]], col);
       if (q && await allBlocksHaveZone(col)) {
         const idx = LfcPack.unpack(new Uint8Array(await view.f.arrayBuffer()), Object.assign({ positions: true }, q));
-        view.indices = idx; view.filtered = true;
+        show(idx);
         return send('queried', m.id, { count: idx.length, total: view.total, errors: {}, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: [], byPositions: true });
       }
     } catch (err) { view.posError = String(err && err.message || err); }   // anything unexpected: the column path below gives the answer
@@ -3381,7 +3384,7 @@ async function queryView(m) {
     if (zp) {   // only the blocks whose number ranges can hold a match are decoded
       const cols = await loadBlocks(zp, names), r = colMod.runColumnQuery(cols, zp.n, view.columns, { filters: m.filters, sort: m.sort }), out = new Uint32Array(r.indices.length);
       for (let k = 0; k < out.length; k++) out[k] = zp.rowOf[r.indices[k]];
-      view.indices = out; view.filtered = true;
+      show(out);
       return send('queried', m.id, { count: out.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, zoneBlocks: zp.blocks.length, blocks: view.R.blocks.length });
     }
     // a filter on a column kept as dictionary ids is answered from the ids (one test per distinct value): its text is not made for every row. A sort that follows with the same filters reuses the rows the filter kept.
@@ -3396,11 +3399,11 @@ async function queryView(m) {
     if (m.sort && !m.filters[m.sort.col] && !m.stream) { const dk = await dateKeys(m.sort.col); if (dk && dk.length === view.total) { cols[m.sort.col] = dk; qcols = view.columns.map((c) => (c.name === m.sort.col ? Object.assign({}, c, { type: 'number' }) : c)); } }   // a date column sorts as numbers (epoch values read straight from the file), not as 3 million text values parsed one by one
     const tLoad = Math.round(performance.now() - t0), tq0 = performance.now(), tq = useTsFilters(tsF, cols, qcols, m.filters), r = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters, sort: m.sort, top: m.noFirst ? 0 : FIRST_PAGE_ROWS }, { codes, base, fuse: !isFirefox && !m.noFuse });   // fused dictionary + number pass: Chromium Wikimedia filter 108-218 to 105-122 ms with warmFilters; Firefox was faster without it
     if (r.first) {   // first page first: the best rows now, the full order only when a page beyond them (or an export) needs it
-      view.indices = new Uint32Array(r.count); view.indices.set(r.first); const pd = view.pending = { topN: r.first.length, full: r.full, away: null }; view.filtered = true;
+      const idx = new Uint32Array(r.count); idx.set(r.first); const pd = { topN: r.first.length, full: r.full, away: null }, shown = show(idx, pd);
       send('queried', m.id, { count: r.count, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, firstPage: r.first.length, loadMs: tLoad, selMs: Math.round(performance.now() - tq0) });
-      pd.away = sortAway(r, view.total); return;   // handed over after the answer: the copy for the helper is not in the sort's time
+      if (shown) pd.away = sortAway(r, v.total); return;   // handed over after the answer: the copy for the helper is not in the sort's time
     }
-    view.indices = r.indices; view.filtered = true; if (!m.sort && active.length && !Object.keys(r.errors).length) view.sel = { key: selKey, idx: r.indices.slice() }; else if (!base) view.sel = null;
+    if (show(r.indices)) if (!m.sort && active.length && !Object.keys(r.errors).length) view.sel = { key: selKey, idx: r.indices.slice() }; else if (!base) view.sel = null;
     return send('queried', m.id, { count: r.indices.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, loadMs: tLoad, posError: view.posError });
   }
   if (!view.rows) {
@@ -3408,7 +3411,7 @@ async function queryView(m) {
     view.rows = await view.R.rows({ from: 0, count: view.total });
   }
   const r = queryMod.runQuery(view.rows, view.columns, { filters: m.filters, sort: m.sort });
-  view.indices = r.indices; view.filtered = true;
+  show(r.indices);
   send('queried', m.id, { count: r.indices.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: true });
 }
 const formatScaled = (n, d) => { const a = String(Math.abs(n)).padStart(d + 1, '0'); return (n < 0 ? '-' : '') + a.slice(0, a.length - d) + '.' + a.slice(a.length - d); };   // the same as in query.mjs
