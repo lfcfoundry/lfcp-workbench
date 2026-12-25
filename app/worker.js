@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.24.1844 */
+/* build 2026.12.24.1946 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -1082,6 +1082,82 @@ async function xlsxMeta(file, wantSheet) {
   let pick = wantSheet ? sheets.find((s) => s.name === wantSheet) : null; if (!pick) pick = sheets.find((s) => !s.hidden) || sheets[0];
   return { names, wb, sheets, pick };
 }
+// ---- Blank rows of a sheet (.xlsx, .ods). The WebAssembly readers write one CSV line for each row that holds a value and nothing for the others, so a blank row between two data rows was lost.
+// The readers now get whole rows only, piece by piece (about 4 MB of XML). After each piece the row numbers (.xlsx) or the row elements (.ods) are compared with the lines written: when they agree
+// there is no blank row in it and nothing more is done. Otherwise that piece alone is looked through and empty lines are put into its CSV text. Rows before the header and after the last value stay out.
+const lastEnd = (u, tag, n) => { for (let i = n - tag.length; i >= 0; i--) { i = u.lastIndexOf(60, i); if (i < 0) break; let k = 1; while (k < tag.length && u[i + k] === tag[k]) k++; if (k === tag.length) return i + k; } return 0; };   // the end of the last whole row
+const ROWEND = enc.encode('</row>'), ODSEND = enc.encode('</table:table-row>'), LATIN = new TextDecoder('latin1'), BLANK_NOTE = ' Blank rows between the rows could not be placed, so some were left out.';
+// Copies the CSV chunks of one piece; gaps: [lines of this piece before the gap (0 = in front of its first), blank rows]. Quote-aware: a line break inside a cell ends no line.
+function withBlanks(chunks, gaps, blank) {
+  let size = 0, gi = 0, seen = 0, q = false, o = 0; for (const b of chunks) size += b.length; for (const g of gaps) size += g[1] * blank.length;
+  const out = new Uint8Array(size), fill = () => { while (gi < gaps.length && gaps[gi][0] === seen) for (let n = gaps[gi++][1]; n > 0; n--) { out.set(blank, o); o += blank.length; } };   // one array: thousands of small pieces made the next step slow
+  fill();
+  for (const b of chunks) { let from = 0; if (gi < gaps.length) for (let i = 0; i < b.length; i++) { const c = b[i]; if (c === 34) q = !q; else if (c === 10 && !q) { seen++; if (gaps[gi][0] === seen) { out.set(b.subarray(from, i + 1), o); o += i + 1 - from; from = i + 1; fill(); if (gi >= gaps.length) break; } } } if (from < b.length) { out.set(b.subarray(from), o); o += b.length - from; } }
+  return [out];
+}
+const ODSROW = enc.encode('<table:table-row'), ROWNEXT = enc.encode('</row><row r="'), ROWSKIP = new Uint8Array(256).fill(ROWNEXT.length); for (let i = 0; i < ROWNEXT.length - 1; i++) ROWSKIP[ROWNEXT[i]] = ROWNEXT.length - 1 - i;
+const rowNum = (s, a) => { const gt = s.indexOf('>', a), m = /\sr="(\d+)"/.exec(s.slice(a, gt < 0 ? a + 200 : gt)); return m ? +m[1] : 0; };
+function xlsxBlanks(sst) {   // done(u8 whole rows, lines written for them) gives the gaps of this piece, or null when the count does not fit
+  let prev = 0, last = 0, any = false, tell = null; const sstEmpty = sst.some((x) => !x), reCell = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  const cellHas = (attrs, body) => {
+    const t = /\bt="(\w+)"/.exec(attrs), ty = t ? t[1] : ''; if (ty === 'e') return false;
+    if (ty === 'inlineStr' || body.indexOf('<is') >= 0) return /<t\b[^>]*>[^<]/.test(body);
+    const v = /<v\b[^>]*>([^<]+)/.exec(body); return v ? (ty === 's' ? !!sst[+v[1]] : true) : false;
+  };
+  const has = (body) => { const vi = body.indexOf('<v>'); if (vi >= 0 && body.charCodeAt(vi + 3) !== 60 && body.indexOf('t="e"') < 0 && !(sstEmpty && body.indexOf('t="s"') >= 0)) return true; reCell.lastIndex = 0; let c; while ((c = reCell.exec(body))) if (c[2] && cellHas(c[1], c[2])) return true; return false; };
+  const isRow = (s, a) => { const c = s.charCodeAt(a + 4); return c === 32 || c === 62 || c === 47 || c === 10 || c === 13 || c === 9; };
+  return (u, lines) => {
+    if (any) {   // the usual case: the number of the last row says that none is missing
+      let a = u.length, n = 0; while (a > 0 && (a = u.lastIndexOf(60, a - 1)) >= 0) if (u[a + 1] === 114 && u[a + 2] === 111 && u[a + 3] === 119 && (u[a + 4] === 32 || u[a + 4] === 62)) { n = rowNum(LATIN.decode(u.subarray(a, a + 400)), 0); break; }
+      if (n && n - prev === lines) { prev = last = n; return []; }
+    }
+    if (any && lines > 1) {   // most programs write </row><row r="N" from row to row: the numbers are then read straight from the bytes. Rows without a value or written another way do not add up to the lines, and the slower look below is taken
+      const g = [], W = ROWNEXT, n = W.length, L = u.length; let p = prev, c = 0;
+      const num = (i) => { let v = 0, k; while ((k = u[i]) >= 48 && k <= 57) { v = v * 10 + k - 48; i++; } if (k !== 34 || v <= p) { c = -1e9; return; } if (v - p > 1) g.push([c, v - p - 1]); c++; p = v; };
+      if (u[0] === 60 && u[1] === 114 && u[5] === 114 && u[6] === 61 && u[7] === 34) num(8);
+      for (let i = n - 1; i < L && c >= 0;) { const x = u[i]; if (x === 34) { let k = 1; while (k < n && u[i - k] === W[n - 1 - k]) k++; if (k === n) num(i + 1); } i += ROWSKIP[x]; }
+      if (c === lines) { prev = last = p; return g; }
+    }
+    const s = LATIN.decode(u), gaps = []; let recs = 0; const nums = [];
+    for (let a = s.indexOf('<row'); a >= 0; a = s.indexOf('<row', a + 4)) if (isRow(s, a)) { const n = rowNum(s, a) || last + 1; last = n; nums.push(n, a); }
+    const all = nums.length === 2 * lines;   // every row holds a value: the numbers are enough
+    for (let i = 0; i < nums.length; i += 2) { if (!all && !has(s.slice(nums[i + 1], i + 3 < nums.length ? nums[i + 3] : s.length))) continue; const n = nums[i]; if (any && n - prev > 1) gaps.push([recs, n - prev - 1]); any = true; recs++; prev = n; }
+    return recs === lines ? gaps : null;
+  };
+}
+function odsBlanks(want) {
+  let cur = null, first = null, pending = 0, any = false; const TB = '<table:table ', RW = '<table:table-row', RE = '</table:table-row>', V = 'office:value-type="';
+  // look(s, lines) goes through one piece; none(lines, els) says that a piece with no table start in it has no blank row (els: the row elements the reader counted in it)
+  return { none: (lines, els) => cur !== null && ((lines === els && !pending && any) || (!lines && cur !== (want || first))),
+    fast(u, lines) {   // rows written one right after the other, from the bytes: null when they do not add up to the lines
+      if (cur === null || !any || cur !== (want || first) || !lines) return null; const g = [], n = 16, L = u.length; let c = 0, pend = pending;
+      for (let i = n, at = 0; i;) {   // i: right after "<table:table-row"
+        if (!at) { for (let k = 0; k < n; k++) if (u[k] !== ODSROW[k]) return null; at = 1; }
+        const nx = rowNext(u, i), e = nx ? nx - 34 : L; let gt = i, q = 0; while (gt < L && u[gt] !== 62) { if (u[gt] === 34) q = gt; gt++; } if (u[gt - 1] === 47) return null;
+        let rep = 1; if (q) { const t = LATIN.decode(u.subarray(i, gt)), m = /table:number-rows-repeated="(\d+)"/.exec(t); if (m) rep = +m[1]; }
+        if (cellValue(u, gt, e)) { if (pend) g.push([c, pend]); pend = 0; c += rep; } else pend += rep;
+        i = nx;
+      }
+      if (c !== lines) return null; pending = pend; return g;
+    },
+    look(s, lines) {
+    const tb0 = s.indexOf(TB);
+    const gaps = []; let recs = 0, i = 0, tb = tb0;
+    for (;;) {
+      const a = s.indexOf(RW, i);
+      if (tb >= 0 && (a < 0 || tb < a)) { const gt = s.indexOf('>', tb), n = /\btable:name="([^"]*)"/.exec(s.slice(tb, gt < 0 ? s.length : gt)); let nm = n ? n[1] : ''; try { nm = new TextDecoder().decode(Uint8Array.from(nm, (c) => LAT.get(c) ?? c.charCodeAt(0))); } catch { /* the name as it is */ } cur = xlUnescape(nm); if (first === null) first = cur; i = tb + TB.length; tb = s.indexOf(TB, i); continue; }
+      if (a < 0) break; const c = s.charCodeAt(a + RW.length); if (c !== 32 && c !== 62 && c !== 47) { i = a + RW.length; continue; }   // a row group
+      const gt = s.indexOf('>', a); if (gt < 0) break; const self = s.charCodeAt(gt - 1) === 47, m = /table:number-rows-repeated="(\d+)"/.exec(s.slice(a, gt)), rep = m ? +m[1] : 1, e = self ? gt + 1 : s.indexOf(RE, gt); if (e < 0) break;
+      if (cur === (want || first)) { const v = !self && s.slice(gt, e).indexOf(V) >= 0; if (v) { if (any && pending) gaps.push([recs, pending]); pending = 0; any = true; recs += rep; } else if (any) pending += rep; }
+      i = e + (self ? 0 : RE.length);
+    }
+    return recs === lines ? gaps : null;
+  } };
+}
+// Is this text anywhere in the bytes? It looks at every 12th to 20th byte or so and moves on by what it finds there (Boyer-Moore-Horspool): about 1 ms for 4 MB, a tenth of making a string of them.
+const skipper = (text) => { const w = enc.encode(text), n = w.length, sk = new Uint8Array(256).fill(n); for (let i = 0; i < n - 1; i++) sk[w[i]] = n - 1 - i; const z = w[n - 1]; return (u, from = 0, L = u.length) => { let i = from + n - 1; while (i < L) { const c = u[i]; if (c === z) { let k = 1; while (k < n && u[i - k] === w[n - 1 - k]) k++; if (k === n) return i + 1; } i += sk[c]; } return 0; }; };   // the place after the text, or 0
+const hasRepeat = skipper('table:number-rows-repeated="'), rowNext = skipper('</table:table-row><table:table-row'), cellValue = skipper('office:value-type="');
+const LAT = new Map(); for (let i = 128; i < 160; i++) LAT.set(LATIN.decode(Uint8Array.of(i)), i);   // the letters that "latin1" reads differently, back to their bytes
 async function xlsxToCsvFile(file, wantSheet) {
   const { names, wb, sheets, pick } = await xlsxMeta(file, wantSheet);
   if (!names.has(pick.path)) throw new Error('The sheet "' + pick.name + '" is missing from the workbook.');
@@ -1093,8 +1169,9 @@ async function xlsxToCsvFile(file, wantSheet) {
   const qs = sst.map((s) => enc.encode(csvq(s))); let sstBytes = 0; for (const q of qs) sstBytes += q.length;
   const inp = X.alloc(INCAP), out = X.alloc(OUTCAP), sp = X.alloc(sstBytes + 16), so = X.alloc(4 * (sst.length + 1)), kp = X.alloc(kinds.length + 1);
   { const offs = new Uint32Array(sst.length + 1); let M = new Uint8Array(X.memory.buffer), o = 0; for (let i = 0; i < qs.length; i++) { offs[i] = o; M.set(qs[i], sp + o); o += qs[i].length; } offs[qs.length] = o; new Uint32Array(X.memory.buffer, so, sst.length + 1).set(offs); M.set(Uint8Array.from(kinds), kp); }
-  const rd = z.stream.getReader(), parts = []; let acc = [], accN = 0, fill = 0, started = false, setupDone = false, width = 0, base = 0;
-  const flush = () => { const n = X.out_len(); if (!n) return; acc.push(new Uint8Array(X.memory.buffer, out, n).slice()); accN += n; X.out_reset(); if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; } };
+  const rd = z.stream.getReader(), parts = []; let acc = [], accN = 0, fill = 0, started = false, setupDone = false, width = 0, base = 0, piece = [], blanks = 0, lost = false, blank = null; const gapsOf = xlsxBlanks(sst);
+  const flush = () => { const n = X.out_len(); if (!n) return; piece.push(new Uint8Array(X.memory.buffer, out, n).slice()); X.out_reset(); };
+  const keep = () => { for (const b of piece) { acc.push(b); accN += b.length; } piece = []; if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; } };
   const run = (final) => {
     if (!setupDone) {   // the column count comes from <dimension>, else from the first row
       const head = new TextDecoder('latin1').decode(new Uint8Array(X.memory.buffer, inp, Math.min(fill, 1 << 20)));
@@ -1103,7 +1180,9 @@ async function xlsxToCsvFile(file, wantSheet) {
       if (!width) { if (!final) return; throw new Error('The sheet "' + pick.name + '" has no data.'); }
       X.set_base(width ? base : 0); X.setup(inp, out, OUTCAP, width, d1904 ? 1 : 0, sp, so, sst.length, kp, kinds.length); setupDone = true;
     }
-    let p = 0; for (;;) { p = X.process(p, fill, final ? 1 : 0); flush(); const s = X.get_status(); if (s === 2) throw new Error('A cell or row in this sheet is too large to read.'); if (s !== 1) break; }
+    const upto = final ? fill : lastEnd(new Uint8Array(X.memory.buffer, inp, fill), ROWEND, fill) || fill, r0 = X.get_rows();
+    let p = 0; for (;;) { p = X.process(p, upto, final ? 1 : 0); flush(); const s = X.get_status(); if (s === 2) throw new Error('A cell or row in this sheet is too large to read.'); if (s !== 1) break; }
+    { const g = lost ? [] : gapsOf(new Uint8Array(X.memory.buffer, inp, upto), X.get_rows() - r0); if (!g) lost = true; else if (g.length) { if (!blank) blank = enc.encode(width > 1 ? ','.repeat(width - 1) + '\n' : '\n'); piece = withBlanks(piece, g, blank); for (const y of g) blanks += y[1]; } keep(); }
     if (p < fill) new Uint8Array(X.memory.buffer).copyWithin(inp, inp + p, inp + fill); fill -= p;
   };
   for (;;) {
@@ -1112,7 +1191,7 @@ async function xlsxToCsvFile(file, wantSheet) {
   }
   run(true); if (acc.length) parts.push(new Blob(acc));
   const rows = X.get_rows(); if (!rows) throw new Error('The sheet "' + pick.name + '" has no data.');
-  return { file: new File(parts, String(file.name).replace(/\.(xlsx|xlsm)$/i, '') + '.csv', { type: 'text/csv' }), sheet: pick.name, sheets: sheets.length, rows, width, dropped: X.get_dropped() };
+  return { blanks, blankNote: lost ? BLANK_NOTE : '', file: new File(parts, String(file.name).replace(/\.(xlsx|xlsm)$/i, '') + '.csv', { type: 'text/csv' }), sheet: pick.name, sheets: sheets.length, rows, width, dropped: X.get_dropped() };
 }
 // ---- Fixed-width text: columns are found from the first lines (every line has a space in the gap) or taken from the widths the person typed; the text is rewritten as CSV, then imported normally.
 // Fixed-width text: guess the column breaks from the first lines, or take widths typed by the person; convert to CSV text.
@@ -1330,12 +1409,26 @@ async function odsStream(file, wantName, listOnly, onChunkOut) {
   const z = await unzipFile(file, 'content.xml', false, true), X = new WebAssembly.Instance(new WebAssembly.Module(ODS_WASM), {}).exports, enc = new TextEncoder();
   const CAP = 12 << 20, OUTCAP = 16 << 20, INCAP = CAP + (6 << 20), inp = X.alloc(INCAP), out = X.alloc(OUTCAP), nm = X.alloc(65536), wb = enc.encode(wantName || ''), wp = X.alloc(wb.length + 1);
   new Uint8Array(X.memory.buffer).set(wb, wp); X.setup(inp, out, OUTCAP, listOnly ? 0xFFFFFFFF : 0, 0, nm, wp, wb.length);
-  const rd = z.stream.getReader(); let fill = 0;
-  const run = (final) => { let p = 0; for (;;) { p = X.process(p, fill, final ? 1 : 0); const n = X.out_len(); if (n) { if (onChunkOut) onChunkOut(new Uint8Array(X.memory.buffer, out, n).slice()); X.out_reset(); } const s = X.get_status(); if (s === 2) throw new Error('A cell or row in this spreadsheet is too large to read.'); if (s !== 1) break; } if (p < fill) new Uint8Array(X.memory.buffer).copyWithin(inp, inp + p, inp + fill); fill -= p; };
+  const rd = z.stream.getReader(); let fill = 0, piece = [], blanks = 0, lost = listOnly, blank = null; const gapsOf = odsBlanks(wantName), els = () => { let n = 0, t = 0; const u = new Uint8Array(X.memory.buffer, nm, X.get_names_len()); for (let i = 0; i < u.length; i++) if (!u[i]) t++; for (let i = 0; i <= t; i++) n += X.get_trows(i) | 0; return n; };
+  const run = (final) => { const upto = final ? fill : lastEnd(new Uint8Array(X.memory.buffer, inp, fill), ODSEND, fill) || fill, r0 = X.get_rows(), e0 = lost ? 0 : els(), t0 = X.get_names_len();   // whole rows only: a row cut in two could be lost (1 or 2 of 300,000 in a large file)
+    let p = 0, stop = upto, fin = final ? 1 : 0; const u0 = new Uint8Array(X.memory.buffer, inp, upto), rep = !listOnly && hasRepeat(u0); const s0 = rep ? LATIN.decode(u0) : ''; let more = false;
+    const go = () => { for (;;) { p = X.process(p, stop, fin); const n = X.out_len(); if (n) { if (onChunkOut) piece.push(new Uint8Array(X.memory.buffer, out, n).slice()); X.out_reset(); } const s = X.get_status(); if (s === 2) throw new Error('A cell or row in this spreadsheet is too large to read.'); if (s !== 1) break; } };
+    if (s0) {   // the reader writes a row with values and a repeat count of 3 four times (5: 16 times), so such a row is given to it as a plain row, as often as it counts
+      fin = 0; const REP = 'table:number-rows-repeated="';
+      for (let i = s0.indexOf(REP); i >= 0; i = s0.indexOf(REP, i + 1)) {
+        const d = i + REP.length, k = parseInt(s0.slice(d, d + 12), 10); if (!(k > 1)) continue; const e = s0.indexOf('"', d), gt = s0.indexOf('>', e), a = s0.lastIndexOf('<', d); if (e < 0 || gt < 0 || s0.charCodeAt(gt - 1) === 47) continue;
+        const z1 = s0.indexOf('</table:table-row>', gt); if (z1 < 0) break; const v = s0.indexOf('office:value-type="', gt); if (v < 0) break; if (v > z1) continue; const b = z1 + 18;
+        const u = new Uint8Array(X.memory.buffer, inp, upto); u[d] = 49; u[d + 1] = 34; if (e > d) u.fill(32, d + 2, e + 1); stop = a; if (p < a) go(); for (let j = 0; j < k; j++) { p = a; stop = b; go(); if (p !== b) throw new Error('A repeated row in this spreadsheet could not be read.'); } i = b - 1; more = true;
+      }
+      stop = upto; fin = final ? 1 : 0;
+    }
+    go();
+    if (!listOnly) { const n = X.get_rows() - r0; let g = []; if (!lost) { const u = new Uint8Array(X.memory.buffer, inp, upto); const tab = X.get_names_len() !== t0; if (more || tab || !gapsOf.none(n, els() - e0)) g = (!more && !tab && gapsOf.fast(u, n)) || gapsOf.look(s0 || LATIN.decode(u), n); } if (!g) lost = true; else if (g.length) { const w = X.get_width(); if (!blank) blank = enc.encode(w > 1 ? ','.repeat(w - 1) + '\n' : '\n'); piece = withBlanks(piece, g, blank); for (const y of g) blanks += y[1]; } for (const b of piece) onChunkOut(b); piece = []; }
+    if (p < fill) new Uint8Array(X.memory.buffer).copyWithin(inp, inp + p, inp + fill); fill -= p; };
   for (;;) { const { done, value } = await rd.read(); if (done) break; for (let o = 0; o < value.length;) { const n = Math.min(value.length - o, INCAP - fill); if (n <= 0) throw new Error('A row in this spreadsheet is larger than ' + (CAP >> 20) + ' MB.'); new Uint8Array(X.memory.buffer).set(value.subarray(o, o + n), inp + fill); fill += n; o += n; if (fill >= (4 << 20)) run(false); }   /* WebKitGTK hands over the unpacked sheet in very large pieces, so a piece is copied in parts */ }
   run(true);
   const raw = new TextDecoder().decode(new Uint8Array(X.memory.buffer, nm, X.get_names_len())).split('\0').filter(Boolean).map(xlUnescape), trows = raw.map((_, i) => X.get_trows(i));
-  return { names: raw, trows, rows: X.get_rows(), width: X.get_width(), dropped: X.get_dropped() };
+  return { names: raw, trows, rows: X.get_rows(), width: X.get_width(), dropped: X.get_dropped(), blanks, blankNote: lost && !listOnly ? BLANK_NOTE : '' };
 }
 async function odsList(file) { const r = await odsStream(file, '', true); let best = 0; r.trows.forEach((n, i) => { if (n > r.trows[best]) best = i; }); return { entries: r.names.map((n) => ({ name: n, size: -1 })), picked: r.names[best], kind: 'Sheet' }; }
 async function odsToCsvFile(file, wantSheet) {
@@ -1346,7 +1439,7 @@ async function odsToCsvFile(file, wantSheet) {
   }
   if (acc.length) parts.push(new Blob(acc));
   if (!r.rows) throw new Error('The spreadsheet has no data.');
-  return { file: new File(parts, String(file.name).replace(/\.ods$/i, '') + '.csv', { type: 'text/csv' }), sheet: wantSheet || r.sheet || r.names[0], sheets: r.names.length, rows: r.rows, width: r.width, dropped: r.dropped };
+  return { file: new File(parts, String(file.name).replace(/\.ods$/i, '') + '.csv', { type: 'text/csv' }), sheet: wantSheet || r.sheet || r.names[0], sheets: r.names.length, rows: r.rows, width: r.width, dropped: r.dropped, blanks: r.blanks, blankNote: r.blankNote };
 }
 // ---- GeoJSON: a FeatureCollection becomes one row per feature (properties as columns, longitude/latitude for points, other geometry as JSON text), then the NDJSON import runs.
 async function geoStage(m) {
@@ -1998,17 +2091,18 @@ function xlsSheetRows(B, sheet) {
 // Writes the CSV text of one sheet through put(Uint8Array). Header row = first non-empty row; its width fixes the width.
 function xlsToCsv(B, sheetIx, put) {
   const sh = B.sheets[sheetIx], R = xlsSheetRows(B, sh), enc = new TextEncoder(), q = (s) => (/[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
-  let width = 0, rows = 0, dropped = 0, out = [], size = 0;
+  let width = 0, rows = 0, dropped = 0, out = [], size = 0, prev = 0, blanks = 0;
   for (let r = 0; r < R.rows.length; r++) {
     const cells = R.rows[r]; if (!cells) continue;
     let max = -1; for (let c = cells.length - 1; c >= 0; c--) if (cells[c] !== undefined) { max = c; break; } if (max < 0) continue;
     if (!rows) { width = max + 1; for (let c = 0; c < width; c++) if (cells[c] === undefined) cells[c] = 'column_' + (c + 1); }
-    if (max + 1 > width) dropped += max + 1 - width;
+    else if (r - prev > 1) { const b = ','.repeat(width - 1) + '\n'; blanks += r - prev - 1; for (let k = r - prev - 1; k > 0; k--) { out.push(b); size += width; if (size > (4 << 20)) { put(enc.encode(out.join(''))); out = []; size = 0; } } }   /* a row with no value between two data rows stays, as an empty row */
+    prev = r; if (max + 1 > width) dropped += max + 1 - width;
     let line = ''; for (let c = 0; c < width; c++) { if (c) line += ','; const v = cells[c]; if (v !== undefined) line += q(v); }
     out.push(line + '\n'); rows++; size += line.length + 1; if (size > (4 << 20)) { put(enc.encode(out.join(''))); out = []; size = 0; }
   }
   if (out.length) put(enc.encode(out.join('')));
-  return { rows, width, dropped };
+  return { rows, width, dropped, blanks };
 }
 const xlsCache = new WeakMap();
 async function xlsOpen(file) {   // the parsed workbook, or null when the file is not an Excel 97-2003 workbook
@@ -2029,7 +2123,7 @@ async function xlsToCsvFile(file, wantSheet) {
   if (ix >= 0) r = xlsToCsv(B, ix, put);
   else { for (const i of v) { parts.length = 0; acc = []; accN = 0; r = xlsToCsv(B, i, put); ix = i; if (r.rows) break; } }
   if (acc.length) parts.push(new Blob(acc)); if (!r || !r.rows) throw new Error('The sheet has no data.');
-  return { file: new File(parts, String(file.name).replace(/\.[^.]*$/, '') + '.csv', { type: 'text/csv' }), sheet: B.sheets[ix].name, sheets: v.length, rows: r.rows, width: r.width, dropped: r.dropped };
+  return { file: new File(parts, String(file.name).replace(/\.[^.]*$/, '') + '.csv', { type: 'text/csv' }), sheet: B.sheets[ix].name, sheets: v.length, rows: r.rows, width: r.width, dropped: r.dropped, blanks: r.blanks };
 }
 // ---- xlsb (Excel binary workbook, BIFF12): a zip of binary records, read in one pass per sheet (streamed, so a large sheet does not need to fit in memory) into the same CSV text as .xls and .xlsx.
 // Record layout (Microsoft [MS-XLSB], https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xlsb/): type is 1 or 2 bytes, length is 1 to 4 bytes of 7 bits each, high bit = more.
@@ -2079,17 +2173,17 @@ async function xlbOpen(file) {
   xlbCache.set(file, B); return B;
 }
 const xlbVisible = (B) => { const v = B.sheets.filter((s) => s.sheet && !s.hidden); return v.length ? v : B.sheets.filter((s) => s.sheet); };
-// Streams one sheet. onRow(cells) gets each non-empty row as a sparse array of strings (in file order); return true from it to stop early.
+// Streams one sheet. onRow(cells, row number) gets each non-empty row as a sparse array of strings (in file order); return true from it to stop early.
 async function xlbSheet(file, B, sh, onRow) {
   if (!B.names.has(sh.path)) throw new Error('The sheet "' + sh.name + '" is missing from the workbook.');
   const z = await unzipFile(file, sh.path, false, true), rd = z.stream.getReader(), sst = B.sst, kinds = B.kinds, d1904 = B.d1904;
-  let cells = [], stop = false, carry = null;
+  let cells = [], stop = false, carry = null, row = 0;
   const val = (xf, v) => { const k = kinds[xf] | 0; return k && isFinite(v) ? xlsSerial(v, k, d1904) : String(v); };
-  const flush = () => { if (cells.length) { const c = cells; cells = []; if (onRow(c) === true) stop = true; } };
+  const flush = () => { if (cells.length) { const c = cells; cells = []; if (onRow(c, row) === true) stop = true; } };
   const put = (c, s) => { if (s === '' || s === undefined || c > 16383) return; cells[c] = s; };
   const cb = (id, a, len, dv, u8) => {
     switch (id) {
-      case 0x00: flush(); return stop;
+      case 0x00: flush(); row = len >= 4 ? dv.getUint32(a, true) : row + 1; return stop;
       case 0x02: if (len >= 12) { const c = dv.getUint32(a, true); put(c, val(dv.getUint32(a + 4, true) & 0xFFFFFF, xlsRk(dv.getUint32(a + 8, true)))); } break;
       case 0x05: case 0x09: if (len >= 16) { const c = dv.getUint32(a, true); put(c, val(dv.getUint32(a + 4, true) & 0xFFFFFF, dv.getFloat64(a + 8, true))); } break;
       case 0x07: if (len >= 12) put(dv.getUint32(a, true), sst[dv.getUint32(a + 8, true)]); break;
@@ -2118,17 +2212,18 @@ async function xlbToCsvFile(file, wantSheet) {
   const enc = new TextEncoder(), q = (s) => (/[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
   let want = wantSheet ? B.sheets.filter((s) => s.sheet && s.name === wantSheet) : v, res = null;
   for (const sh of want) {
-    const parts = []; let acc = [], accN = 0, width = 0, rows = 0, dropped = 0, out = [], size = 0;
+    const parts = []; let acc = [], accN = 0, width = 0, rows = 0, dropped = 0, out = [], size = 0, prev = 0, blanks = 0;
     const put = (b) => { acc.push(b); accN += b.length; if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; } };
-    await xlbSheet(file, B, sh, (cells) => {
+    await xlbSheet(file, B, sh, (cells, r) => {
       let max = cells.length - 1; while (max >= 0 && cells[max] === undefined) max--; if (max < 0) return;
       if (!rows) { width = max + 1; for (let c = 0; c < width; c++) if (cells[c] === undefined) cells[c] = 'column_' + (c + 1); }
-      if (max + 1 > width) dropped += max + 1 - width;
+      else if (r - prev > 1) { const b = ','.repeat(width - 1) + '\n'; blanks += r - prev - 1; for (let k = r - prev - 1; k > 0; k--) { out.push(b); size += width; if (size > (4 << 20)) { put(enc.encode(out.join(''))); out = []; size = 0; } } }   /* a row with no value between two data rows stays, as in .xls */
+      prev = r; if (max + 1 > width) dropped += max + 1 - width;
       let line = ''; for (let c = 0; c < width; c++) { if (c) line += ','; const x = cells[c]; if (x !== undefined) line += q(x); }
       out.push(line + '\n'); rows++; size += line.length + 1; if (size > (4 << 20)) { put(enc.encode(out.join(''))); out = []; size = 0; }
     });
     if (out.length) put(enc.encode(out.join(''))); if (acc.length) parts.push(new Blob(acc));
-    if (rows) { res = { file: new File(parts, String(file.name).replace(/\.[^.]*$/, '') + '.csv', { type: 'text/csv' }), sheet: sh.name, sheets: v.length, rows, width, dropped }; break; }
+    if (rows) { res = { file: new File(parts, String(file.name).replace(/\.[^.]*$/, '') + '.csv', { type: 'text/csv' }), sheet: sh.name, sheets: v.length, rows, width, dropped, blanks }; break; }
   }
   if (!res) throw new Error('The sheet has no data.');
   return res;
@@ -2215,14 +2310,14 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
   const early = { cancelled: false, pre: true }; jobs.set(m.id, early);   // a cancel that arrives while the file is checked still counts
   try {
     for (let hop = 0; hop < 2 && m.file; hop++) {   // a .zip or .gz is unpacked first (a .gz inside a .zip too); an unpack error is reported, not imported as text
-      if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
-      else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); }
+      if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') + (x.blanks ? ' ' + x.blanks.toLocaleString('en-US') + (x.blanks === 1 ? ' blank row between the rows was kept.' : ' blank rows between the rows were kept.') : '') + (x.blankNote || '') }); }
+      else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') + (x.blanks ? ' ' + x.blanks.toLocaleString('en-US') + (x.blanks === 1 ? ' blank row between the rows was kept.' : ' blank rows between the rows were kept.') : '') + (x.blankNote || '') }); }
       else if (isZip(m.file)) { const z = (!m.noStreamZip && await lazyZipFile(m.file, m.zipEntry)) || await unzipFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: z.file }); send('notice', m.id, { text: 'Opened ' + z.picked + ' from the zip file' + (z.entries.length > 1 ? ' (' + z.entries.length + ' files inside).' : '.') }); }
       else if (isGz(m.file)) { m = Object.assign({}, m, { file: await gunzipFile(m.file) }); send('notice', m.id, { text: 'This file was gzip-compressed, so it was unpacked first.' }); }
       else if (await isArrowFile(m.file)) { const ap = m.noArrow || isFirefox ? null : await arrowPlan(m.file);   /* Firefox: reading Arrow columns directly could hang while the copy was stored (about 1 import in 5); the conversion to CSV does not */ if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
       else if (await isDbfFile(m.file)) { const x = await dbfToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the dBase file' + (x.deleted ? ' (' + x.deleted.toLocaleString('en-US') + ' deleted rows skipped)' : '') + '.' + (x.left.length ? ' Left out (they cannot be read): ' + x.left.slice(0, 5).join(', ') + (x.left.length > 5 ? ', and ' + (x.left.length - 5) + ' more' : '') + '.' : '') }); break; }
       else if (await isDtaFile(m.file)) { const x = await dtaToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Stata file' + (x.labels ? '; value labels are shown as text' : '') + (x.dates ? '; date columns are shown as dates' : '') + '.' }); break; }
-      else if (await xlsOpen(m.file)) { const x = await xlsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel 97-2003 workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') }); break; }
+      else if (await xlsOpen(m.file)) { const x = await xlsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel 97-2003 workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') + (x.blanks ? ' ' + x.blanks.toLocaleString('en-US') + (x.blanks === 1 ? ' blank row between the rows was kept.' : ' blank rows between the rows were kept.') : '') + (x.blankNote || '') }); break; }
       else if (await isSqliteFile(m.file)) { const x = await sqliteToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read table "' + x.table + '" from the SQLite database' + (x.tables > 1 ? ' (' + x.tables + ' tables).' : '.') + (x.blobs ? ' ' + x.blobs + ' binary (BLOB) cells were left empty.' : '') + (x.wal ? ' The database uses write-ahead logging, so changes still in its -wal file are not included.' : '') }); break; }
       else break;
     }
@@ -2881,7 +2976,7 @@ async function openView(m) {
   setTimeout(prepSave, 0);
   if (view && (view.live || view.preview) && view.name === m.name) return send('opened', m.id, { name: m.name, total: view.total, columns: view.columns });   // still being saved: the kept columns answer
   if (view && !view.live && view.name === m.name && view.R && view.cols && !m.fresh) {   // the same dataset is already open (just imported): keep its decoded columns, start with no filter
-    view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map(); if ((view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = PLAINQ;
+    view.qn = (view.qn || 0) + 1; view.indices = null; view.filtered = false; view.pending = null; view.rows = null; view.cache = new Map(); if ((view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = PLAINQ;
     send('opened', m.id, { dictKept: Object.keys(view.dictCols || {}), name: m.name, total: view.total, columns: view.columns, reused: true });
     return scheduleWarm(m, view.total, m.warmDelay == null ? 0 : m.warmDelay);   // the columns the import did not keep are decoded in the background, as after a fresh open
   }
@@ -3340,15 +3435,18 @@ async function queryRows(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   const t0 = performance.now(), active = Object.keys(m.filters || {}).filter((k) => m.filters[k]), plain = !m.sort && !active.length;
   { const k = qKey(m); if (k !== PLAINQ || (view.qsig || PLAINQ) !== PLAINQ) view.cgen = (view.cgen || 0) + 1; view.qsig = k; }   // only a no-filter query on a no-filter view leaves the rows as they were
+  const v = view, my = v.qn = (v.qn || 0) + 1;   // two steps can run at once: only the newest one may set the rows shown (an earlier, slower sort used to put all rows back for the CSV)
+  const show = (idx, pend) => { if (view !== v || v.qn !== my) return false; v.indices = idx; v.filtered = !!idx; v.pending = pend || null; return true; };
   view.pending = null; zoneMinBlocks = m.gate || 0;
-  if (plain) { view.filtered = false; return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: 0, decodedAll: !!view.rows }); }
+  if (plain) { show(null); return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: 0, decodedAll: !!view.rows }); }
   const colOk = view.flat && view.total <= MAX_COLUMN_ROWS;
   if (colOk && !m.noInside) {
     const rest = await dropFullMatch(m.filters, active);
     if (rest) {   // every row matches some filters: run the query with the others only
       const left = Object.keys(rest);
-      if (!left.length && !m.sort) { view.filtered = false; return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: Math.round(performance.now() - t0), decodedAll: !!view.rows, allInside: true }); }
+      if (!left.length && !m.sort) { show(null); return send('queried', m.id, { count: view.total, total: view.total, errors: {}, ms: Math.round(performance.now() - t0), decodedAll: !!view.rows, allInside: true }); }
       m = Object.assign({}, m, { filters: rest });
+      if (view !== v || v.qn !== my) return send('queried', m.id, { count: v.total, total: v.total, errors: {}, ms: 0, stale: true });
       return queryView(Object.assign(m, { noInside: true }));
     }
   }
@@ -3358,7 +3456,7 @@ async function queryRows(m) {
       const col = view.columns.find((c) => c.name === active[0]), q = col && (posMod ||= MODS() || await import('../src/query/positions.mjs')).positionsQuery(m.filters[active[0]], col);
       if (q && await allBlocksHaveZone(col)) {
         const idx = LfcPack.unpack(new Uint8Array(await view.f.arrayBuffer()), Object.assign({ positions: true }, q));
-        view.indices = idx; view.filtered = true;
+        show(idx);
         return send('queried', m.id, { count: idx.length, total: view.total, errors: {}, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: [], byPositions: true });
       }
     } catch (err) { view.posError = String(err && err.message || err); }   // anything unexpected: the column path below gives the answer
@@ -3370,7 +3468,7 @@ async function queryRows(m) {
     if (zp) {   // only the blocks whose number ranges can hold a match are decoded
       const cols = await loadBlocks(zp, names), r = colMod.runColumnQuery(cols, zp.n, view.columns, { filters: m.filters, sort: m.sort }), out = new Uint32Array(r.indices.length);
       for (let k = 0; k < out.length; k++) out[k] = zp.rowOf[r.indices[k]];
-      view.indices = out; view.filtered = true;
+      show(out);
       return send('queried', m.id, { count: out.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, zoneBlocks: zp.blocks.length, blocks: view.R.blocks.length });
     }
     // a filter on a column kept as dictionary ids is answered from the ids (one test per distinct value): its text is not made for every row. A sort that follows with the same filters reuses the rows the filter kept.
@@ -3385,11 +3483,11 @@ async function queryRows(m) {
     if (m.sort && !m.filters[m.sort.col] && !m.stream) { const dk = await dateKeys(m.sort.col); if (dk && dk.length === view.total) { cols[m.sort.col] = dk; qcols = view.columns.map((c) => (c.name === m.sort.col ? Object.assign({}, c, { type: 'number' }) : c)); } }   // a date column sorts as numbers (epoch values read straight from the file), not as 3 million text values parsed one by one
     const tLoad = Math.round(performance.now() - t0), tq0 = performance.now(), tq = useTsFilters(tsF, cols, qcols, m.filters), r = colMod.runColumnQuery(cols, view.total, tq.qcols, { filters: tq.filters, sort: m.sort, top: m.noFirst ? 0 : FIRST_PAGE_ROWS }, { codes, base, fuse: !isFirefox && !m.noFuse });   // fused dictionary + number pass: Chromium Wikimedia filter 108-218 to 105-122 ms with warmFilters; Firefox was faster without it
     if (r.first) {   // first page first: the best rows now, the full order only when a page beyond them (or an export) needs it
-      view.indices = new Uint32Array(r.count); view.indices.set(r.first); const pd = view.pending = { topN: r.first.length, full: r.full, away: null }; view.filtered = true;
+      const idx = new Uint32Array(r.count); idx.set(r.first); const pd = { topN: r.first.length, full: r.full, away: null }, shown = show(idx, pd);
       send('queried', m.id, { count: r.count, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, firstPage: r.first.length, loadMs: tLoad, selMs: Math.round(performance.now() - tq0) });
-      pd.away = sortAway(r, view.total); return;   // handed over after the answer: the copy for the helper is not in the sort's time
+      if (shown) pd.away = sortAway(r, v.total); return;   // handed over after the answer: the copy for the helper is not in the sort's time
     }
-    view.indices = r.indices; view.filtered = true; if (!m.sort && active.length && !Object.keys(r.errors).length) view.sel = { key: selKey, idx: r.indices.slice() }; else if (!base) view.sel = null;
+    if (show(r.indices)) if (!m.sort && active.length && !Object.keys(r.errors).length) view.sel = { key: selKey, idx: r.indices.slice() }; else if (!base) view.sel = null;
     return send('queried', m.id, { count: r.indices.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: false, columnsOnly: names, loadMs: tLoad, posError: view.posError });
   }
   if (!view.rows) {
@@ -3397,7 +3495,7 @@ async function queryRows(m) {
     view.rows = await view.R.rows({ from: 0, count: view.total });
   }
   const r = queryMod.runQuery(view.rows, view.columns, { filters: m.filters, sort: m.sort });
-  view.indices = r.indices; view.filtered = true;
+  show(r.indices);
   send('queried', m.id, { count: r.indices.length, total: view.total, errors: r.errors, ms: Math.round(performance.now() - t0), decodedAll: true });
 }
 const formatScaled = (n, d) => { const a = String(Math.abs(n)).padStart(d + 1, '0'); return (n < 0 ? '-' : '') + a.slice(0, a.length - d) + '.' + a.slice(a.length - d); };   // the same as in query.mjs
