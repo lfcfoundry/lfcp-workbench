@@ -4,6 +4,10 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## December 26
+
+- A file with two columns of the same name keeps every column's own values: after closing the page and through "Save as LFCP". The repeat is renamed (amount, amount_2) and the page says so (2026.12.26.1157).
+
 ## December 25
 
 - **2026.12.25.1629**: New button, See every row as a dot. Pick two number or date columns, circle some dots, and the table, the summaries and Save use only those rows.

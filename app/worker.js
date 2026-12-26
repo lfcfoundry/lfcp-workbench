@@ -2461,7 +2461,19 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
   if (!headers || !headers.length) throw new Error('The file has no JSON lines.');
   return { headers, types: kinds.map((x, c) => ({ type: dateCand[c] ? 'date' : (x || 'string'), nullable: true })), rows, sample, lateKeys: () => { const have = new Set(headers); return [...(t.keys || [])].filter((k) => !have.has(k)); }, refine: (types) => { for (let c = 0; c < headers.length; c++) { if (types[c].type === 'integer' && t.chkDec && t.chkDec.has(headers[c])) types[c].type = 'number'; if (types[c].type === 'date' && t.chkBad && t.chkBad.has(headers[c])) types[c].type = 'string'; } } };
 }
+// Says which repeated or blank headings were given their own names (the same rule the readers below use).
+async function tellRenamed(m) {
+  try {
+    await loadCore(); let raw;
+    if (m.parquet) { pqInit(); if (arrowPlans.get(m.file)) raw = arrowPlans.get(m.file).cols.map((c) => c.name); else { let t = new Uint8Array(await m.file.slice(-1048576).arrayBuffer()); const fl = new DataView(t.buffer, t.length - 8, 4).getUint32(0, true); if (fl + 8 > t.length) t = new Uint8Array(await m.file.slice(-fl - 8).arrayBuffer()); raw = PQ.readFooter(t).cols.map((c) => c.name); } }
+    else { const head = new TextDecoder().decode(new Uint8Array(await m.file.slice(0, 65536).arrayBuffer())).replace(/^\uFEFF/, ''); const d = m.delimiter && m.delimiter !== 'auto' ? m.delimiter : core.detectDelimiter(head); try { new core.DelimitedParser(d, (f) => { raw = Array.from(f); throw 0; }).feed(head, true); } catch { /* the first record is all that is wanted */ } }
+    if (!raw || new Set(raw.map((x, i) => String(x).trim() || 'column_' + i)).size === raw.length) return;
+    const names = core.cleanHeaders(raw), renamed = names.filter((n, i) => n !== (String(raw[i]).trim() || 'column_' + (i + 1)));
+    if (renamed.length) send('notice', m.id, { renamed });
+  } catch { /* the import reports any real problem */ }
+}
 async function importFile(m) {
+  await tellRenamed(m);
   if (m.parquet) { let mm = m; for (let tries = 0; tries < 8; tries++) { const r = await importOnce(mm); if (!r || r === 'mixed' || r.pqExact == null) return; mm = Object.assign({}, mm, { exact: tries >= 2 ? 'all' : (Array.isArray(mm.exact) ? mm.exact : []).concat(r.pqExact) }); } send('error', m.id, { message: 'Too many Parquet columns need exact 64-bit integers.' }); return; }
   const r = await importFile0(m);
   if (r && r.enc) { try { m = Object.assign({}, m, { file: await toUtf8File(m.file), reencoded: true }); } catch (err) { return send('error', m.id, { message: String(err && err.message || err) }); } send('notice', m.id, { text: 'This file is not UTF-8, so it was read as Windows-1252.' }); return importFile0(m); }
@@ -4649,6 +4661,7 @@ async function parseParquet(file, job, progress, t, write, packer, col, setPlan,
   const t0 = performance.now(); let tailN = Math.min(file.size, 1048576), tail = new Uint8Array(await file.slice(file.size - tailN).arrayBuffer());
   const fl = new DataView(tail.buffer, tail.byteLength - 8, 4).getUint32(0, true); if (fl + 8 > tailN && fl + 8 <= file.size) tail = new Uint8Array(await file.slice(file.size - fl - 8).arrayBuffer());
   const AP = arrowPlans.get(file), ft = AP ? { cols: AP.cols, groups: AP.groups } : PQ.readFooter(tail), cols = ft.cols, groups = ft.groups;
+  if (new Set(cols.map((c) => c.name)).size < cols.length) core.cleanHeaders(cols.map((c) => c.name)).forEach((n, i) => { cols[i].name = n; });
   if (!cols.length || !groups.length) throw new Error('This Parquet file has no rows.');
   const KIND = { int: 'integer', decimal: 'number', double: 'number', bool: 'boolean', text: 'string', date: 'date', timestamp: 'date' };
   const headers = cols.map((c) => c.name), types = cols.map((c) => ({ type: KIND[c.kind] || 'string', nullable: true }));
