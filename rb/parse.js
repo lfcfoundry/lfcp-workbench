@@ -82,6 +82,12 @@ function splitLines(text, delim) {   // RFC 4180 rows (quotes, "" escapes, line 
 }
 const RE_LOOSE = /^-?(0|[1-9]\d*)(\.\d+)?$/, numish = (p) => !!p && (p.kind === 'number' || p.kind === 'whole' || !!p.numText);   // numText: kept as text (exact cells) but every sampled cell is a plain number, so >, >=, <, <= compare by value
 const RE_WHOLE = /^-?(0|[1-9]\d{0,9})$/, RE_FREE = /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/;
+// Two columns with one name would share one place (columns are kept by name), so the second replaced the first. Unique headings are left as they are.
+function uniqNames(h) {
+  if (new Set(h).size === h.length) return h;
+  const used = new Set(), own = new Set(h);
+  return h.map((raw, i) => { const base = String(raw).trim() ? String(raw) : 'column_' + (i + 1); let name = base, k = 2; while (used.has(name) || (name !== raw && own.has(name))) name = base + '_' + k++; used.add(name); return name; });
+}
 function guessDate(vals) {
   const v = vals[0]; let m;
   if (/^\d{4}-\d\d-\d\d$/.test(v)) return 1;
@@ -103,7 +109,7 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
     if (cnt.length && cnt[0] > 0 && cnt.every((x) => x === cnt[0]) && cnt[0] > best) { best = cnt[0]; delim = d; } if (cnt.length && cnt[0] > 0 && cnt[0] > loose) { loose = cnt[0]; looseD = d; } }
   if (best < 0 && loose > 0) { best = loose; delim = looseD; }   /* rows of uneven length: the delimiter of the header row */
   const rows = splitLines(text, delim); if (!wholeFile && rows.length > 1) rows.pop();
-  const headers = rows[0] || [], body = rows.slice(1), n = headers.length, plan = [];
+  const raw = rows[0] || [], headers = uniqNames(raw), body = rows.slice(1), n = headers.length, plan = [];
   for (let c = 0; c < n; c++) {
     const vals = body.map((r) => (r[c] == null ? '' : r[c])), ne = vals.filter((v) => v !== '');
     if (!ne.length) { plan.push({ kind: 'text', fmt: 0, numText: 1, blank: 1 }); continue; }   /* nothing filled in yet: each range decides (blank = still nothing filled), so numbers that start far down the file sort and filter by value */
@@ -115,7 +121,7 @@ function sample(bytes, wholeFile, want) {   // want: a delimiter picked by hand 
     const dist = new Set(vals).size; plan.push(Object.assign(dist <= 4096 && dist * 4 <= vals.length ? { kind: 'dict', fmt: 0 } : dist * 5 <= vals.length * 4 ? { kind: 'dict', fmt: 0, tryDict: 1 } : { kind: 'text', fmt: 0 }, nt));   // some repetition in the sample: try labels per range (a 64 KB sample is too small to judge a few thousand distinct values); a range with too many distinct values turns the column back to text
   }
   let hdrEnd = 0; { let q = false; for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b === 34) q = !q; else if (b === 10 && !q) { hdrEnd = i + 1; break; } } }
-  return { delim, found: best > 0, enc, headers, hdrEnd, plan, sampleRows: body.length };
+  return { delim, found: best > 0, enc, renamed: headers.filter((h, i) => h !== raw[i]), headers, hdrEnd, plan, sampleRows: body.length };
 }
 
 // Columns for LfcPack.packBlock (no copies for text, dict, numbers; date columns in ISO form go as typed timestamps, other date forms as text).
@@ -209,5 +215,5 @@ function lfcPlan(b, cols, R) {   /* the plan lfcCols would make from block 0, wi
     if (!fmt) throw Object.assign(new Error('pqfallback'), { pqFallback: true }); return { kind: 'date', fmt };
   });
 }
-self.RbParse = { KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, packColsGen, widenInPlace, textFromCells, widest };
+self.RbParse = { uniqNames, KIND, slashPad, bytesDict, lfcPlan, makeParser, sample, cellText, dateText, guessDate, splitLines, packCols, packColsGen, widenInPlace, textFromCells, widest };
 })();

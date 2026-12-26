@@ -51,6 +51,7 @@
     if (m.type === 'progress') { if (!active) return;   /* a table put back after a canceled file is read again: its counts are not news */ $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice' && m.bad) { status(m.text, true); refresh(); return; }
+    if (m.type === 'notice' && m.renamed) { renNote = 'Repeated or blank headings were renamed so every column keeps its own values: ' + m.renamed.slice(0, 8).join(', ') + (m.renamed.length > 8 ? ', and ' + (m.renamed.length - 8) + ' more' : '') + '.'; return; }
     if (m.type === 'notice') { encNote = m.text || ''; if (m.widths) fwGuess = m.widths; return; }
     if (m.type === 'earlyChart') { if (m.off) ecHide(); else if (!ecFinal) ecDraw(m.key, m.bars, m.rows, false); return; }
     if (m.type === 'previewGrow') { if (G.preview) previewGrow(m); return; }
@@ -92,7 +93,7 @@
     if (!ecKey || ecFinal) return; const key = ecKey; ecFinal = true;
     try { const r = await call({ type: 'groupby', key, aggs: [{ fn: 'count' }], filters: {} }); if (r.type === 'grouped') ecDraw(key, r.rows.slice(0, 8).map((x) => [x[0], +x[1]]), r.rowsUsed, true); else ecHide(); } catch { ecHide(); }
   }
-  let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '';
+  let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '', renNote = '', renFor = null;
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
 
   function show(d, extra) { G.saved = d.name;
@@ -136,7 +137,7 @@
     ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
     const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
     $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
-    const id = 'j' + (++seq); active = id;
+    const id = 'j' + (++seq); active = id; renNote = '';
     let res = null;
     if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
     else if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
@@ -150,7 +151,7 @@
     if (h0) f3Hold(-1);
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('selftest').disabled = false; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
-    if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '')); encNote = ''; if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
+    if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
     else status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled');
     return res;
   }
@@ -259,11 +260,21 @@
     }));
   }
   // openGrid also starts the format 3 helper 1.5 s after a table opens, so the first Save does not wait for it to load.
+  // A table stored before Dec 26, 2026 may hold two columns under one name; one of them then shows the other's values, and they cannot be got back from the stored copy.
+  // The same line says, for a table just imported, which headings were renamed (the status line is soon written over).
+  function dupWarn(cols, name) {
+    const old = $('dupwarn'); if (old) old.remove();
+    const dup = !!cols && new Set(cols.map((c) => c.name)).size < cols.length;
+    if (!dup && !(renFor && renFor.name === name)) return;
+    const p = document.createElement('p'); p.id = 'dupwarn'; if (dup) p.className = 'bad';
+    p.textContent = !dup ? renFor.text : 'Do not rely on this table: it was stored with two columns of the same name, so one may show the other\u2019s values. Import the original file again.';
+    $('gridbox').prepend(p);
+  }
   async function openGrid(name) {
     G.saved = name; status('Opening ' + name + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
