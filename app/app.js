@@ -17,13 +17,17 @@
     return () => { for (const h of hs.values()) h.terminate(); hs.clear(); };
   }
   if (window.__WORKER_URL && !REB) hostHelpers(worker);
-  let seq = 0, active = null, last = null; const waiters = new Map();
-  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  let seq = 0, active = null, last = null, busyN = 0, busyT = 0; const waiters = new Map();
+  const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, 180); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; } }; };
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }));
+  const icon = (kind) => '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' + ({ save: 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8', download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', open: 'M14 4h6v6m-1-5-9 9M18 13v6H4V5h7' , remove: 'm6 6 12 12M18 6 6 18' }[kind] || '')) + '"></path></svg>';
+  const fileStem = (value) => { let s = String(value || 'dataset').split(/[\\/]/).pop().replace(/^Data:\s*/i, ''); const internal = /\.json\.lfc$/i.test(s); s = s.replace(/\.json\.lfc$/i, '').replace(/\.(?:lfcp?|csv|tsv|txt|parquet|html|gz)$/i, ''); if (internal) s = s.replace(/-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9]{8,10})$/i, ''); s = s.replace(/-view$/i, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, ''); return s || 'dataset'; };
+  const readableName = (value) => fileStem(value).replace(/[._-]+/g, ' ').trim() || 'dataset';
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
   const FR = self.FieldReport ? FieldReport.start({ name: 'lfcp-workbench', version: ($('ver') && $('ver').textContent) || '' }) : null;   /* hidden speed report and error log: five quick taps in the top-left corner (no network) */
   const call = (msg) => { if (F3Q && msg.type !== 'page' && msg.type !== 'list') { if (f3T) f3Later(1500); else if (f3W) { f3Hold(1); const p0 = call0(msg); p0.then(() => f3Hold(-1), () => f3Hold(-1)); return p0; } } return call0(msg); };
-  const call0 = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve) => { const id = 'j' + (++seq), t0 = performance.now(); waiters.set(id, FR ? (r) => { if (r && r.type !== 'error') FR.time(msg.type, performance.now() - t0); resolve(r); } : resolve); worker.postMessage(Object.assign({ id }, msg)); }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
+  const call0 = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve, reject) => { const id = 'j' + (++seq), t0 = performance.now(), finish = busyHold(msg), done = (r) => { finish(); if (r && r.type !== 'error') FR && FR.time(msg.type, performance.now() - t0); resolve(r); }; waiters.set(id, done); try { worker.postMessage(Object.assign({ id }, msg)); } catch (e) { waiters.delete(id); finish(); reject(e); } }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -261,17 +265,18 @@
     if ($('samplemode').value === 'random') showRandomSample().catch((e) => { $('samplemsg').textContent = 'Could not get a random sample: ' + e.message; });
     else { sampleSeq++; const d = last && last.dataset; if (d) renderFormatPreview(d); $('samplemsg').textContent = ''; }
   });
-  async function refresh() {
+  async function refresh(force = false) {
+    if (!force && $('panel-saved').hidden) return;
     const r = await call({ type: 'list' }), host = $('saved');
     if (r.message) { host.textContent = r.message; return; }
-    host.innerHTML = (r.storage && r.storage.startsWith('memory') ? '<p class="bad">This browser has no persistent storage API here, so datasets are kept in memory and disappear when the tab closes.</p>' : '') + (r.datasets.length ? table(r.datasets.map((d) => ({ name: d.name, rows: d.rows, size: fmt(d.bytes), source: d.source })), ['name', 'rows', 'size', 'source']) : '<p>No datasets saved in this browser yet.</p>') +
-      ((rec, dec) => (rec.length ? '<p class="bad">Saved files missing from this list (a tab may have closed mid-save). Recover checks each file and lists it again if it is whole: ' + rec.map((o) => esc(o.name) + ' (' + fmt(o.bytes) + ') <button data-rec="' + esc(o.name) + '">Recover</button>').join(' ') + '</p>' : '') + (dec.length ? '<p class="bad">Tables missing from this list. They are whole, but where the decimal point goes was lost with the list, so they are not shown: import the original files again. ' + dec.map((o) => esc(o.name)).join(', ') + '</p>' : ''))(r.incomplete.filter((o) => o.why !== 'decimals'), r.incomplete.filter((o) => o.why === 'decimals')) + '<p id="space"></p>' +
-      r.datasets.map((d) => '<button data-open="' + esc(d.name) + '">Open ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
-      r.datasets.map((d) => '<button data-del="' + esc(d.name) + '">Delete ' + esc(d.name.slice(0, 24)) + '…</button>').join('') +
-      r.incomplete.map((o) => '<button data-del="' + esc(o.name) + '">Remove incomplete ' + esc(o.name.slice(0, 24)) + '…</button>').join('');
-    host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', async () => { if (SAVERUN.size) await savesDone(); openGrid(b.dataset.open); }));
-    host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { const r = await call({ type: 'delete', name: b.dataset.del }); if (r.type === 'error') status('The table could not be deleted: ' + r.message, true); refresh(); }));
-    host.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'recover', name: b.dataset.rec }); status(x.type === 'error' ? x.message : 'Recovered ' + x.name + ': ' + x.rows.toLocaleString() + ' rows. It is back in the list.', x.type === 'error'); refresh(); }));
+    const rec = r.incomplete.filter((o) => o.why !== 'decimals'), dec = r.incomplete.filter((o) => o.why === 'decimals');
+    host.innerHTML = (r.storage && r.storage.startsWith('memory') ? '<p class="saved-warning">This browser has no persistent storage API here, so datasets are kept in memory and disappear when the tab closes.</p>' : '') +
+      (r.datasets.length ? r.datasets.map((d) => '<article class="saved-card"><div><h3>' + esc(readableName(d.name)) + '</h3><p>' + d.rows.toLocaleString() + ' rows · ' + esc(fmt(d.bytes)) + (d.source ? ' · Imported from ' + esc(String(d.source).split(/[\\/]/).pop()) : '') + '</p></div><div class="saved-actions"><button data-open="' + esc(d.name) + '">' + icon('open') + 'Open</button><button class="delete" data-del="' + esc(d.name) + '">' + icon('remove') + 'Delete</button></div></article>').join('') : '<p>No datasets saved in this browser yet.</p>') +
+      (rec.length ? '<div class="saved-warning"><p>These files are missing from the list. Recover checks whether each saved file is complete.</p><div class="saved-recovery">' + rec.map((o) => '<span>' + esc(readableName(o.name)) + ' · ' + esc(fmt(o.bytes)) + '</span><button data-rec="' + esc(o.name) + '">' + icon('open') + 'Recover</button><button class="delete" data-del="' + esc(o.name) + '">' + icon('remove') + 'Remove</button>').join('') + '</div></div>' : '') +
+      (dec.length ? '<div class="saved-warning"><p>These tables are complete, but their decimal-point information was lost with the saved list. Import the original files again to use them.</p><ul>' + dec.map((o) => '<li>' + esc(readableName(o.name)) + '</li>').join('') + '</ul></div>' : '') + '<p id="space" class="saved-space"></p>';
+    host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', async () => { if (SAVERUN.size) await savesDone(); await openGrid(b.dataset.open); activateTab('workbench'); }));
+    host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'delete', name: b.dataset.del }); if (x.type === 'error') status('The table could not be deleted: ' + x.message, true); await refresh(true); }));
+    host.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'recover', name: b.dataset.rec }); status(x.type === 'error' ? x.message : 'Recovered ' + readableName(x.name) + ': ' + x.rows.toLocaleString() + ' rows. It is back in the list.', x.type === 'error'); await refresh(true); }));
     spaceLine(r.storage);
   }
   async function spaceLine(where) {   // space used and left, and whether the browser may clear saved files; asked after the list is drawn, so nothing waits on it
@@ -347,7 +352,7 @@
   }
   function previewOpen(m) { if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
-    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + m.name; buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
+    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
   function previewGrow(m) {
     const was = scaled(); G.count = G.total = m.total; $('gridspace').style.height = spaceHeight() + 'px'; gridInfo();
@@ -357,8 +362,30 @@
     G.preview = false; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 }); $('lookgo').disabled = false; $('findq').disabled = false;
     fillTools(); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; gridInfo(); status('Ready to use. Storing a copy in this browser…'); await loadWindow();
   }
-  function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); }
+  const DOT_FILTER = '\u0001dots', FIND_FILTER = '\u0001find';
+  function drawActiveFilters() {
+    const host = $('activefilters'); if (!host) return;
+    const entries = Object.entries(G.filters).filter(([k, v]) => k === DOT_FILTER ? !!(v && v.line) : k === FIND_FILTER ? !!(v && String(v.q || '').trim()) : !!String(v || '').trim());
+    host.replaceChildren(); host.hidden = !entries.length; if (!entries.length) return;
+    for (const [key, value] of entries) {
+      const label = key === DOT_FILTER ? 'Dot selection' : key === FIND_FILTER ? 'Search ' + String(value.col ? 'in ' + value.col + ': ' : 'any column: ') + '\u201c' + value.q + '\u201d' : key + ': ' + value;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'filter-chip'; b.setAttribute('aria-label', 'Remove row search: ' + label); b.textContent = label + ' ';
+      const x = document.createElement('span'); x.className = 'remove-mark'; x.setAttribute('aria-hidden', 'true'); x.textContent = '\u00d7'; b.append(x); b.addEventListener('click', () => removeRowFilter(key)); host.append(b);
+    }
+    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = 'Clear row searches'; clear.addEventListener('click', clearRowFilters); host.append(clear);
+  }
+  async function removeRowFilter(key) {
+    if (!Object.prototype.hasOwnProperty.call(G.filters, key)) return;
+    delete G.filters[key]; if (key === FIND_FILTER) findReset(); buildHead(); drawActiveFilters();
+    if (G.timer) { clearTimeout(G.timer); G.timer = 0; } return liveQuery();
+  }
+  async function clearRowFilters() {
+    G.filters = NOF(); G.mark = null; findReset(); buildHead(); drawActiveFilters();
+    if (G.timer) { clearTimeout(G.timer); G.timer = 0; } return liveQuery();
+  }
+  function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); drawActiveFilters(); }
   async function applyQuery() {
+    drawActiveFilters();
     const mine = G.asked = (G.asked || 0) + 1, r = await call({ type: 'query', pg: { count: WINDOW, cols: viewCols() || undefined }, filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
     if (mine !== G.asked && !(r && r.type === 'error')) return r;   // a newer filter or sort is on its way: a late answer to the older one must not set the count or the rows
     if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
@@ -386,7 +413,7 @@
   $('picgo').addEventListener('click', async () => {
     if (pic && pic.open) return pic.close();
     if (!pic) { const { makePicture } = window.__M || await import('../src/picture/panel.mjs'); pic ||= makePicture($('pic'), {
-      call, state: () => ({ cols: G.cols, sort: G.sort, name: $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, '') }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
+      call, state: () => ({ cols: G.cols, sort: G.sort, name: readableName($('gridtitle').textContent) }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
       sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
       goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
     }); }
@@ -414,7 +441,7 @@
       buildHead(); applyQuery();
     }));
     $('gridhead').querySelectorAll('[data-filter]').forEach((inp) => inp.addEventListener('input', () => {
-      const c = G.cols[+inp.dataset.filter]; G.filters[c.name] = inp.value; typed(inp.value, c.type);
+      const c = G.cols[+inp.dataset.filter]; G.filters[c.name] = inp.value; drawActiveFilters(); typed(inp.value, c.type);
     }));
   }
   // openGrid also starts the format 3 helper 1.5 s after a table opens, so the first Save does not wait for it to load.
@@ -429,10 +456,10 @@
     $('gridbox').prepend(p);
   }
   async function openGrid(name) {
-    G.saved = name; status('Opening ' + name + '…');
+    G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + r.name; buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -444,7 +471,7 @@
     try { const w = settled(); if (w) await w; status('Preparing CSV…'); r = await call({ type: 'export', delim: ',', bom: bom === undefined ? $('excelbom').checked : bom }); } finally { end(); }
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) {
-      const a = document.createElement('a'), name = String((title || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.csv';
+      const a = document.createElement('a'), name = fileStem(title) + '-view.csv';
       a.href = URL.createObjectURL(r.blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       status('Saved ' + name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(1) + ' MB.');
     }
@@ -481,7 +508,7 @@
     try { const w = settled(); if (w) await w; status('Preparing Parquet…'); r = await call({ type: 'exportParquet' }); } finally { end(); }
     if (r.type === 'error') { status(r.message, true); return r; }
     if (download) {
-      const a = document.createElement('a'), name = String((title || 'data').replace(/^Data: /, '')).replace(/\.[^.]*$/, '') + '-view.parquet';
+      const a = document.createElement('a'), name = fileStem(title) + '-view.parquet';
       a.href = URL.createObjectURL(r.blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       status('Saved ' + name + ': ' + r.rows.toLocaleString() + ' rows, ' + (r.bytes / 1048576).toFixed(1) + ' MB.');
     }
@@ -563,22 +590,22 @@
     const ready = download && pre && pre.g === viewSig() ? pre : null;
     const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
-    let out = r.blob, bytes = r.bytes, f3ms = 0;
+    let out = r.blob, bytes = r.bytes, f3ms = 0, savedName = fileStem(r.name) + (download ? '-view.lfcp' : '.lfcp');
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
       status('Writing the LFCP format 3 file…'); const t3 = performance.now();
       try { const b3 = r.pre ? r.pre : await toFormat3(r); out = new Blob([b3]); bytes = b3.byteLength; f3ms = Math.round(performance.now() - t3); r.f3ms = f3ms; r.f3bytes = bytes; }
       catch (e) { status('Saved in this browser, but the format 3 file could not be written: ' + (e && e.message || e), true); return Object.assign(r, { type: 'error', message: String(e && e.message || e) }); }
-      const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = savedName; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
-    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format 3' : '') + (r.notKept ? '. It is not kept in this browser: ' + r.notKept : ' (also kept in this browser).'), !!r.notKept); const k = KEPT.get(r.stored || r.name); if (r.notKept) { if ($('keep')) $('keep').hidden = true; } else if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
+    status('Saved ' + savedName + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format 3' : '') + (r.notKept ? '. It is not kept in this browser: ' + r.notKept : ' (also kept in this browser).'), !!r.notKept); const k = KEPT.get(r.stored || r.name); if (r.notKept) { if ($('keep')) $('keep').hidden = true; } else if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
   }
   $('dgo').addEventListener('click', () => addColumn($('dsrc').value, $('dfn').value, $('dname').value || $('dfn').value));
   $('ggo').addEventListener('click', () => summarize($('gkey').value, $('gfn').value, $('gcol').value, $('geq').value, $('gkey2').value));
   async function saveSummary(download) {
     status('Saving summary as LFCP…'); const end = saveHold(); let r; try { r = await call({ type: 'exportSummary' }); } finally { end(); }
     if (r.type === 'error') { status(r.message, true); return r; }
-    if (download) { const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name.replace(/-[0-9a-f-]{36}(\.json\.lfc)$/, '$1'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-    status('Saved ' + r.name + ': ' + r.rows.toLocaleString() + ' groups, ' + (r.bytes / 1024).toFixed(1) + ' KB (also kept in this browser).'); return r;
+    if (download) { const a = document.createElement('a'), name = fileStem(r.name) + '.lfcp'; a.href = URL.createObjectURL(r.blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+    status('Saved ' + (download ? fileStem(r.name) + '.lfcp' : readableName(r.name)) + ': ' + r.rows.toLocaleString() + ' groups, ' + (r.bytes / 1024).toFixed(1) + ' KB (also kept in this browser).'); return r;
   }
   $('gsave').addEventListener('click', () => saveSummary(true));
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
@@ -618,9 +645,9 @@
   // Save as web page: the rows now shown as one .html file that opens by itself (app/pagekit.js, loaded on first use)
   $('exportpage').addEventListener('click', async () => {
     if (G.preview) { status('The file is still being read; try again when the rows are all in.', true); return; }
-    const w = settled(); if (w) await w;
-    if (!window.__PAGE) await pageScript('pagekit.js');
-    window.__PAGE.open({ call, name: String(($('gridtitle').textContent || 'data').replace(/^Data: /, '')).replace(/(-view)?-[0-9a-f-]{36}\.json\.lfc$/, '').replace(/\.[^.]*$/, ''), count: G.count, total: G.total });
+    const end = busyHold({ type: 'page-prepare' });
+    try { const w = settled(); if (w) await w; if (!window.__PAGE) await pageScript('pagekit.js'); window.__PAGE.open({ call, name: fileStem($('gridtitle').textContent), count: G.count, total: G.total }); }
+    catch (e) { status('The web page export could not be opened: ' + (e.message || e), true); } finally { end(); }
   });
   window.__wb = { get dots() { return dots; }, lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
   $('closegrid').addEventListener('click', () => { $('gridbox').hidden = true; });
@@ -936,7 +963,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1126 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1149 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
@@ -968,14 +995,20 @@
   let cmpP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
     if (one) window.__TCW = URL.createObjectURL(new Blob(['self.__TCM=' + JSON.stringify(JSON.parse(el('rbwasm').textContent)['table-compare']) + ';\n' + el('tcwsrc').textContent], { type: 'text/javascript' }));
     await pageScript(one ? 'table-compare.js' : '../rb/table-compare.js'); await pageScript('compare.js'); })();
-  $('cmpbox').addEventListener('toggle', cmpLoad, { once: true });
+  const TAB_NAMES = ['workbench', 'compare', 'saved'];
+  function activateTab(name) {
+    for (const key of TAB_NAMES) { const active = key === name, button = $('tab-' + key); button.setAttribute('aria-selected', active); button.tabIndex = active ? 0 : -1; $('panel-' + key).hidden = !active; }
+    if (name === 'compare') { const end = busyHold({ type: 'compare-load' }); $('cmpmsg').textContent = 'Preparing comparison…'; cmpLoad().then(() => { $('cmpmsg').textContent = ''; }, (e) => { $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.'; $('cmpmsg').className = 'bad'; }).finally(end); }
+    if (name === 'saved') refresh(true).catch((e) => { $('saved').textContent = e.message || 'Saved files could not be listed.'; });
+  }
+  for (const key of TAB_NAMES) $('tab-' + key).addEventListener('click', () => activateTab(key));
+  $('panel-workbench').previousElementSibling.addEventListener('keydown', (e) => { const at = TAB_NAMES.indexOf(document.activeElement.id.replace(/^tab-/, '')); let next = null; if (e.key === 'ArrowRight') next = (at + 1) % TAB_NAMES.length; else if (e.key === 'ArrowLeft') next = (at + TAB_NAMES.length - 1) % TAB_NAMES.length; else if (e.key === 'Home') next = 0; else if (e.key === 'End') next = TAB_NAMES.length - 1; if (next != null) { e.preventDefault(); const key = TAB_NAMES[next]; activateTab(key); $('tab-' + key).focus(); } });
   $('copy').addEventListener('click', async () => {
     const text = report(); let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch {}
     if (!ok) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch {} ta.remove(); }
     $('copied').textContent = ok ? 'Copied.' : 'Copy failed; select and copy this text: ' + text.slice(0, 200);
   });
-  refresh();
   if (/[?&]selftest=1/.test(location.search)) selfTest();
   const bt = /[?&]bigtest=(\d+)/.exec(location.search); if (bt) bigTest(+bt[1]);
   const iu = /[?&]importurl=([^&]+)/.exec(location.search);

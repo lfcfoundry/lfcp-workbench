@@ -51,10 +51,10 @@ export function pictureWords(R, sort, end) {
 
 export function makePicture(host, app) {
   let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0;
-  const head = el('p', 'pcm'), note = el('p', 'pcs'), cols = el('div', 'pch'), cv = el('canvas'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close the picture');
-  head.setAttribute('role', 'status'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Every row now shown, squeezed into one picture. The up and down arrow keys read it.'); cv.style.touchAction = 'none';
+  const head = el('p', 'pcm'), note = el('p', 'pcs'), cols = el('div', 'pch'), cv = el('canvas'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
+  head.setAttribute('role', 'status'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Overview of the rows currently shown. Each column shares the same row order from top to bottom. The up and down arrow keys read it.'); cv.style.touchAction = 'none';
   more.append(sum, chips, left); acts.append(go, shut); host.replaceChildren(head, note, cols, cv, acts, more); go.disabled = true;
-  const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#5db8e8', say: '#ff7a6b', rest: '#8c9ba4', track: '#20262a', none: '#4a3d22', ink: '#ececec', mut: '#a6a6a6', band: 'rgba(255,255,255,.2)', alt: '#17384a', bg: '#121416' } : { on: '#006ba2', say: '#e3120b', rest: '#758d99', track: '#eef2f4', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
+  const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#5db8e8', say: '#ff8a7a', rest: '#aebdc5', track: '#20262a', grid: 'rgba(236,236,236,.13)', none: '#4a3d22', ink: '#ececec', mut: '#a6a6a6', band: 'rgba(255,255,255,.2)', alt: '#17384a', bg: '#121416' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.12)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
   const byName = (n) => R.cols.find((c) => c.name === n), most = () => Math.max(3, Math.min(12, Math.floor((host.clientWidth + GAP) / 72))), usual = () => Math.max(3, Math.min(8, Math.floor((host.clientWidth + GAP) / 88)));
   const isSort = (c) => S && S.col === c.name, plain = (c) => !drawable(c) || (isSort(c) && R.marks);   // the sorted text column shows its values, not a bar
   const canShow = (c) => drawable(c) || (isSort(c) && !!R.marks);
@@ -84,17 +84,17 @@ export function makePicture(host, app) {
       b.textContent = cur !== null ? said(c, mean(c, ...band())) : c.kind !== 'num' ? '0 to ' + pct(c.to) : c.type === 'date' ? said(c, c.from) + ' to ' + said(c, c.to) : pictureNumber(c.from, c) + ' to ' + pictureNumber(c.to, c); });
     const each = Math.max(1, Math.round(R.rows / bars.length)), per = each === 1 ? 'one row' : (R.rows % bars.length ? 'about ' : '') + each.toLocaleString('en-US') + ' rows';
     const some = R.rows < R.total ? R.rows.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows' : 'All ' + R.rows.toLocaleString('en-US') + ' rows';
-    if (cur === null) note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Each bar ' + (each === 1 ? 'is ' : 'averages ') + per + '.' + (words.ends ? ' The two numbers are the first and last tenth.' : '') + ' Slide down the picture to read it; tap a column name to sort.';
+    if (cur === null) note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Every column shares the same row order from top to bottom; each bar ' + (each === 1 ? 'is ' : 'averages ') + per + '. Drag or scroll down to inspect a group of rows; tap a column name to sort.' + (words.ends ? ' The two numbers are the first and last tenth.' : '');
     else { const [a, b] = band(); note.textContent = 'Rows ' + (R.cut[a] + 1).toLocaleString('en-US') + ' to ' + R.cut[b].toLocaleString('en-US') + ' (the shaded band), averaged.'; }
     go.disabled = cur === null;
   }
   function draw() {
     raf = 0; if (!R || !R.rows || !host.clientWidth) return; const dpr = Math.min(3, devicePixelRatio || 1), w = host.clientWidth, h = Math.round(Math.max(260, Math.min(460, innerHeight * 0.55)));
     if (W !== w || H !== h || cv.width !== Math.round(w * dpr)) { W = w; H = h; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + 'px'; }
-    const g = cv.getContext('2d'), P = paint(), k = shown.length, cw = (w - GAP * (k - 1)) / k; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const g = cv.getContext('2d'), P = paint(), k = shown.length, cw = (w - GAP * (k - 1)) / k; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = P.bg; g.fillRect(0, 0, w, h);
     const yOf = (j) => R.cut[j] / R.rows * h, font = getComputedStyle(host).fontFamily;
     shown.forEach((n, i) => {
-      const c = byName(n), x = i * (cw + GAP), on = isSort(c); g.fillStyle = P.track; g.fillRect(x, 0, cw, h);
+      const c = byName(n), x = i * (cw + GAP), on = isSort(c); g.fillStyle = P.track; g.fillRect(x, 0, cw, h); g.strokeStyle = P.grid; g.lineWidth = 1; g.beginPath(); for (let q = 1; q < 4; q++) { const y = Math.round(h * q / 4) + .5; g.moveTo(x, y); g.lineTo(x + cw, y); } g.stroke();
       if (on && end < R.bins) { g.fillStyle = P.none; g.fillRect(x, yOf(end), cw, h - yOf(end)); }
       if (on && R.marks) return values(g, P, x, cw, h, yOf, font);
       const now = c.len, was = old && old[n]; g.fillStyle = on ? P.on : n === words.focus ? P.say : P.rest; const zero = c.dots ? 0 : (0 - c.from) / (c.to - c.from);
@@ -128,7 +128,7 @@ export function makePicture(host, app) {
     plan(); words = pictureWords(R, S, end); choose(); head.textContent = words.text; layout(); list(); old = before; if (before) glide();
   }
   async function load() {
-    const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { head.textContent = 'Reading the table'; note.textContent = 'The whole table is being squeezed into one picture.'; for (const e of [cols, cv, acts, more]) e.hidden = true; }
+    const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { head.textContent = 'Preparing table overview'; note.textContent = 'Rows and columns are being summarized into a shared, scrollable row view.'; for (const e of [cols, cv, acts, more]) e.hidden = true; }
     host.setAttribute('aria-busy', 'true'); const r = await app.call({ type: 'picture', sort }); if (my !== req || !open) return;
     if (r.stale) { clearTimeout(timer); timer = setTimeout(() => { if (open && my === req) load(); }, 150); return; }
     host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; for (const e of [cols, cv, acts, more]) e.hidden = true; head.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
