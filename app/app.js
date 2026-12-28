@@ -18,7 +18,8 @@
   }
   if (window.__WORKER_URL && !REB) hostHelpers(worker);
   let seq = 0, active = null, last = null, busyN = 0, busyT = 0; const waiters = new Map();
-  const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, 180); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; } }; };
+  const BUSY_LABELS = { import: 'Reading and checking the file…', open: 'Loading table…', query: 'Loading rows…', page: 'Loading rows…', picture: 'Building the table picture…', dots: 'Preparing row view…', export: 'Preparing CSV…', exportLfcp: 'Saving LFCP…', exportParquet: 'Saving Parquet…', compare: 'Preparing comparison…', 'compare-load': 'Preparing comparison…', 'page-prepare': 'Preparing the results page…' };
+  const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; const label = msg.label || BUSY_LABELS[msg.type] || 'Working…'; $('busytext').textContent = label; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, msg.immediate ? 45 : 100); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; $('busytext').textContent = 'Working…'; } }; };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }));
   const iconPaths = { save: 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8', download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', open: 'M14 4h6v6m-1-5-9 9M18 13v6H4V5h7', remove: 'm6 6 12 12M18 6 6 18' };
   const icon = (kind) => '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' + (iconPaths[kind] || '') + '"></path></svg>';
@@ -101,7 +102,7 @@
   let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '', renNote = '', renFor = null;
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
 
-  const workingRules = new Map();
+  const workingRules = new Map(); let headerRow = -1;
   const WORK_ACTIONS = [
     ['keep', 'Keep loaded value'], ['text', 'Convert to text'], ['number', 'Convert to number'], ['integer', 'Convert to whole number'], ['latitude', 'Convert to latitude'], ['longitude', 'Convert to longitude'],
     ['trim', 'Trim text'], ['upper', 'Uppercase text'], ['lower', 'Lowercase text'], ['first', 'First character'], ['length', 'Text length'],
@@ -117,10 +118,15 @@
   };
   const workingColumnName = (c, r) => {
     const base = `${c.name} (${WORK_ACTION_LABEL[r.action] || r.action})`;
-    const used = new Set((last && last.dataset ? last.dataset.columns : []).map((x) => x.name)); let name = base, n = 2;
+    const d = last && last.dataset, used = new Set(d ? [...d.columns.map((x) => x.name), ...headerNamesFor(d)] : []); let name = base, n = 2;
     while (used.has(name)) name = base + ' ' + n++;
     return name;
   };
+  function headerNamesFor(d) {
+    if (headerRow < 0 || !d.sample || !d.sample[headerRow]) return d.columns.map((c) => c.name);
+    const row = d.sample[headerRow], used = new Set();
+    return d.columns.map((c, i) => { const raw = String(row[c.name] ?? '').trim(), base = raw || 'Column ' + (i + 1); let name = base, n = 2; while (used.has(name)) name = base + ' (' + n++ + ')'; used.add(name); return name; });
+  }
   const previewFormats = (c, action) => {
     const out = [['auto', 'As stored']];
     if (['string', 'number', 'integer'].includes(c.type) || ['number', 'integer', 'latitude', 'longitude'].includes(action)) out.push(['general', 'General number'], ['fixed', 'Fixed decimal places'], ['scientific', 'Scientific notation'], ['percent', 'Percent']);
@@ -129,14 +135,20 @@
     return out;
   };
   const precisionFormats = new Set(['fixed', 'degrees', 'dm', 'dms']);
+  function fillHeaderRows(d) {
+    const select = $('headerrow'), count = Math.min(d.sample.length, Math.max(0, d.rows - 1), 20), names = ['<option value="-1">Keep imported column names</option>'];
+    for (let i = 0; i < count; i++) { const row = d.sample[i], label = d.columns.slice(0, 4).map((c) => String(row[c.name] ?? '').trim() || '(empty)').join(' · ') + (d.columns.length > 4 ? ' · …' : ''); names.push('<option value="' + i + '">Row ' + (i + 1) + ': ' + esc(label.slice(0, 90)) + '</option>'); }
+    select.innerHTML = names.join(''); select.value = '-1'; headerRow = -1;
+  }
   function renderFormatControls(d) {
+    const sourceNames = headerNamesFor(d);
     $('cols').innerHTML = '<div class="colmap">' + d.columns.map((c, i) => {
       const r = workingRules.get(i) || { action: 'keep', view: 'auto', precision: '' }, options = previewFormats(c, r.action);
       const actions = workActionsFor(c), actionOptions = actions.map(([value, label]) => '<option value="' + value + '"' + (r.action === value ? ' selected' : '') + '>' + label + '</option>').join('');
       const viewOptions = options.map(([value, label]) => '<option value="' + value + '"' + (r.view === value ? ' selected' : '') + '>' + label + '</option>').join('');
       const type = (c.coordinate ? c.coordinate + ' · ' : '') + c.type + (c.decimals ? ' (' + c.decimals + ' dp)' : '');
       const precision = precisionFormats.has(r.view);
-      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(c.name) + '</b><small>' + esc(type) + '</small></div>' +
+      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(sourceNames[i]) + '</b><small>' + esc(type) + '</small></div>' +
         '<label class="colmap-control"><span>Work as</span>' + (c.working ? '<em>Already converted</em>' : '<select data-work-action="' + i + '">' + actionOptions + '</select>') + '</label>' +
         '<label class="colmap-control"><span>Preview</span><select data-work-view="' + i + '">' + viewOptions + '</select></label>' +
         '<label class="colmap-control colmap-precision"' + (precision ? '' : ' hidden') + '><span>Places</span><input data-work-precision="' + i + '" type="number" min="0" max="15" step="1" value="' + esc(r.precision) + '" placeholder="Auto" aria-label="Preview precision for ' + esc(c.name) + '"' + (precision ? '' : ' disabled') + '></label></div>';
@@ -202,15 +214,16 @@
   }
   let previewSample = null;
   function renderFormatPreview(d, samples) {
-    const keys = d.columns.slice(0, 12).map((c) => c.name);
-    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(c.name)) keys.push(c.name); if (rule.action !== 'keep') { const name = workingColumnName(c, rule); if (!keys.includes(name)) keys.push(name); } }
-    for (const c of d.columns) if (c.working && !keys.includes(c.name)) keys.push(c.name);
-    $('preview').innerHTML = table((samples || d.sample).map((row) => {
-      const out = Object.create(null); for (const key of keys) out[key] = row[key] ?? '';
+    const names = headerNamesFor(d), rows = headerRow >= 0 ? d.sample.slice(headerRow + 1) : (samples || d.sample), keys = names.slice(0, 12);
+    const dest = (i, c, rule) => workingColumnName(Object.assign({}, c, { name: names[i] }), rule);
+    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(names[i])) keys.push(names[i]); if (rule.action !== 'keep') { const name = dest(i, c, rule); if (!keys.includes(name)) keys.push(name); } }
+    for (let i = 0; i < d.columns.length; i++) if (d.columns[i].working && !keys.includes(names[i])) keys.push(names[i]);
+    $('preview').innerHTML = table(rows.map((row) => {
+      const out = Object.create(null); for (let i = 0; i < d.columns.length; i++) out[names[i]] = row[d.columns[i].name] ?? '';
       for (const [i, rule] of workingRules) {
         const c = d.columns[i]; if (!c) continue;
-        if (rule.action === 'keep') out[c.name] = formatPreviewValue(row[c.name], rule, c);
-        else out[workingColumnName(c, rule)] = formatPreviewValue(convertPreviewValue(row[c.name], rule, c), rule, c);
+        if (rule.action === 'keep') out[names[i]] = formatPreviewValue(row[c.name], rule, c);
+        else out[dest(i, c, rule)] = formatPreviewValue(convertPreviewValue(row[c.name], rule, c), rule, c);
       }
       return out;
     }), keys);
@@ -236,14 +249,23 @@
     if (rule.action === 'keep' && rule.view === 'auto') workingRules.delete(i); else workingRules.set(i, rule);
     const d = last && last.dataset; if (d) { $('sampledetails').open = true; renderFormatPreview(d, previewSample || d.sample); }
     const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep');
-    $('applyworking').disabled = !hasWork;
-    $('workingmsg').textContent = hasWork ? 'Conversions are previewed as new working columns; loaded columns stay intact. Preview formatting changes how values look here without rounding stored numbers.' : workingRules.size ? 'Preview formatting changes how values look here; it does not change the loaded value.' : '';
+    $('applyworking').disabled = !hasWork && headerRow < 0;
+    $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; loaded columns stay intact. Preview formatting changes how values look here without rounding stored numbers.' : workingRules.size ? 'Preview formatting changes how values look here; it does not change the loaded value.' : '';
+  });
+  $('headerrow').addEventListener('change', () => {
+    headerRow = Number($('headerrow').value); if (!Number.isInteger(headerRow) || headerRow < 0) headerRow = -1;
+    const d = last && last.dataset; if (!d) return;
+    if (headerRow >= 0) { $('samplemode').value = 'first'; $('samplemode').disabled = true; previewSample = d.sample; $('samplemsg').textContent = ''; }
+    else { $('samplemode').disabled = false; previewSample = d.sample; }
+    renderFormatControls(d); renderFormatPreview(d, previewSample);
+    const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep'); $('applyworking').disabled = !hasWork && headerRow < 0;
+    $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; the loaded columns stay intact.' : '';
   });
   function show(d, extra) { G.saved = d.name;
     last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
     $('result').hidden = false;
-    $('resultdetails').open = !!(extra && extra.saved); $('sampledetails').open = false; $('samplemode').value = 'first'; $('samplemsg').textContent = '';
+    $('resultdetails').open = !!(extra && extra.saved); $('sampledetails').open = false; $('samplemode').value = 'first'; $('samplemode').disabled = false; $('samplemsg').textContent = ''; fillHeaderRows(d);
     $('summary').textContent = d.saved ? `${d.rows.toLocaleString()} rows, ${d.columns.length} columns. Saved as LFCP in this browser. You can preview or convert columns below.` : `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total.`;
     renderFormatControls(d); renderFormatPreview(d);
   }
@@ -300,6 +322,8 @@
     if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
       const stopped = await Promise.race([savesDone().then(() => false), w.stop]); if (importWait === mine) importWait = null;
       if (stopped) { $('cancel').hidden = true; $('go').disabled = !$('file').files.length; status('Canceled. Nothing was kept.'); return { type: 'canceled' }; } }
+    const loadDone = busyHold({ type: 'import', immediate: true });
+    try {
     ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
     const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
     $('go').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
@@ -320,6 +344,7 @@
     if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
     else status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled');
     return res;
+    } finally { loadDone(); }
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
@@ -353,9 +378,9 @@
     const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
+  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
-    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
+    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow().finally(done);
   }
   function previewGrow(m) {
     const was = scaled(); G.count = G.total = m.total; $('gridspace').style.height = spaceHeight() + 'px'; gridInfo();
@@ -463,11 +488,14 @@
     show({ name: r.name, source: 'Saved in this browser', rows: r.total, columns: r.columns, sample, saved: true }, { saved: true });
   }
   async function openGrid(name, options = {}) {
+    const done = busyHold({ type: 'open', immediate: true });
+    try {
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
     gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.');
     return r;
+    } finally { done(); }
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
   $('gridrows').addEventListener('mouseover', (e) => { const t = e.target; if (t.classList && t.classList.contains('gc') && !t.title) t.title = t.textContent; });   // the full text of a cut-off cell shows on hover (made then, not for every cell)
@@ -591,11 +619,11 @@
   async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   async function toFormat3(r) { if (REB) worker.postMessage({ type: 'outside', on: true }); try { const d = await f3Call({ type: 'save', blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); r.f3split = d.split; return d.bytes; } finally { if (REB) worker.postMessage({ type: 'outside', on: false }); } }
-  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; const end = saveHold(); try { return await saveLfcpRun(download, end); } finally { end(); saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
-  async function saveLfcpRun(download, answered) {
+  async function saveLfcp(download, options = {}) { clearTimeout(preT); saveBusy++; const end = saveHold(); try { return await saveLfcpRun(download, end, options); } finally { end(); saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  async function saveLfcpRun(download, answered, options = {}) {
     askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
     const ready = download && pre && pre.g === viewSig() ? pre : null;
-    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
+    const r = await call(Object.assign({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }, options)); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0, savedName = fileStem(r.name) + (download ? '-view.lfcp' : '.lfcp');
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
@@ -618,14 +646,15 @@
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
   async function applyWorkingFormat() {
     const d = last && last.dataset, rules = [...workingRules.entries()].filter(([, r]) => r.action !== 'keep');
-    if (!d || !rules.length) return;
+    if (!d || (!rules.length && headerRow < 0)) return;
     const sourceName = d.name, baseColumns = d.columns.slice(), baseSample = d.sample.map((row) => Object.assign(Object.create(null), row)); let committed = false;
+    const outputNames = headerNamesFor(d), selectedHeaderRow = headerRow;
     const button = $('applyworking'); button.disabled = true; $('workingmsg').textContent = 'Building converted columns…';
     try {
       if (G.sort || Object.values(G.filters).some(Boolean)) { G.filters = NOF(); G.sort = null; buildHead(); await applyQuery(); }
       const made = [], savedPreviewFormats = [];
       for (const [i, rule] of rules) {
-        const c = d.columns[i], name = workingColumnName(c, rule), fn = rule.action;
+        const c = d.columns[i], name = workingColumnName(Object.assign({}, c, { name: outputNames[i] }), rule), fn = rule.action;
         const r = await call({ type: 'derive', source: c.name, fn, name });
         if (r.type === 'error') throw new Error(r.message);
         G.cols = r.columns; fillTools(); buildHead(); await applyQuery();
@@ -636,12 +665,15 @@
         if (rule.view !== 'auto') savedPreviewFormats.push([madeIndex, { action: 'keep', view: rule.view, precision: rule.precision }]);
         made.push(name);
       }
-      const saved = await saveLfcp(false); if (saved.type === 'error') throw new Error(saved.message);
+      const saved = await saveLfcp(false, selectedHeaderRow >= 0 ? { headerRow: selectedHeaderRow, headerColumns: baseColumns.length } : {}); if (saved.type === 'error') throw new Error(saved.message);
       committed = true;
-      workingRules.clear(); for (const [i, rule] of savedPreviewFormats) workingRules.set(i, rule); renderFormatControls(d); renderFormatPreview(d);
-      $('summary').textContent = `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total. Working columns saved in an internal LFCP copy (${fmt(saved.bytes)}; ${made.join(', ')}); the loaded columns remain available.`;
       $('workingmsg').textContent = 'Saved the converted working dataset as LFCP in this browser (' + fmt(saved.bytes) + ').';
-      const name = saved.stored || saved.name; if (name) await openGrid(name); await refresh();
+      const name = saved.stored || saved.name, opened = name ? await openGrid(name, { showResult: true }) : null; await refresh();
+      if (opened && opened.type !== 'error' && last && last.dataset) {
+        const result = last.dataset; workingRules.clear(); for (const [i, rule] of savedPreviewFormats) workingRules.set(i, rule);
+        renderFormatControls(result); renderFormatPreview(result);
+        $('summary').textContent = `${result.rows.toLocaleString()} rows, ${result.columns.length} columns, ${fmt(saved.bytes)} stored. Saved as LFCP in this browser${selectedHeaderRow >= 0 ? ` using row ${selectedHeaderRow + 1} as column names and omitting it and earlier rows` : ''}${made.length ? ` with converted columns: ${made.join(', ')}` : ''}.`;
+      }
     } catch (e) {
       if (!committed) { d.columns = baseColumns; d.sample = baseSample; try { await openGrid(sourceName); } catch {} renderFormatControls(d); renderFormatPreview(d); }
       $('workingmsg').textContent = 'Could not save the working format: ' + e.message;
