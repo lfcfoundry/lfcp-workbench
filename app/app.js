@@ -200,6 +200,7 @@
     }
     return value;
   }
+  let previewSample = null;
   function renderFormatPreview(d, samples) {
     const keys = d.columns.slice(0, 12).map((c) => c.name);
     for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(c.name)) keys.push(c.name); if (rule.action !== 'keep') { const name = workingColumnName(c, rule); if (!keys.includes(name)) keys.push(name); } }
@@ -233,13 +234,13 @@
       if (action) action.value = rule.action;
     }
     if (rule.action === 'keep' && rule.view === 'auto') workingRules.delete(i); else workingRules.set(i, rule);
-    const d = last && last.dataset; if (d) renderFormatPreview(d);
+    const d = last && last.dataset; if (d) { $('sampledetails').open = true; renderFormatPreview(d, previewSample || d.sample); }
     const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep');
     $('applyworking').disabled = !hasWork;
     $('workingmsg').textContent = hasWork ? 'Conversions are previewed as new working columns; loaded columns stay intact. Preview formatting changes how values look here without rounding stored numbers.' : workingRules.size ? 'Preview formatting changes how values look here; it does not change the loaded value.' : '';
   });
   function show(d, extra) { G.saved = d.name;
-    last = { dataset: d, extra: extra || null };
+    last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
     $('result').hidden = false;
     $('resultdetails').open = false; $('sampledetails').open = false; $('samplemode').value = 'first'; $('samplemsg').textContent = '';
@@ -259,12 +260,13 @@
       return r.rows[0];
     }));
     if (mine !== sampleSeq || $('samplemode').value !== 'random') return;
-    renderFormatPreview(d, rows.map((r) => Object.fromEntries(G.cols.map((c, i) => [c.name, r[i]]))));
+    previewSample = rows.map((r) => Object.fromEntries(G.cols.map((c, i) => [c.name, r[i]])));
+    renderFormatPreview(d, previewSample);
     $('samplemsg').textContent = `A random sample of ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} from ${d.rows.toLocaleString()}.`;
   }
   $('samplemode').addEventListener('change', () => {
     if ($('samplemode').value === 'random') showRandomSample().catch((e) => { $('samplemsg').textContent = 'Could not get a random sample: ' + e.message; });
-    else { sampleSeq++; const d = last && last.dataset; if (d) renderFormatPreview(d); $('samplemsg').textContent = ''; }
+    else { sampleSeq++; previewSample = last && last.dataset && last.dataset.sample; const d = last && last.dataset; if (d) renderFormatPreview(d, previewSample); $('samplemsg').textContent = ''; }
   });
   async function refresh(force = false) {
     if (!force && $('panel-saved').hidden) return;
@@ -321,7 +323,7 @@
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
-  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
+  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; let gridEpoch = 0; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
   // Browsers cap element height (Firefox about 17.8M px), so a very long list scales the scrollbar instead of using real row heights.
   const MAXH = 10000000;
   const scaled = () => G.count * ROW > MAXH, spaceHeight = () => Math.min(G.count * ROW, MAXH);
@@ -351,9 +353,9 @@
     const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { if (pic) pic.close(); if (dots) dots.close(true);
+  function previewOpen(m) { gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
-    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
+    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
   }
   function previewGrow(m) {
     const was = scaled(); G.count = G.total = m.total; $('gridspace').style.height = spaceHeight() + 'px'; gridInfo();
@@ -414,7 +416,7 @@
   $('picgo').addEventListener('click', async () => {
     if (pic && pic.open) return pic.close();
     if (!pic) { const { makePicture } = window.__M || await import('../src/picture/panel.mjs'); pic ||= makePicture($('pic'), {
-      call, state: () => ({ cols: G.cols, sort: G.sort, name: readableName($('gridtitle').textContent) }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
+      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
       sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
       goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
     }); }
@@ -460,7 +462,7 @@
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
+    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); status('Opened. Type in a filter box or click a column name.');
     return r;
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
@@ -651,7 +653,7 @@
     catch (e) { status('The web page export could not be opened: ' + (e.message || e), true); } finally { end(); }
   });
   window.__wb = { get dots() { return dots; }, lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
-  $('closegrid').addEventListener('click', () => { $('gridbox').hidden = true; });
+  $('closegrid').addEventListener('click', () => { const show = $('gridwrap').hidden; $('gridwrap').hidden = !show; $('closegrid').textContent = show ? 'Hide rows' : 'Show rows'; $('closegrid').setAttribute('aria-expanded', String(show)); });
 
   // Self-test: messy generated CSV, imported in the worker, read back, compared row by row.
   async function selfTest() {
@@ -964,7 +966,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1209 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1721 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
@@ -993,13 +995,38 @@
   async function goImport(f, o) { const n = ++goN, r = await runImport(f, false, o); if (n === goN && r && r.type === 'done' && r.dataset && openName !== r.dataset.name) await openGrid(r.dataset.name); }
   $('cancel').addEventListener('click', () => { if (importWait) { const w = importWait; importWait = null; w.end(); return; } if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
-  let cmpP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
+  let cmpP = null, cmpAutoFile = null, cmpAutoEpoch = -1, cmpManual = false, cmpSettingAuto = false; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
     if (one) window.__TCW = URL.createObjectURL(new Blob(['self.__TCM=' + JSON.stringify(JSON.parse(el('rbwasm').textContent)['table-compare']) + ';\n' + el('tcwsrc').textContent], { type: 'text/javascript' }));
     await pageScript(one ? 'table-compare.js' : '../rb/table-compare.js'); await pageScript('compare.js'); })();
+  $('cmpa').addEventListener('change', () => { if (!cmpSettingAuto) { cmpManual = true; cmpAutoFile = null; cmpAutoEpoch = -1; } $('cmpout').hidden = true; $('cmpout').replaceChildren(); });
+  async function fillCompareBaseline(force = false) {
+    if (!G.saved || !G.cols.length || G.preview) { if (force) $('cmpmsg').textContent = 'Open a completed table in Workbench first.'; return false; }
+    const current = $('cmpa').files[0];
+    if (!force && cmpManual) return false;
+    if (!force && current && current !== cmpAutoFile) { cmpManual = true; return false; }
+    if (!force && current === cmpAutoFile && cmpAutoEpoch === gridEpoch) return false;
+    const end = saveHold(); $('cmpmsg').className = ''; $('cmpmsg').textContent = 'Preparing the current table as a CSV baseline…';
+    const filters = Object.assign(NOF(), G.filters), sort = G.sort && { col: G.sort.col, dir: G.sort.dir }, needsRestore = !!sort || Object.values(filters).some(Boolean); let changedView = false, result;
+    try {
+      await savesDone(); const pending = settled(); if (pending) await pending;
+      if (needsRestore) { changedView = true; const all = await call({ type: 'query', filters: NOF(), sort: null, noFirst: true, noPositions: true }); if (!all || all.type === 'error') throw new Error(all && all.message || 'Could not prepare the full table.'); }
+      result = await call({ type: 'export', delim: ',', bom: false });
+      if (!result || result.type === 'error' || !result.blob) throw new Error(result && result.message || 'Could not export the current table as CSV.');
+      const file = new File([result.blob], fileStem($('gridtitle').textContent) + '.csv', { type: 'text/csv' }), transfer = new DataTransfer(); transfer.items.add(file);
+      cmpSettingAuto = true; $('cmpa').files = transfer.files; cmpAutoFile = file; cmpAutoEpoch = gridEpoch; cmpManual = false; $('cmpa').dispatchEvent(new Event('change', { bubbles: true })); cmpSettingAuto = false;
+      $('cmpmsg').textContent = 'Current table loaded as the older CSV. Choose a newer file, then Compare. The snapshot includes all rows, regardless of row searches.';
+      return true;
+    } finally {
+      cmpSettingAuto = false;
+      if (changedView) { try { const pending = settled(); if (pending) await pending; await call({ type: 'query', filters: Object.assign(NOF(), G.filters), sort: G.sort && { col: G.sort.col, dir: G.sort.dir }, noFirst: true, noPositions: true }); } catch {} }
+      end();
+    }
+  }
+  $('cmpcurrent').addEventListener('click', async () => { cmpManual = false; try { await fillCompareBaseline(true); } catch (e) { $('cmpmsg').textContent = e.message || 'Could not prepare the current table.'; $('cmpmsg').className = 'bad'; } });
   const TAB_NAMES = ['workbench', 'compare', 'saved'];
   function activateTab(name) {
     for (const key of TAB_NAMES) { const active = key === name, button = $('tab-' + key); button.setAttribute('aria-selected', active); button.tabIndex = active ? 0 : -1; $('panel-' + key).hidden = !active; }
-    if (name === 'compare') { const end = busyHold({ type: 'compare-load' }); $('cmpmsg').textContent = 'Preparing comparison…'; cmpLoad().then(() => { $('cmpmsg').textContent = ''; }, (e) => { $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.'; $('cmpmsg').className = 'bad'; }).finally(end); }
+    if (name === 'compare') { const end = busyHold({ type: 'compare-load' }); $('cmpmsg').textContent = 'Preparing comparison…'; cmpLoad().then(async () => { const filled = await fillCompareBaseline(false); if (!filled && $('cmpmsg').textContent === 'Preparing comparison…') $('cmpmsg').textContent = G.saved ? '' : 'Open a completed table in Workbench, or choose an older file.'; }).catch((e) => { $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.'; $('cmpmsg').className = 'bad'; }).finally(end); }
     if (name === 'saved') refresh(true).catch((e) => { $('saved').textContent = e.message || 'Saved files could not be listed.'; });
   }
   for (const key of TAB_NAMES) $('tab-' + key).addEventListener('click', () => activateTab(key));
