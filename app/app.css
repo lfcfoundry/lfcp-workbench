@@ -85,14 +85,27 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 #cmpout h3{margin:1.1rem 0 .3rem}#cmpout .hint{margin:.2rem 0 .4rem}
 
 /* Per-column import conversion and preview formatting */
-#cols .colmap{display:grid;gap:.35rem;margin:.5rem 0 1rem}
-#cols .colmap-row{display:grid;grid-template-columns:minmax(9rem,1.2fr) minmax(10rem,1fr) minmax(10rem,1fr) minmax(7rem,.55fr);gap:.5rem;align-items:center;border-bottom:1px solid var(--line);padding:.5rem 0}
+#cols .colmap{display:grid;gap:.2rem;margin:.3rem 0 .6rem}
+#cols .colmap-row{display:grid;grid-template-columns:minmax(9rem,1.2fr) minmax(10rem,1fr) minmax(10rem,1fr) minmax(7rem,.55fr);gap:.4rem;align-items:center;border-bottom:1px solid var(--line);padding:.3rem 0}
 #cols .colmap-source{min-width:0;overflow-wrap:anywhere}
 #cols .colmap-source small{display:block;color:var(--mut)}
 #cols .colmap-row label{display:block;min-width:0;font-size:.82rem;color:var(--mut)}
 #cols .colmap-row label[hidden]{display:none}
 #cols .colmap-row select,#cols .colmap-row input{display:block;box-sizing:border-box;width:100%;max-width:100%;margin:.2rem 0 0}
 @media(max-width:48rem){#cols .colmap-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#cols .colmap-source{grid-column:1/-1}}
+
+/* Readable table sample for the overview panel */
+#pic{border:1px solid var(--line);border-radius:8px;padding:.65rem;background:color-mix(in srgb,var(--line) 13%,var(--bg))}
+#pic .pcm{font-size:1.05rem;font-weight:700;margin:.1rem 0 .2rem}
+#pic .pcs{font-size:.88rem;color:var(--mut);margin:.1rem 0 .5rem;min-height:0}
+.table-overview-scroll{overflow:auto;max-height:55vh;border:1px solid var(--line);border-radius:4px;background:var(--bg)}
+.table-overview{width:max-content;min-width:100%;font-size:.85rem}
+.table-overview th{position:sticky;top:0;background:var(--bg);z-index:1}
+.table-overview th:first-child{left:0;z-index:2}
+.table-overview td{max-width:14rem;min-width:5rem}
+.table-overview-sort,.table-overview-row{margin:0;padding:.15rem .25rem;border:0;color:var(--fg);background:transparent;text-align:left;font-weight:600}
+.table-overview-sort:hover,.table-overview-row:hover{text-decoration:underline}
+#cmpcurrent{margin:.5rem 0}
 
 /* every row as a dot */
 #dots{margin:.5rem 0 1rem}#dots [hidden]{display:none}.dtm{font-size:1.1rem;line-height:1.35;margin:.4rem 0 .5rem;min-height:1.35em;overflow-wrap:anywhere}#dtbox{position:relative;height:min(62vh,36rem);min-height:20rem;border-radius:8px;overflow:hidden;background:#080a18}#dtplot,#dtover{position:absolute;inset:0;width:100%;height:100%}#dtover{touch-action:none;cursor:grab}#dtover.dtdraw{cursor:crosshair}
