@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cUK3bp/GhjhxkRYttBCRbMnGTIwwUSZ88fDwyutjUsM=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-Ti0A2fCppl/LYVePqtVLgYr+7+9ouWObKHDSJGxPpks='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yRc49FtYz+1I6Ny5POyEdcFzn0Bw0gJ2geDRzagHbj8=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-Ti0A2fCppl/LYVePqtVLgYr+7+9ouWObKHDSJGxPpks='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -109,7 +109,7 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.28.1149</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.28.1209</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -23158,7 +23158,7 @@ self.RbFindOld = { make(a) {
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1149 */
+/* build 2026.12.28.1209 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -29482,7 +29482,8 @@ self.LookPanel = (function () {
   let seq = 0, active = null, last = null, busyN = 0, busyT = 0; const waiters = new Map();
   const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, 180); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; } }; };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }));
-  const icon = (kind) => '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' + ({ save: 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8', download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', open: 'M14 4h6v6m-1-5-9 9M18 13v6H4V5h7' , remove: 'm6 6 12 12M18 6 6 18' }[kind] || '')) + '"></path></svg>';
+  const iconPaths = { save: 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8', download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', open: 'M14 4h6v6m-1-5-9 9M18 13v6H4V5h7', remove: 'm6 6 12 12M18 6 6 18' };
+  const icon = (kind) => '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' + (iconPaths[kind] || '') + '"></path></svg>';
   const fileStem = (value) => { let s = String(value || 'dataset').split(/[\\/]/).pop().replace(/^Data:\s*/i, ''); const internal = /\.json\.lfc$/i.test(s); s = s.replace(/\.json\.lfc$/i, '').replace(/\.(?:lfcp?|csv|tsv|txt|parquet|html|gz)$/i, ''); if (internal) s = s.replace(/-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9]{8,10})$/i, ''); s = s.replace(/-view$/i, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, ''); return s || 'dataset'; };
   const readableName = (value) => fileStem(value).replace(/[._-]+/g, ' ').trim() || 'dataset';
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
@@ -30425,7 +30426,7 @@ self.LookPanel = (function () {
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1149 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1209 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
