@@ -12,8 +12,24 @@ const NUM_FNS = {
 };
 const TEXT_FNS = { upper: (s) => s.toUpperCase(), lower: (s) => s.toLowerCase(), trim: (s) => s.trim(), first: (s) => (s ? String.fromCodePoint(s.codePointAt(0)) : '') };
 export const DERIVE_FUNCTIONS = [...Object.keys(NUM_FNS), ...Object.keys(TEXT_FNS)];
-export const isNumberDerive = (fn) => fn in NUM_FNS;
+const VALUE_CONVERT = /^(number|latitude|longitude):(\d{1,2})$/;
+export const isNumberDerive = (fn) => fn in NUM_FNS || VALUE_CONVERT.test(fn);
 export function derive(src, n, fn) {
+  const convert = VALUE_CONVERT.exec(fn);
+  if (convert) {
+    const kind = convert[1], decimals = +convert[2]; if (decimals > 10) throw new Error('Working precision must be between 0 and 10 decimal places.');
+    const scale = 10 ** decimals, limit = kind === 'latitude' ? 90 : kind === 'longitude' ? 180 : Infinity, out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const raw = src[i]; if (raw == null || raw === '') { out[i] = NaN; continue; }
+      const text = typeof raw === 'string' ? raw.trim() : String(raw);
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) { out[i] = NaN; continue; }
+      const value = Number(text);
+      if (!Number.isFinite(value) || value < -limit || value > limit) { out[i] = NaN; continue; }
+      const scaled = value * scale, rounded = Number.isFinite(scaled) ? Math.round(scaled) / scale : value;
+      out[i] = Number(rounded.toFixed(decimals));
+    }
+    return out;
+  }
   if (fn in NUM_FNS) {
     const f = NUM_FNS[fn], out = new Float64Array(n);
     for (let i = 0; i < n; i++) { const s = src[i]; out[i] = typeof s === 'string' ? f(s) : NaN; }
