@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-W4KCZ0dpODUQOUitttT/2ho/SODDp8uw5ce+VZ08ysU=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-S5O5htdeM0cDMP+MzPjYWk5JtwsjYuTijlRhcjkknAE='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G4JO88spWtDDcmUHltRUwhvaV5PLlfp6xQfPxeMYUmQ=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-yfBXlJBlBKI2SUpTz/KMC3mb0NhpA4QMlIS8ZqPzuJg='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -87,12 +87,15 @@ dialog.pg .pglinks label{display:flex;gap:.5rem;margin:.3rem 0}dialog.pg .pglink
 button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #activefilters{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin:-.35rem 0 .65rem}#activefilters[hidden]{display:none}#activefilters button{margin:0;min-height:2.3rem}.filter-chip{display:inline-flex;align-items:center;gap:.35rem;border-color:var(--line);color:var(--fg);background:color-mix(in srgb,var(--line) 32%,var(--bg));max-width:100%;overflow-wrap:anywhere}.filter-chip .remove-mark{font-size:1.15em;color:var(--bad);font-weight:700}.clear-filters{color:var(--bad);border-color:var(--bad);font-weight:600}
 #saved{display:grid;gap:.65rem}.saved-card{display:flex;justify-content:space-between;align-items:center;gap:1rem;border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;min-width:0}.saved-card h3{margin:0;font-size:1rem;overflow-wrap:anywhere}.saved-card p{margin:.15rem 0 0;color:var(--mut);font-size:.9rem;overflow-wrap:anywhere}.saved-actions{display:flex;flex:0 0 auto;gap:.35rem}.saved-actions button{margin:0}.saved-actions .delete{color:var(--bad);border-color:var(--bad)}.saved-warning{border-left:3px solid var(--bad);padding:.6rem .8rem;background:color-mix(in srgb,var(--bad) 9%,var(--bg));overflow-wrap:anywhere}.saved-warning button{margin:.2rem}.saved-recovery{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.saved-space{margin:.5rem 0;color:var(--mut);font-size:.9rem}
-#busy{position:fixed;right:1rem;bottom:1rem;z-index:20;display:flex;align-items:center;gap:.6rem;padding:.65rem .9rem;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--fg);box-shadow:0 4px 20px #0003;font-weight:600}#busy[hidden]{display:none}.spinner{width:1.1rem;height:1.1rem;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:wbspin .8s linear infinite}@keyframes wbspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none;border-right-color:var(--acc)}}
+#busy{position:fixed;inset:0 0 auto;z-index:1000;padding:.45rem 1rem .35rem;background:var(--bg);color:var(--fg);border-bottom:1px solid var(--line);box-shadow:0 2px 14px #0003;font-weight:600;pointer-events:none}#busy[hidden]{display:none}.busy-inner{display:flex;min-height:1.6rem;align-items:center;justify-content:center;gap:.6rem}.spinner{width:1.2rem;height:1.2rem;flex:0 0 auto;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:wbspin .75s linear infinite}.busy-track{height:3px;margin:.3rem -1rem -.35rem;overflow:hidden;background:color-mix(in srgb,var(--acc) 15%,var(--bg))}.busy-track i{display:block;width:32%;height:100%;background:var(--acc);animation:wbbusy 1.1s ease-in-out infinite}@keyframes wbspin{to{transform:rotate(360deg)}}@keyframes wbbusy{from{transform:translateX(-110%)}to{transform:translateX(340%)}}@media(prefers-reduced-motion:reduce){.spinner,.busy-track i{animation:none}.spinner{border-right-color:var(--acc)}.busy-track i{width:100%;opacity:.7}}
 #pic{border:1px solid var(--line);border-radius:8px;padding:.65rem;background:color-mix(in srgb,var(--line) 13%,var(--bg))}#pic canvas{border-radius:4px;outline:1px solid var(--line)}
 @media(max-width:38rem){.saved-card{align-items:flex-start;flex-direction:column}.saved-actions{width:100%}.saved-actions button{flex:1}}
 #cmpout h3{margin:1.1rem 0 .3rem}#cmpout .hint{margin:.2rem 0 .4rem}
 
 /* Per-column import conversion and preview formatting */
+#result .header-row-choice{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;margin:.55rem 0 .15rem;font-weight:600}
+#result .header-row-choice select{max-width:min(100%,34rem);min-width:14rem;height:2.3rem}
+#result #headerrowhint{margin:.15rem 0 .5rem}
 #cols .colmap{display:grid;gap:.1rem;margin:.25rem 0 .5rem}
 #cols .colmap-row{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(12rem,1.35fr) minmax(12rem,1.35fr) minmax(6rem,.55fr);gap:.35rem;align-items:center;border-bottom:1px solid var(--line);padding:.2rem 0}
 #cols .colmap-source{min-width:0;overflow-wrap:anywhere;line-height:1.2}
@@ -120,7 +123,7 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.28.1734</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.28.1743</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -146,7 +149,9 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
   <section id="result" hidden>
     <details id="resultdetails"><summary>Result</summary>
       <p id="summary"></p>
-      <h3>Column conversions</h3><p class="hint">Choose a working value and how it appears in First rows. The loaded columns stay unchanged; saving creates a converted LFCP dataset.</p><div id="cols"></div>
+      <h3>Column conversions</h3><p class="hint">Choose a working value and how it appears in First rows. The loaded columns stay unchanged; saving creates a converted LFCP dataset.</p>
+      <label class="header-row-choice">Use row as column names <select id="headerrow"><option value="-1">Keep imported column names</option></select></label>
+      <p class="hint" id="headerrowhint">Choose a row from First rows when the file has headings inside its data. That row and any rows above it are omitted from the converted LFCP.</p><div id="cols"></div>
       <button id="applyworking" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save converted dataset as LFCP</button> <span id="workingmsg" role="status"></span>
       <details id="sampledetails"><summary>First rows</summary>
         <label>Rows to show <select id="samplemode"><option value="first">First rows</option><option value="random">Random sample</option></select></label>
@@ -191,7 +196,7 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
     <h2>Saved in this browser</h2><div id="saved">Loading…</div>
   </section>
 </main>
-<div id="busy" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span>Working…</span></div>
+<div id="busy" role="status" aria-live="polite" hidden><div class="busy-inner"><span class="spinner" aria-hidden="true"></span><span id="busytext">Working…</span></div><div class="busy-track" aria-hidden="true"><i></i></div></div>
 <script type="text/plain" id="leaf-memcap.js">if((/Android/.test((self.navigator||{}).userAgent||'')||/[#,&]wmax/.test(self.location.hash))&&!/nowmax/.test(self.location.hash)){
 /* Android Chrome gives one tab 128 GB of address room for WebAssembly and reserves each memory's full maximum up front (4 GB when the module names none). The rebuild holds about 110 small memories,
    so the 128 GB was gone after about 30, later ones got no room to grow, and a sort failed with "Unable to grow instance memory" (8 GB phone, Dec 23). Loaded first in each worker, on Android only:
@@ -23170,7 +23175,7 @@ self.RbFindOld = { make(a) {
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1734 */
+/* build 2026.12.28.1743 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -27159,11 +27164,26 @@ async function exportLfcp(m) {
   try {
     const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); const sortBy = await ensureFullA();
     const t0 = performance.now(), PH = { wait: Math.round(tE0 - (m.__a || tE0)), dates: m.__d ? Math.round(m.__d2 - m.__d) : 0, init: Math.round(tE1 - tE0), sort: Math.round(t0 - tE1), sortBy };   // Save's split before its own clock starts: queued, waiting for a date column, the deferred full sort
+    const headerRow = Number.isInteger(m.headerRow) ? m.headerRow : -1, rowOffset = headerRow >= 0 ? headerRow + 1 : 0, sourceNames = new Map(), sourceNameOf = (c) => sourceNames.get(c) || c.name;
+    if (headerRow >= 0 && (headerRow >= view.total - 1 || view.filtered)) throw new Error('Choose a header row that leaves at least one data row, then clear row searches before saving.');
+    let cols = view.columns;
+    if (headerRow >= 0) {
+      const baseCount = Number.isInteger(m.headerColumns) ? m.headerColumns : view.columns.length;
+      if (baseCount < 1 || baseCount > view.columns.length) throw new Error('The selected header row does not match the current columns.');
+      const row = view.live ? view.live.row(headerRow) : (await view.R.rows({ from: headerRow, count: 1 }))[0];
+      if (!row) throw new Error('Could not read the selected header row.');
+      const used = new Set(), names = view.columns.map((c, i) => {
+        if (i >= baseCount) return c.name;
+        const base = String(row[c.name] ?? '').trim() || 'Column ' + (i + 1); let name = base, suffix = 2;
+        while (used.has(name)) name = base + ' (' + suffix++ + ')'; used.add(name); return name;
+      });
+      cols = view.columns.map((c, i) => { if (i >= baseCount) return c; const out = Object.assign({}, c, { name: names[i] }); sourceNames.set(out, c.name); return out; });
+    }
     const cols0 = view.columns, LV = view.live || view.liveL || null, liveB = !m.noLiveBytes && !!(LV && LV.gather) && (cols0.length > 128 || !m.noBytesSave) && cols0.every((c) => view.cols.has(c.name) || LV.isText(c.name));   // a wide table still held as imported chunks: its text cells go to LFC-pack as bytes, so no column is turned into strings first
-    const tsSkip = (c) => !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(c.name) && !!(view.tsCache && view.tsCache.get(c.name));   // epoch seconds already made from the kept bytes: no date text is needed
+    const tsSkip = (c) => { const key = sourceNameOf(c); return !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(key) && !!(view.tsCache && view.tsCache.get(key)); };   // epoch seconds already made from the kept bytes: no date text is needed
     for (const c of cols0) if (c.type === 'date' && !view.cols.has(c.name) && view.tsCache && view.tsCache.get(c.name) && tsOld(view.tsCache.get(c.name))) tsFill(view, c.name);   // before 1970: saved as text
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
-    const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
+    const count = headerRow >= 0 ? view.total - rowOffset : view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     // a file made ahead that is still waiting behind the import's own storage calls is not waited for (Firefox H4: up to 459 ms): Save makes its own, as before
     const oldPath = storingCopy;   // a Save while the import still stores its copy: no made-ahead file (there is none), answer after the catalog write, as before 1006
@@ -27172,12 +27192,12 @@ async function exportLfcp(m) {
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] }; noteColumns(meta, cols);
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
-    const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { if (c.derived || (c.type !== 'string' && (view.cols.has(c.name) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[c.name] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => !!LT && LT.names.has(c.name) && !view.cols.has(c.name), allWarm = liveB || cols.every((c) => view.cols.has(c.name) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
+    const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { const key = sourceNameOf(c); if (c.derived || (c.type !== 'string' && (view.cols.has(key) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[key] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => { const key = sourceNameOf(c); return !!LT && LT.names.has(key) && !view.cols.has(key); }, allWarm = liveB || cols.every((c) => view.cols.has(sourceNameOf(c)) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS || (isChromium && view.live) ? 2 : 13) ? self.__keep : null;
     const ffFew = isFirefox && Math.ceil(count / BATCH) < 32;   // Firefox, up to about 500,000 rows: helpers save no faster (first Save level, second Save 50 ms slower at 200,000 and 400,000 rows), so this thread packs; above that they win (700,000 rows: 2.0 to 1.5 s, second Save 1.04 to 0.48 s)
-    const SP = self.__spare, parOK = !ffFew && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
+    const SP = self.__spare, parOK = headerRow < 0 && !ffFew && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
     let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || ffFew || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
     lent = null; if (!parOK && !npool && !ffFew && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
@@ -27207,20 +27227,20 @@ async function exportLfcp(m) {
       if (m.repack && msgEpoch !== ep) throw new Error('repack stopped');   // the page did something: the repack stops and removes its file
       const end = Math.min(count, start + BATCH); let ts = performance.now();
       if (allWarm && LfcPack.packBlock) {   // every column is in memory: gather the batch column by column and pack it as columns (no row objects, no JSON text)
-        const wJ = par ? par.free() : null, out = byName(), n = end - start, fx = view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
+        const wJ = par ? par.free() : null, out = byName(), n = end - start, fx = headerRow >= 0 ? Uint32Array.from({ length: n }, (_, i) => start + i + rowOffset) : view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
         for (const c of cols) {
           if (wJ && par.skip.has(c.name)) continue;
-          const src = view.cols.get(c.name);
-          if (!src && tsSkip(c)) { const tcol = view.tsCache.get(c.name), t = gatherF(tcol, fx, start, end); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: tcol.fmt }; continue; }
-          if (!src && tOf(c)) { locT ||= LT.L.locate(start, end, fx); out[c.name] = LT.L.gather(c.name, locT); continue; }   // kept text bytes (see keepText): no decode of the saved file
+          const sourceName = sourceNameOf(c), src = view.cols.get(sourceName);
+          if (!src && tsSkip(c)) { const tcol = view.tsCache.get(sourceName), t = gatherF(tcol, fx, start, end); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: tcol.fmt }; continue; }
+          if (!src && tOf(c)) { locT ||= LT.L.locate(start, end, fx); out[c.name] = LT.L.gather(sourceName, locT); continue; }   // kept text bytes (see keepText): no decode of the saved file
           if (!src && !liveB) { const d = dOf(c), a = new Array(n), ids = d.ids, dict = d.dict; if (fx) { for (let i = 0; i < n; i++) a[i] = dict[ids[fx[i]]]; } else for (let i = 0; i < n; i++) a[i] = dict[ids[start + i]]; out[c.name] = a; continue; }
-          if (liveB && !ArrayBuffer.isView(src) && !(view.derived && view.derived.has(c.name)) && !(c.type === 'date' && cols.length <= 128 && !m.noTs)) { if (PP) { const gs = LV.gather(c.name, loc, PZ); for (let q = 0; q < gs.length; q++) { const g = gs[q], nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, g.start.length) : null; outs[q][c.name] = nv || g; } continue; } const fn = c.type === 'number' && LV.numGather && !m.noNumG ? LV.numGather(c.name, loc) : null; if (fn) { out[c.name] = fn; continue; } const g = LV.gather(c.name, loc), nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, n) : null; out[c.name] = nv || g; continue; }   // free-form numbers that print back exactly are saved as numbers, as the import does
+          if (liveB && !ArrayBuffer.isView(src) && !(view.derived && view.derived.has(sourceName)) && !(c.type === 'date' && cols.length <= 128 && !m.noTs)) { if (PP) { const gs = LV.gather(sourceName, loc, PZ); for (let q = 0; q < gs.length; q++) { const g = gs[q], nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, g.start.length) : null; outs[q][c.name] = nv || g; } continue; } const fn = c.type === 'number' && LV.numGather && !m.noNumG ? LV.numGather(sourceName, loc) : null; if (fn) { out[c.name] = fn; continue; } const g = LV.gather(sourceName, loc), nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, n) : null; out[c.name] = nv || g; continue; }   // free-form numbers that print back exactly are saved as numbers, as the import does
           if (!m.noTs && c.type === 'date' && Array.isArray(src)) {   // date text of a fixed width ('YYYY-MM-DD HH:MM:SS[.000000]') goes to packBlock as { kind: 'ts' } epoch seconds: parsed once for all rows (at the end of a live import from the kept bytes, otherwise here from the strings), the saved rows gathered as a typed copy
-            const tc = view.tsCache || (view.tsCache = new Map()); let col = tc.get(c.name);
+            const tc = view.tsCache || (view.tsCache = new Map()); let col = tc.get(sourceName);
             if (col === undefined) { const t0p = performance.now(); col = new Float64Array(src.length); col.fmt = typeof src[0] === 'string' ? 'YYYY-MM-DD HH:MM:SS' + (src[0].length > 19 ? '.' + 'f'.repeat(src[0].length - 20) : '') : null; for (let r = 0; r < src.length; r++) { const v = src[r]; if (typeof v !== 'string' || v.length < 19 || v.charCodeAt(4) !== 45 || v.charCodeAt(10) !== 32 || v.length !== src[0].length || (v.length > 19 && !/^\.0+$/.test(v.slice(19)))) { col = null; break; }
                 const Y = (v.charCodeAt(0) - 48) * 1000 + (v.charCodeAt(1) - 48) * 100 + (v.charCodeAt(2) - 48) * 10 + v.charCodeAt(3) - 48, M = (v.charCodeAt(5) - 48) * 10 + v.charCodeAt(6) - 48, D = (v.charCodeAt(8) - 48) * 10 + v.charCodeAt(9) - 48, h = (v.charCodeAt(11) - 48) * 10 + v.charCodeAt(12) - 48, mi = (v.charCodeAt(14) - 48) * 10 + v.charCodeAt(15) - 48, se = (v.charCodeAt(17) - 48) * 10 + v.charCodeAt(18) - 48;
                 const yy = M <= 2 ? Y - 1 : Y, era = Math.floor(yy / 400), yoe = yy - era * 400, doy = Math.floor((153 * (M + (M > 2 ? -3 : 9)) + 2) / 5) + D - 1, doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy; col[r] = ((era * 146097 + doe - 719468) * 24 + h) * 3600 + mi * 60 + se; }
-              tc.set(c.name, col); }
+              tc.set(sourceName, col); }
             if (col && !tsOld(col)) { const t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = col[fx[i]]; } else t.set(col.subarray(start, end)); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: col.fmt }; continue; }
           }
           if (ArrayBuffer.isView(src)) {   // a number column goes to LFC-pack as a typed array, NaN for an empty cell (lfc-pack 0.14.6: 0.86 to 0.91x the time of a plain array with nulls in Chromium, Firefox and WebKitGTK, same bytes)
@@ -27247,10 +27267,10 @@ async function exportLfcp(m) {
         }
         tm.pack += performance.now() - ts; continue;
       }
-      const objs = view.filtered ? await rowsAt(view.indices, start, end) : view.live ? Array.from({ length: end - start }, (_, i) => view.live.row(start + i)) : await view.R.rows({ from: start, count: end - start });
-      if (!view.filtered && view.derived && view.derived.size) overlayDerived(objs, (i) => start + i);
+      const objs = view.filtered ? await rowsAt(view.indices, start, end) : view.live ? Array.from({ length: end - start }, (_, i) => view.live.row(start + rowOffset + i)) : await view.R.rows({ from: start + rowOffset, count: end - start });
+      if (!view.filtered && view.derived && view.derived.size) overlayDerived(objs, (i) => start + rowOffset + i);
       tm.rows += performance.now() - ts; ts = performance.now(); let text = '';
-      for (const r of objs) { let line = ''; for (let k = 0; k < cols.length; k++) { const v = r[cols[k].name]; line += keyQ[k] + (v == null ? 'null' : JSON.stringify(v)); } text += line + '}\n'; }
+      for (const r of objs) { let line = ''; for (let k = 0; k < cols.length; k++) { const v = r[sourceNameOf(cols[k])]; line += keyQ[k] + (v == null ? 'null' : JSON.stringify(v)); } text += line + '}\n'; }
       tm.text += performance.now() - ts; ts = performance.now(); await write(packer2.push(enc.encode(text))); tm.pack += performance.now() - ts;
     }
     if (pool) { const ts = performance.now(); while (pending > 0 || results.size) { if (failed) throw failed; await drain(); if (pending > 0) await new Promise((r) => { wake = r; }); else if (results.size) throw new Error('Save lost track of a packed block.'); } tm.pack += performance.now() - ts; if (kept) { self.__keepBusy = false; if (self.__keepDrop) dropKeep(); else self.__keepT = setTimeout(dropKeep, 60000); } else if (lent) { const l = lent; lent = null; l.L.give(l.ws); } else if (par) { for (const w of pool) w.onmessage = () => {}; } else pool.forEach((w) => w.terminate()); }   // spare helpers stay for the next Save
@@ -29496,7 +29516,8 @@ self.LookPanel = (function () {
   }
   if (window.__WORKER_URL && !REB) hostHelpers(worker);
   let seq = 0, active = null, last = null, busyN = 0, busyT = 0; const waiters = new Map();
-  const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, 180); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; } }; };
+  const BUSY_LABELS = { import: 'Reading and checking the file…', open: 'Loading table…', query: 'Loading rows…', page: 'Loading rows…', picture: 'Building the table picture…', dots: 'Preparing row view…', export: 'Preparing CSV…', exportLfcp: 'Saving LFCP…', exportParquet: 'Saving Parquet…', compare: 'Preparing comparison…', 'compare-load': 'Preparing comparison…', 'page-prepare': 'Preparing the results page…' };
+  const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; const label = msg.label || BUSY_LABELS[msg.type] || 'Working…'; $('busytext').textContent = label; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, msg.immediate ? 45 : 100); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; $('busytext').textContent = 'Working…'; } }; };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }));
   const iconPaths = { save: 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8', download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', open: 'M14 4h6v6m-1-5-9 9M18 13v6H4V5h7', remove: 'm6 6 12 12M18 6 6 18' };
   const icon = (kind) => '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' + (iconPaths[kind] || '') + '"></path></svg>';
@@ -29579,7 +29600,7 @@ self.LookPanel = (function () {
   let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '', renNote = '', renFor = null;
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
 
-  const workingRules = new Map();
+  const workingRules = new Map(); let headerRow = -1;
   const WORK_ACTIONS = [
     ['keep', 'Keep loaded value'], ['text', 'Convert to text'], ['number', 'Convert to number'], ['integer', 'Convert to whole number'], ['latitude', 'Convert to latitude'], ['longitude', 'Convert to longitude'],
     ['trim', 'Trim text'], ['upper', 'Uppercase text'], ['lower', 'Lowercase text'], ['first', 'First character'], ['length', 'Text length'],
@@ -29595,10 +29616,15 @@ self.LookPanel = (function () {
   };
   const workingColumnName = (c, r) => {
     const base = `${c.name} (${WORK_ACTION_LABEL[r.action] || r.action})`;
-    const used = new Set((last && last.dataset ? last.dataset.columns : []).map((x) => x.name)); let name = base, n = 2;
+    const d = last && last.dataset, used = new Set(d ? [...d.columns.map((x) => x.name), ...headerNamesFor(d)] : []); let name = base, n = 2;
     while (used.has(name)) name = base + ' ' + n++;
     return name;
   };
+  function headerNamesFor(d) {
+    if (headerRow < 0 || !d.sample || !d.sample[headerRow]) return d.columns.map((c) => c.name);
+    const row = d.sample[headerRow], used = new Set();
+    return d.columns.map((c, i) => { const raw = String(row[c.name] ?? '').trim(), base = raw || 'Column ' + (i + 1); let name = base, n = 2; while (used.has(name)) name = base + ' (' + n++ + ')'; used.add(name); return name; });
+  }
   const previewFormats = (c, action) => {
     const out = [['auto', 'As stored']];
     if (['string', 'number', 'integer'].includes(c.type) || ['number', 'integer', 'latitude', 'longitude'].includes(action)) out.push(['general', 'General number'], ['fixed', 'Fixed decimal places'], ['scientific', 'Scientific notation'], ['percent', 'Percent']);
@@ -29607,14 +29633,20 @@ self.LookPanel = (function () {
     return out;
   };
   const precisionFormats = new Set(['fixed', 'degrees', 'dm', 'dms']);
+  function fillHeaderRows(d) {
+    const select = $('headerrow'), count = Math.min(d.sample.length, Math.max(0, d.rows - 1), 20), names = ['<option value="-1">Keep imported column names</option>'];
+    for (let i = 0; i < count; i++) { const row = d.sample[i], label = d.columns.slice(0, 4).map((c) => String(row[c.name] ?? '').trim() || '(empty)').join(' · ') + (d.columns.length > 4 ? ' · …' : ''); names.push('<option value="' + i + '">Row ' + (i + 1) + ': ' + esc(label.slice(0, 90)) + '</option>'); }
+    select.innerHTML = names.join(''); select.value = '-1'; headerRow = -1;
+  }
   function renderFormatControls(d) {
+    const sourceNames = headerNamesFor(d);
     $('cols').innerHTML = '<div class="colmap">' + d.columns.map((c, i) => {
       const r = workingRules.get(i) || { action: 'keep', view: 'auto', precision: '' }, options = previewFormats(c, r.action);
       const actions = workActionsFor(c), actionOptions = actions.map(([value, label]) => '<option value="' + value + '"' + (r.action === value ? ' selected' : '') + '>' + label + '</option>').join('');
       const viewOptions = options.map(([value, label]) => '<option value="' + value + '"' + (r.view === value ? ' selected' : '') + '>' + label + '</option>').join('');
       const type = (c.coordinate ? c.coordinate + ' · ' : '') + c.type + (c.decimals ? ' (' + c.decimals + ' dp)' : '');
       const precision = precisionFormats.has(r.view);
-      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(c.name) + '</b><small>' + esc(type) + '</small></div>' +
+      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(sourceNames[i]) + '</b><small>' + esc(type) + '</small></div>' +
         '<label class="colmap-control"><span>Work as</span>' + (c.working ? '<em>Already converted</em>' : '<select data-work-action="' + i + '">' + actionOptions + '</select>') + '</label>' +
         '<label class="colmap-control"><span>Preview</span><select data-work-view="' + i + '">' + viewOptions + '</select></label>' +
         '<label class="colmap-control colmap-precision"' + (precision ? '' : ' hidden') + '><span>Places</span><input data-work-precision="' + i + '" type="number" min="0" max="15" step="1" value="' + esc(r.precision) + '" placeholder="Auto" aria-label="Preview precision for ' + esc(c.name) + '"' + (precision ? '' : ' disabled') + '></label></div>';
@@ -29680,15 +29712,16 @@ self.LookPanel = (function () {
   }
   let previewSample = null;
   function renderFormatPreview(d, samples) {
-    const keys = d.columns.slice(0, 12).map((c) => c.name);
-    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(c.name)) keys.push(c.name); if (rule.action !== 'keep') { const name = workingColumnName(c, rule); if (!keys.includes(name)) keys.push(name); } }
-    for (const c of d.columns) if (c.working && !keys.includes(c.name)) keys.push(c.name);
-    $('preview').innerHTML = table((samples || d.sample).map((row) => {
-      const out = Object.create(null); for (const key of keys) out[key] = row[key] ?? '';
+    const names = headerNamesFor(d), rows = headerRow >= 0 ? d.sample.slice(headerRow + 1) : (samples || d.sample), keys = names.slice(0, 12);
+    const dest = (i, c, rule) => workingColumnName(Object.assign({}, c, { name: names[i] }), rule);
+    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(names[i])) keys.push(names[i]); if (rule.action !== 'keep') { const name = dest(i, c, rule); if (!keys.includes(name)) keys.push(name); } }
+    for (let i = 0; i < d.columns.length; i++) if (d.columns[i].working && !keys.includes(names[i])) keys.push(names[i]);
+    $('preview').innerHTML = table(rows.map((row) => {
+      const out = Object.create(null); for (let i = 0; i < d.columns.length; i++) out[names[i]] = row[d.columns[i].name] ?? '';
       for (const [i, rule] of workingRules) {
         const c = d.columns[i]; if (!c) continue;
-        if (rule.action === 'keep') out[c.name] = formatPreviewValue(row[c.name], rule, c);
-        else out[workingColumnName(c, rule)] = formatPreviewValue(convertPreviewValue(row[c.name], rule, c), rule, c);
+        if (rule.action === 'keep') out[names[i]] = formatPreviewValue(row[c.name], rule, c);
+        else out[dest(i, c, rule)] = formatPreviewValue(convertPreviewValue(row[c.name], rule, c), rule, c);
       }
       return out;
     }), keys);
@@ -29714,14 +29747,23 @@ self.LookPanel = (function () {
     if (rule.action === 'keep' && rule.view === 'auto') workingRules.delete(i); else workingRules.set(i, rule);
     const d = last && last.dataset; if (d) { $('sampledetails').open = true; renderFormatPreview(d, previewSample || d.sample); }
     const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep');
-    $('applyworking').disabled = !hasWork;
-    $('workingmsg').textContent = hasWork ? 'Conversions are previewed as new working columns; loaded columns stay intact. Preview formatting changes how values look here without rounding stored numbers.' : workingRules.size ? 'Preview formatting changes how values look here; it does not change the loaded value.' : '';
+    $('applyworking').disabled = !hasWork && headerRow < 0;
+    $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; loaded columns stay intact. Preview formatting changes how values look here without rounding stored numbers.' : workingRules.size ? 'Preview formatting changes how values look here; it does not change the loaded value.' : '';
+  });
+  $('headerrow').addEventListener('change', () => {
+    headerRow = Number($('headerrow').value); if (!Number.isInteger(headerRow) || headerRow < 0) headerRow = -1;
+    const d = last && last.dataset; if (!d) return;
+    if (headerRow >= 0) { $('samplemode').value = 'first'; $('samplemode').disabled = true; previewSample = d.sample; $('samplemsg').textContent = ''; }
+    else { $('samplemode').disabled = false; previewSample = d.sample; }
+    renderFormatControls(d); renderFormatPreview(d, previewSample);
+    const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep'); $('applyworking').disabled = !hasWork && headerRow < 0;
+    $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; the loaded columns stay intact.' : '';
   });
   function show(d, extra) { G.saved = d.name;
     last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
     $('result').hidden = false;
-    $('resultdetails').open = !!(extra && extra.saved); $('sampledetails').open = false; $('samplemode').value = 'first'; $('samplemsg').textContent = '';
+    $('resultdetails').open = !!(extra && extra.saved); $('sampledetails').open = false; $('samplemode').value = 'first'; $('samplemode').disabled = false; $('samplemsg').textContent = ''; fillHeaderRows(d);
     $('summary').textContent = d.saved ? `${d.rows.toLocaleString()} rows, ${d.columns.length} columns. Saved as LFCP in this browser. You can preview or convert columns below.` : `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total.`;
     renderFormatControls(d); renderFormatPreview(d);
   }
@@ -29778,6 +29820,8 @@ self.LookPanel = (function () {
     if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
       const stopped = await Promise.race([savesDone().then(() => false), w.stop]); if (importWait === mine) importWait = null;
       if (stopped) { $('cancel').hidden = true; $('go').disabled = !$('file').files.length; status('Canceled. Nothing was kept.'); return { type: 'canceled' }; } }
+    const loadDone = busyHold({ type: 'import', immediate: true });
+    try {
     ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
     const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
     $('go').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
@@ -29798,6 +29842,7 @@ self.LookPanel = (function () {
     if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
     else status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled');
     return res;
+    } finally { loadDone(); }
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
@@ -29831,9 +29876,9 @@ self.LookPanel = (function () {
     const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
+  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
-    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow();
+    fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow().finally(done);
   }
   function previewGrow(m) {
     const was = scaled(); G.count = G.total = m.total; $('gridspace').style.height = spaceHeight() + 'px'; gridInfo();
@@ -29941,11 +29986,14 @@ self.LookPanel = (function () {
     show({ name: r.name, source: 'Saved in this browser', rows: r.total, columns: r.columns, sample, saved: true }, { saved: true });
   }
   async function openGrid(name, options = {}) {
+    const done = busyHold({ type: 'open', immediate: true });
+    try {
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
     gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.');
     return r;
+    } finally { done(); }
   }
   $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
   $('gridrows').addEventListener('mouseover', (e) => { const t = e.target; if (t.classList && t.classList.contains('gc') && !t.title) t.title = t.textContent; });   // the full text of a cut-off cell shows on hover (made then, not for every cell)
@@ -30069,11 +30117,11 @@ self.LookPanel = (function () {
   async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   async function toFormat3(r) { if (REB) worker.postMessage({ type: 'outside', on: true }); try { const d = await f3Call({ type: 'save', blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); r.f3split = d.split; return d.bytes; } finally { if (REB) worker.postMessage({ type: 'outside', on: false }); } }
-  async function saveLfcp(download) { clearTimeout(preT); saveBusy++; const end = saveHold(); try { return await saveLfcpRun(download, end); } finally { end(); saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
-  async function saveLfcpRun(download, answered) {
+  async function saveLfcp(download, options = {}) { clearTimeout(preT); saveBusy++; const end = saveHold(); try { return await saveLfcpRun(download, end, options); } finally { end(); saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  async function saveLfcpRun(download, answered, options = {}) {
     askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
     const ready = download && pre && pre.g === viewSig() ? pre : null;
-    const r = await call({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
+    const r = await call(Object.assign({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }, options)); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0, savedName = fileStem(r.name) + (download ? '-view.lfcp' : '.lfcp');
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
@@ -30096,14 +30144,15 @@ self.LookPanel = (function () {
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
   async function applyWorkingFormat() {
     const d = last && last.dataset, rules = [...workingRules.entries()].filter(([, r]) => r.action !== 'keep');
-    if (!d || !rules.length) return;
+    if (!d || (!rules.length && headerRow < 0)) return;
     const sourceName = d.name, baseColumns = d.columns.slice(), baseSample = d.sample.map((row) => Object.assign(Object.create(null), row)); let committed = false;
+    const outputNames = headerNamesFor(d), selectedHeaderRow = headerRow;
     const button = $('applyworking'); button.disabled = true; $('workingmsg').textContent = 'Building converted columns…';
     try {
       if (G.sort || Object.values(G.filters).some(Boolean)) { G.filters = NOF(); G.sort = null; buildHead(); await applyQuery(); }
       const made = [], savedPreviewFormats = [];
       for (const [i, rule] of rules) {
-        const c = d.columns[i], name = workingColumnName(c, rule), fn = rule.action;
+        const c = d.columns[i], name = workingColumnName(Object.assign({}, c, { name: outputNames[i] }), rule), fn = rule.action;
         const r = await call({ type: 'derive', source: c.name, fn, name });
         if (r.type === 'error') throw new Error(r.message);
         G.cols = r.columns; fillTools(); buildHead(); await applyQuery();
@@ -30114,12 +30163,15 @@ self.LookPanel = (function () {
         if (rule.view !== 'auto') savedPreviewFormats.push([madeIndex, { action: 'keep', view: rule.view, precision: rule.precision }]);
         made.push(name);
       }
-      const saved = await saveLfcp(false); if (saved.type === 'error') throw new Error(saved.message);
+      const saved = await saveLfcp(false, selectedHeaderRow >= 0 ? { headerRow: selectedHeaderRow, headerColumns: baseColumns.length } : {}); if (saved.type === 'error') throw new Error(saved.message);
       committed = true;
-      workingRules.clear(); for (const [i, rule] of savedPreviewFormats) workingRules.set(i, rule); renderFormatControls(d); renderFormatPreview(d);
-      $('summary').textContent = `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total. Working columns saved in an internal LFCP copy (${fmt(saved.bytes)}; ${made.join(', ')}); the loaded columns remain available.`;
       $('workingmsg').textContent = 'Saved the converted working dataset as LFCP in this browser (' + fmt(saved.bytes) + ').';
-      const name = saved.stored || saved.name; if (name) await openGrid(name); await refresh();
+      const name = saved.stored || saved.name, opened = name ? await openGrid(name, { showResult: true }) : null; await refresh();
+      if (opened && opened.type !== 'error' && last && last.dataset) {
+        const result = last.dataset; workingRules.clear(); for (const [i, rule] of savedPreviewFormats) workingRules.set(i, rule);
+        renderFormatControls(result); renderFormatPreview(result);
+        $('summary').textContent = `${result.rows.toLocaleString()} rows, ${result.columns.length} columns, ${fmt(saved.bytes)} stored. Saved as LFCP in this browser${selectedHeaderRow >= 0 ? ` using row ${selectedHeaderRow + 1} as column names and omitting it and earlier rows` : ''}${made.length ? ` with converted columns: ${made.join(', ')}` : ''}.`;
+      }
     } catch (e) {
       if (!committed) { d.columns = baseColumns; d.sample = baseSample; try { await openGrid(sourceName); } catch {} renderFormatControls(d); renderFormatPreview(d); }
       $('workingmsg').textContent = 'Could not save the working format: ' + e.message;

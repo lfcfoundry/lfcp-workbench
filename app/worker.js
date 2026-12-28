@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1734 */
+/* build 2026.12.28.1743 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -3988,11 +3988,26 @@ async function exportLfcp(m) {
   try {
     const tE0 = performance.now(); await LfcPack.init(); const tE1 = performance.now(); const sortBy = await ensureFullA();
     const t0 = performance.now(), PH = { wait: Math.round(tE0 - (m.__a || tE0)), dates: m.__d ? Math.round(m.__d2 - m.__d) : 0, init: Math.round(tE1 - tE0), sort: Math.round(t0 - tE1), sortBy };   // Save's split before its own clock starts: queued, waiting for a date column, the deferred full sort
+    const headerRow = Number.isInteger(m.headerRow) ? m.headerRow : -1, rowOffset = headerRow >= 0 ? headerRow + 1 : 0, sourceNames = new Map(), sourceNameOf = (c) => sourceNames.get(c) || c.name;
+    if (headerRow >= 0 && (headerRow >= view.total - 1 || view.filtered)) throw new Error('Choose a header row that leaves at least one data row, then clear row searches before saving.');
+    let cols = view.columns;
+    if (headerRow >= 0) {
+      const baseCount = Number.isInteger(m.headerColumns) ? m.headerColumns : view.columns.length;
+      if (baseCount < 1 || baseCount > view.columns.length) throw new Error('The selected header row does not match the current columns.');
+      const row = view.live ? view.live.row(headerRow) : (await view.R.rows({ from: headerRow, count: 1 }))[0];
+      if (!row) throw new Error('Could not read the selected header row.');
+      const used = new Set(), names = view.columns.map((c, i) => {
+        if (i >= baseCount) return c.name;
+        const base = String(row[c.name] ?? '').trim() || 'Column ' + (i + 1); let name = base, suffix = 2;
+        while (used.has(name)) name = base + ' (' + suffix++ + ')'; used.add(name); return name;
+      });
+      cols = view.columns.map((c, i) => { if (i >= baseCount) return c; const out = Object.assign({}, c, { name: names[i] }); sourceNames.set(out, c.name); return out; });
+    }
     const cols0 = view.columns, LV = view.live || view.liveL || null, liveB = !m.noLiveBytes && !!(LV && LV.gather) && (cols0.length > 128 || !m.noBytesSave) && cols0.every((c) => view.cols.has(c.name) || LV.isText(c.name));   // a wide table still held as imported chunks: its text cells go to LFC-pack as bytes, so no column is turned into strings first
-    const tsSkip = (c) => !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(c.name) && !!(view.tsCache && view.tsCache.get(c.name));   // epoch seconds already made from the kept bytes: no date text is needed
+    const tsSkip = (c) => { const key = sourceNameOf(c); return !m.noTs && c.type === 'date' && cols0.length <= 128 && !view.cols.has(key) && !!(view.tsCache && view.tsCache.get(key)); };   // epoch seconds already made from the kept bytes: no date text is needed
     for (const c of cols0) if (c.type === 'date' && !view.cols.has(c.name) && view.tsCache && view.tsCache.get(c.name) && tsOld(view.tsCache.get(c.name))) tsFill(view, c.name);   // before 1970: saved as text
     if (!liveB && !SAVE_IDS) { if (view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c)).map((c) => c.name)); } else if (!liveB && view.total <= 3000000) await warmCols(cols0.filter((c) => !tsSkip(c) && !(!c.derived && !view.cols.has(c.name) && view.dictCols && view.dictCols[c.name] && view.dictCols[c.name].ids.length === view.total)).map((c) => c.name)); const tWarm = performance.now() - t0;
-    const cols = view.columns, count = view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
+    const count = headerRow >= 0 ? view.total - rowOffset : view.filtered ? view.indices.length : view.total, keyQ = cols.map((c, i) => (i ? ',' : '{') + JSON.stringify(c.name) + ':');
     name = safe(view.name.replace(/-[0-9a-f-]{36}\.json\.lfc$/, '')) + '-view-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)) + '.json.lfc';
     // a file made ahead that is still waiting behind the import's own storage calls is not waited for (Firefox H4: up to 459 ms): Save makes its own, as before
     const oldPath = storingCopy;   // a Save while the import still stores its copy: no made-ahead file (there is none), answer after the catalog write, as before 1006
@@ -4001,12 +4016,12 @@ async function exportLfcp(m) {
     const meta = { producer: 'LFCFoundry Workbench', producerVersion: '0.2.0', sourceFormat: 'lfcp', sourceName: 'view of ' + view.name.slice(0, 150), sourceBytes: 0, tables: [{ name: 'rows', rows: count, columns: cols.slice(0, 128).map((c, i) => ({ id: 'field-' + (i + 1), name: c.name.slice(0, 100), type: c.type, nullable: c.nullable !== false })) }] }; noteColumns(meta, cols);
     let outBytes = 0;
     const write = async (parts) => { for (const p of parts) { await writable.write(p); outBytes += p.byteLength; } };
-    const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { if (c.derived || (c.type !== 'string' && (view.cols.has(c.name) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[c.name] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => !!LT && LT.names.has(c.name) && !view.cols.has(c.name), allWarm = liveB || cols.every((c) => view.cols.has(c.name) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
+    const wideS = liveB && cols0.length > 128 && !m.noWideSave, BATCH = m.batch || 16384, PIECE = wideS ? (m.piece || 1024) : 0, tm = { rows: 0, text: 0, pack: 0 }, dOf = (c) => { const key = sourceNameOf(c); if (c.derived || (c.type !== 'string' && (view.cols.has(key) || !SAVE_IDS))) return null; const d = view.dictCols ? view.dictCols[key] : null; return d && d.ids.length === view.total ? d : null; }, LT = !liveB && !m.noKeptText && view.liveT ? view.liveT : null, tOf = (c) => { const key = sourceNameOf(c); return !!LT && LT.names.has(key) && !view.cols.has(key); }, allWarm = liveB || cols.every((c) => view.cols.has(sourceNameOf(c)) || dOf(c) || tOf(c) || tsSkip(c)),   /* a column kept as dictionary ids counts as in memory: its cells for the saved rows come from the ids */ popts = Object.assign({ level: 3, blockBytes: m.blockBytes || (cols.length >= 40 ? 8388608 : 2097152), share: false }, m.repack ? {} : NOTRIAL);   // a repack (idle, after a Save) uses the default: the number-format trial, smaller files   // wide tables: 8 MiB blocks, as the import writes them
     const packer2 = LfcPack.packStream(Object.assign({}, popts, { meta }));
     // Batches are packed on up to three helper threads while this thread gathers the next one; the packed blocks are written in order (LFC-pack packBlock / pushPacked, as the import does).
     const kept = !m.noKeep && self.__keep && self.__keep.length >= 2 && Math.ceil(count / (PIECE || BATCH)) >= (wideS || (isChromium && view.live) ? 2 : 13) ? self.__keep : null;
     const ffFew = isFirefox && Math.ceil(count / BATCH) < 32;   // Firefox, up to about 500,000 rows: helpers save no faster (first Save level, second Save 50 ms slower at 200,000 and 400,000 rows), so this thread packs; above that they win (700,000 rows: 2.0 to 1.5 s, second Save 1.04 to 0.48 s)
-    const SP = self.__spare, parOK = !ffFew && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
+    const SP = self.__spare, parOK = headerRow < 0 && !ffFew && !m.noPar && liveB && !wideS && !!SP && SP.L === LV && SP.ws.length > 0 && allWarm && !!LfcPack.packBlock && Math.ceil(count / BATCH) >= 2;   // a live table with spare helpers: batches are gathered and packed by them from shared memory
     // WebKitGTK, wide table, import still storing its copy: Save packs on this thread. New pack threads start cold there (JavaScriptCore) and compete with the storing (cloud H6 Save 1.67-1.74 s to 0.94 s, A/A within 4%); Chromium and Firefox showed no change, so they keep the threads
     let pool = null; const npool = parOK || m.noPool || (wideS && !kept && self.__lend && !m.freshPool && /AppleWebKit(?!.*Chrome)/.test((self.navigator && navigator.userAgent) || '')) || ffFew || !(isFirefox || kept || wideS) || !allWarm || !LfcPack.packBlock ? 0 : Math.min(kept ? kept.length : 3, Math.ceil(count / (PIECE || BATCH)));   // Firefox only: in Chromium the helper threads were no faster (pack 0.44-0.62 s against 0.36-0.50 s on this thread)
     lent = null; if (!parOK && !npool && !ffFew && !m.noLend && self.__lend && allWarm && LfcPack.packBlock && view.live && Math.ceil(count / (PIECE || BATCH)) >= 2) { const L0 = self.__lend, l = { L: L0, ws: [], wp: new Map() }; pool = []; if (L0.want((w) => { l.ws.push(w); l.wp.set(w, 0); w.onmessage = saveMsg(w); pool.push(w); })) lent = l; else pool = null; }   // Chromium: the import's own pack workers join this Save as they come free
@@ -4036,20 +4051,20 @@ async function exportLfcp(m) {
       if (m.repack && msgEpoch !== ep) throw new Error('repack stopped');   // the page did something: the repack stops and removes its file
       const end = Math.min(count, start + BATCH); let ts = performance.now();
       if (allWarm && LfcPack.packBlock) {   // every column is in memory: gather the batch column by column and pack it as columns (no row objects, no JSON text)
-        const wJ = par ? par.free() : null, out = byName(), n = end - start, fx = view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
+        const wJ = par ? par.free() : null, out = byName(), n = end - start, fx = headerRow >= 0 ? Uint32Array.from({ length: n }, (_, i) => start + i + rowOffset) : view.filtered ? view.indices.subarray(start, end) : null, loc = liveB && (!wJ || par.needLoc) ? LV.locate(start, end, fx) : null, PZ = PIECE && n > PIECE ? PIECE : 0, PP = !!(PZ && loc && loc.ord), outs = PP ? Array.from({ length: Math.ceil(n / PZ) }, () => ({})) : null; let locT = null;   // the batch's row numbers are cut out once, not looked up per cell
         for (const c of cols) {
           if (wJ && par.skip.has(c.name)) continue;
-          const src = view.cols.get(c.name);
-          if (!src && tsSkip(c)) { const tcol = view.tsCache.get(c.name), t = gatherF(tcol, fx, start, end); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: tcol.fmt }; continue; }
-          if (!src && tOf(c)) { locT ||= LT.L.locate(start, end, fx); out[c.name] = LT.L.gather(c.name, locT); continue; }   // kept text bytes (see keepText): no decode of the saved file
+          const sourceName = sourceNameOf(c), src = view.cols.get(sourceName);
+          if (!src && tsSkip(c)) { const tcol = view.tsCache.get(sourceName), t = gatherF(tcol, fx, start, end); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: tcol.fmt }; continue; }
+          if (!src && tOf(c)) { locT ||= LT.L.locate(start, end, fx); out[c.name] = LT.L.gather(sourceName, locT); continue; }   // kept text bytes (see keepText): no decode of the saved file
           if (!src && !liveB) { const d = dOf(c), a = new Array(n), ids = d.ids, dict = d.dict; if (fx) { for (let i = 0; i < n; i++) a[i] = dict[ids[fx[i]]]; } else for (let i = 0; i < n; i++) a[i] = dict[ids[start + i]]; out[c.name] = a; continue; }
-          if (liveB && !ArrayBuffer.isView(src) && !(view.derived && view.derived.has(c.name)) && !(c.type === 'date' && cols.length <= 128 && !m.noTs)) { if (PP) { const gs = LV.gather(c.name, loc, PZ); for (let q = 0; q < gs.length; q++) { const g = gs[q], nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, g.start.length) : null; outs[q][c.name] = nv || g; } continue; } const fn = c.type === 'number' && LV.numGather && !m.noNumG ? LV.numGather(c.name, loc) : null; if (fn) { out[c.name] = fn; continue; } const g = LV.gather(c.name, loc), nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, n) : null; out[c.name] = nv || g; continue; }   // free-form numbers that print back exactly are saved as numbers, as the import does
+          if (liveB && !ArrayBuffer.isView(src) && !(view.derived && view.derived.has(sourceName)) && !(c.type === 'date' && cols.length <= 128 && !m.noTs)) { if (PP) { const gs = LV.gather(sourceName, loc, PZ); for (let q = 0; q < gs.length; q++) { const g = gs[q], nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, g.start.length) : null; outs[q][c.name] = nv || g; } continue; } const fn = c.type === 'number' && LV.numGather && !m.noNumG ? LV.numGather(sourceName, loc) : null; if (fn) { out[c.name] = fn; continue; } const g = LV.gather(sourceName, loc), nv = c.type === "number" ? numFromText(g.bytes, g.start, g.end, n) : null; out[c.name] = nv || g; continue; }   // free-form numbers that print back exactly are saved as numbers, as the import does
           if (!m.noTs && c.type === 'date' && Array.isArray(src)) {   // date text of a fixed width ('YYYY-MM-DD HH:MM:SS[.000000]') goes to packBlock as { kind: 'ts' } epoch seconds: parsed once for all rows (at the end of a live import from the kept bytes, otherwise here from the strings), the saved rows gathered as a typed copy
-            const tc = view.tsCache || (view.tsCache = new Map()); let col = tc.get(c.name);
+            const tc = view.tsCache || (view.tsCache = new Map()); let col = tc.get(sourceName);
             if (col === undefined) { const t0p = performance.now(); col = new Float64Array(src.length); col.fmt = typeof src[0] === 'string' ? 'YYYY-MM-DD HH:MM:SS' + (src[0].length > 19 ? '.' + 'f'.repeat(src[0].length - 20) : '') : null; for (let r = 0; r < src.length; r++) { const v = src[r]; if (typeof v !== 'string' || v.length < 19 || v.charCodeAt(4) !== 45 || v.charCodeAt(10) !== 32 || v.length !== src[0].length || (v.length > 19 && !/^\.0+$/.test(v.slice(19)))) { col = null; break; }
                 const Y = (v.charCodeAt(0) - 48) * 1000 + (v.charCodeAt(1) - 48) * 100 + (v.charCodeAt(2) - 48) * 10 + v.charCodeAt(3) - 48, M = (v.charCodeAt(5) - 48) * 10 + v.charCodeAt(6) - 48, D = (v.charCodeAt(8) - 48) * 10 + v.charCodeAt(9) - 48, h = (v.charCodeAt(11) - 48) * 10 + v.charCodeAt(12) - 48, mi = (v.charCodeAt(14) - 48) * 10 + v.charCodeAt(15) - 48, se = (v.charCodeAt(17) - 48) * 10 + v.charCodeAt(18) - 48;
                 const yy = M <= 2 ? Y - 1 : Y, era = Math.floor(yy / 400), yoe = yy - era * 400, doy = Math.floor((153 * (M + (M > 2 ? -3 : 9)) + 2) / 5) + D - 1, doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy; col[r] = ((era * 146097 + doe - 719468) * 24 + h) * 3600 + mi * 60 + se; }
-              tc.set(c.name, col); }
+              tc.set(sourceName, col); }
             if (col && !tsOld(col)) { const t = new Float64Array(n); if (fx) { for (let i = 0; i < n; i++) t[i] = col[fx[i]]; } else t.set(col.subarray(start, end)); out[c.name] = { kind: 'ts', unit: 's', values: t, fmt: col.fmt }; continue; }
           }
           if (ArrayBuffer.isView(src)) {   // a number column goes to LFC-pack as a typed array, NaN for an empty cell (lfc-pack 0.14.6: 0.86 to 0.91x the time of a plain array with nulls in Chromium, Firefox and WebKitGTK, same bytes)
@@ -4076,10 +4091,10 @@ async function exportLfcp(m) {
         }
         tm.pack += performance.now() - ts; continue;
       }
-      const objs = view.filtered ? await rowsAt(view.indices, start, end) : view.live ? Array.from({ length: end - start }, (_, i) => view.live.row(start + i)) : await view.R.rows({ from: start, count: end - start });
-      if (!view.filtered && view.derived && view.derived.size) overlayDerived(objs, (i) => start + i);
+      const objs = view.filtered ? await rowsAt(view.indices, start, end) : view.live ? Array.from({ length: end - start }, (_, i) => view.live.row(start + rowOffset + i)) : await view.R.rows({ from: start + rowOffset, count: end - start });
+      if (!view.filtered && view.derived && view.derived.size) overlayDerived(objs, (i) => start + rowOffset + i);
       tm.rows += performance.now() - ts; ts = performance.now(); let text = '';
-      for (const r of objs) { let line = ''; for (let k = 0; k < cols.length; k++) { const v = r[cols[k].name]; line += keyQ[k] + (v == null ? 'null' : JSON.stringify(v)); } text += line + '}\n'; }
+      for (const r of objs) { let line = ''; for (let k = 0; k < cols.length; k++) { const v = r[sourceNameOf(cols[k])]; line += keyQ[k] + (v == null ? 'null' : JSON.stringify(v)); } text += line + '}\n'; }
       tm.text += performance.now() - ts; ts = performance.now(); await write(packer2.push(enc.encode(text))); tm.pack += performance.now() - ts;
     }
     if (pool) { const ts = performance.now(); while (pending > 0 || results.size) { if (failed) throw failed; await drain(); if (pending > 0) await new Promise((r) => { wake = r; }); else if (results.size) throw new Error('Save lost track of a packed block.'); } tm.pack += performance.now() - ts; if (kept) { self.__keepBusy = false; if (self.__keepDrop) dropKeep(); else self.__keepT = setTimeout(dropKeep, 60000); } else if (lent) { const l = lent; lent = null; l.L.give(l.ws); } else if (par) { for (const w of pool) w.onmessage = () => {}; } else pool.forEach((w) => w.terminate()); }   // spare helpers stay for the next Save
