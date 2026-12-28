@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-21WZhVOTVquphPiyC18z6xUxV2lHeYbr/1kCYyPmW8M=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-tQIYWiM3DGTvMiVV6tPJKf8bbHBlP4V+mV6k1XvtD4w='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-JfXBOSMGGFl+hVmIPoE7VWGFps4qPEcIQNzb1thsZL4=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-UavFGdpnbUvwuw1HbbiWJsEBFU82L9IALk8dU1Oi1rw='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#dfe8ec;--surface:#fff;--soft:#eef3f4;--fg:#14282f;--mut:#40555c;--line:#cfdadd;--acc:#12363f;--bad:#b3372f;--shadow:0 1px 2px #0002,0 10px 34px #0f2a3a26}
@@ -85,7 +85,8 @@ dialog.pg .pglinks label{display:flex;gap:.5rem;margin:.3rem 0}dialog.pg .pglink
 .app-tabs{display:flex;gap:.4rem;border-bottom:1px solid var(--line);margin:0 0 1.2rem;overflow-x:auto}.app-tabs button{flex:0 0 auto;border:0;border-bottom:3px solid transparent;border-radius:4px 4px 0 0;color:var(--mut);margin:0;padding:.65rem .8rem}.app-tabs button[aria-selected=true]{color:var(--acc);border-bottom-color:var(--acc);font-weight:700}.app-tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 #panel-workbench>section{margin-bottom:1.5rem}
 button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#activefilters{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin:-.35rem 0 .65rem}#activefilters[hidden]{display:none}#activefilters button{margin:0;min-height:2.3rem}.filter-chip{display:inline-flex;align-items:center;gap:.35rem;border-color:var(--line);color:var(--fg);background:color-mix(in srgb,var(--line) 32%,var(--bg));max-width:100%;overflow-wrap:anywhere}.filter-chip .remove-mark{font-size:1.15em;color:var(--bad);font-weight:700}.clear-filters{color:var(--bad);border-color:var(--bad);font-weight:600}
+#activefilters{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;margin:-.35rem 0 .65rem}#activefilters[hidden]{display:none}#activefilters>button{margin:0;min-height:2.75rem}.filter-chip{display:inline-flex;align-items:center;gap:.5rem;max-width:100%;padding:.2rem .25rem .2rem .65rem;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--line) 22%,var(--bg))}.filter-label{min-width:0;overflow-wrap:anywhere}.filter-remove{flex:0 0 auto;margin:0!important;min-height:2.5rem;padding:.35rem .7rem;color:var(--bad);border-color:color-mix(in srgb,var(--bad) 55%,var(--line));font-size:.86rem;font-weight:650}.clear-filters{color:var(--bad);border-color:var(--bad);font-weight:650}
+#tools .derive-box{padding:.8rem .9rem;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--line) 11%,var(--bg))}#tools .derive-box>b{display:block}#tools .derive-box>p{margin:.3rem 0 .6rem}#tools .derive-controls{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem .8rem}#tools .derive-controls label{display:grid;gap:.2rem;font-size:.86rem;font-weight:600}#tools .derive-controls button{margin:0}
 #saved{display:grid;gap:.65rem}.saved-card{display:flex;justify-content:space-between;align-items:center;gap:1rem;border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;min-width:0}.saved-card h3{margin:0;font-size:1rem;overflow-wrap:anywhere}.saved-card p{margin:.15rem 0 0;color:var(--mut);font-size:.9rem;overflow-wrap:anywhere}.saved-actions{display:flex;flex:0 0 auto;gap:.35rem}.saved-actions button{margin:0}.saved-actions .delete{color:var(--bad);border-color:var(--bad)}.saved-warning{border-left:3px solid var(--bad);padding:.6rem .8rem;background:color-mix(in srgb,var(--bad) 9%,var(--bg));overflow-wrap:anywhere}.saved-warning button{margin:.2rem}.saved-recovery{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.saved-space{margin:.5rem 0;color:var(--mut);font-size:.9rem}
 #busy{position:fixed;inset:0 0 auto;z-index:1000;padding:.45rem 1rem .35rem;background:var(--bg);color:var(--fg);border-bottom:1px solid var(--line);box-shadow:0 2px 14px #0003;font-weight:600;pointer-events:none}#busy[hidden]{display:none}.busy-inner{display:flex;min-height:1.6rem;align-items:center;justify-content:center;gap:.6rem}.spinner{width:1.2rem;height:1.2rem;flex:0 0 auto;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:wbspin .75s linear infinite}.busy-track{height:3px;margin:.3rem -1rem -.35rem;overflow:hidden;background:color-mix(in srgb,var(--acc) 15%,var(--bg))}.busy-track i{display:block;width:32%;height:100%;background:var(--acc);animation:wbbusy 1.1s ease-in-out infinite}@keyframes wbspin{to{transform:rotate(360deg)}}@keyframes wbbusy{from{transform:translateX(-110%)}to{transform:translateX(340%)}}@media(prefers-reduced-motion:reduce){.spinner,.busy-track i{animation:none}.spinner{border-right-color:var(--acc)}.busy-track i{width:100%;opacity:.7}}
 #pic{border:1px solid var(--line);border-radius:8px;padding:.65rem;background:color-mix(in srgb,var(--line) 13%,var(--bg))}#pic canvas{border-radius:4px;outline:1px solid var(--line)}
@@ -199,7 +200,7 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.1402</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.1425</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -246,17 +247,17 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
     <div id="why" hidden></div>
     <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p>
-    <button id="picgo" aria-expanded="false">View table overview</button>
+    <button id="picgo" aria-expanded="false">View table as a picture</button>
     <div id="pic" hidden></div>
     <button id="dotgo" aria-expanded="false" hidden>Explore rows as dots</button>
     <div id="dots" hidden></div>
     <div id="lookbox" hidden><button id="lookgo">Rows worth a look</button> <span id="lookmsg" role="status"></span><div id="look" hidden></div></div>
     <div id="tools">
-      <div><b>Add column</b> <label>from <select id="dsrc"></select></label> <label>work out <select id="dfn"></select></label> <label>named <input id="dname" size="10" placeholder="hour"></label> <button id="dgo">Add column</button></div>
-      <div><b>Summarize</b> <label>group by <select id="gkey"></select></label> <label>then by <select id="gkey2"></select></label> <label>also <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label> <select id="gcol"></select> <input id="geq" size="8" placeholder="true"> <button id="ggo">Summarize</button> <button id="gsave" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save summary as LFCP</button> <button id="gmap" disabled title="Not in a one-file Workbench opened from disk">Put summary on a map</button> <span id="gmsg" role="status"></span></div>
+      <div class="derive-box"><b>Create a new column</b><p class="hint">For each row, use an existing column, choose one change, then name the result. Example: Date → Year from a date → Order year.</p><div class="derive-controls"><label>Use values from <select id="dsrc"></select></label> <label>Change each value to <select id="dfn"></select></label> <label>Call the new column <input id="dname" size="14" placeholder="Order year"></label> <button id="dgo">Create column</button></div></div>
+      <div><b>Summarize</b> <label>group by <select id="gkey"></select></label> <label>then by <select id="gkey2"></select></label> <label>also <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label> <select id="gcol"></select> <input id="geq" size="8" placeholder="true"> <button id="ggo">Summarize</button> <button id="gsave" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save summary as LFCP</button> <button id="gmap" disabled title="Not in a one-file Workbench opened from disk"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-5.2 7-12a7 7 0 1 0-14 0c0 6.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>Put summary on a map</button> <span id="gmsg" role="status"></span></div>
       <div id="gres"></div>
     </div>
-    <button id="exportcsv"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Export CSV</button> <button id="exportparquet"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as Parquet</button> <button id="exportlfcp"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save as LFCP</button> <button id="exportpage"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as web page</button> <button id="putonmap" title="Not in a one-file Workbench opened from disk">Put on a map</button> <label><input type="checkbox" id="excelbom"> Excel-friendly (adds a byte-order mark)</label> <button id="closegrid" aria-controls="gridwrap" aria-expanded="true">Hide rows</button>
+    <button id="exportcsv"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Export CSV</button> <button id="exportparquet"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as Parquet</button> <button id="exportlfcp"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save as LFCP</button> <button id="exportpage"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as web page</button> <button id="putonmap" title="Not in a one-file Workbench opened from disk"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-5.2 7-12a7 7 0 1 0-14 0c0 6.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>Put on a map</button> <button id="openinnetflow" title="Open the current rows in Netflow Map"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="m7 11 10-5M7 13l10 5"/></svg>Open in Netflow Map</button> <label><input type="checkbox" id="excelbom"> Excel-friendly (adds a byte-order mark)</label> <button id="closegrid" aria-controls="gridwrap" aria-expanded="true">Hide rows</button>
   </section>
   </section>
   <section id="panel-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
@@ -29313,12 +29314,12 @@ function pictureWords(R, sort, end) {
 
 function makePicture(host, app) {
   let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0, sampleTimer = 0, sampleSeq = 0;
-  const head = el('p', 'pcm', 'Table overview'), profile = el('div', 'pcprofile'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'Explore patterns across rows'), insight = el('p', 'pcinsight'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
+  const head = el('p', 'pcm', 'Table as a picture'), profile = el('div', 'pcprofile'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'Picture and row examples'), insight = el('p', 'pcinsight'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close picture');
   const item = (kind, text) => { const p = el('span', 'pclegend-item ' + kind), swatch = el('i'); p.append(swatch, document.createTextNode(text)); return p; };
   legend.className = 'pclegend'; const sortedItem = item('pc-sort', 'Sorted column'), focusItem = item('pc-focus', 'Pattern column'), otherItem = item('pc-other', 'Other displayed columns'), emptyItem = item('pc-empty', 'Missing values'); legend.append(sortedItem, focusItem, otherItem, emptyItem);
   head.setAttribute('role', 'heading'); head.setAttribute('aria-level', '3'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Picture of the current table. Columns run left to right, rows run from first at the top to last at the bottom, and horizontal bars show each column value or share. Drag vertically to select a row group.'); cv.style.touchAction = 'none';
   sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true;
-  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, insight, note, legend, cols, cv, sample, acts, more); host.replaceChildren(head, profile, patterns); go.disabled = true;
+  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, insight, note, legend, cols, cv, sample, acts, more); patterns.open = true; host.replaceChildren(head, patterns, profile); go.disabled = true;
   const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#73c5f2', say: '#ff9b8c', rest: '#bdc9d0', track: '#252c32', grid: 'rgba(238,244,248,.24)', none: '#715b32', ink: '#f3f6f8', mut: '#c3ccd1', band: 'rgba(255,255,255,.22)', alt: '#263f4d', bg: '#171a1d' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.18)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
   const byName = (n) => R.cols.find((c) => c.name === n), most = () => Math.max(3, Math.min(12, Math.floor((host.clientWidth + GAP) / 72))), usual = () => Math.max(3, Math.min(8, Math.floor((host.clientWidth + GAP) / 88)));
   const isSort = (c) => S && S.col === c.name, plain = (c) => !drawable(c) || (isSort(c) && R.marks);   // the sorted text column shows its values, not a bar
@@ -29923,7 +29924,11 @@ self.LookPanel = (function () {
     if (!count) { $('preview').innerHTML = '<p>No rows.</p>'; return; }
     $('samplemsg').textContent = 'Choosing rows…';
     while (chosen.size < count) chosen.add(Math.floor(Math.random() * d.rows));
-    const indexes = [...chosen].sort((a, b) => a - b); let rows;
+    const indexes = [...chosen];
+    // Keep the sample's presentation random too. Sorting these indexes made a valid random
+    // selection look like the first rows of an already-sorted file.
+    for (let i = indexes.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [indexes[i], indexes[j]] = [indexes[j], indexes[i]]; }
+    let rows;
     try { rows = await Promise.all(indexes.map(async (start) => {
       const r = await call({ type: 'page', start, count: 1, raw: true });
       if (r.type === 'error' || !r.rows || !r.rows[0]) throw new Error(r.message || 'A row could not be read.');
@@ -30079,10 +30084,12 @@ self.LookPanel = (function () {
     host.replaceChildren(); host.hidden = !entries.length; if (!entries.length) return;
     for (const [key, value] of entries) {
       const label = key === DOT_FILTER ? 'Dot selection' : key === FIND_FILTER ? 'Search ' + String(value.col ? 'in ' + value.col + ': ' : 'any column: ') + '\u201c' + value.q + '\u201d' : key + ': ' + value;
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'filter-chip'; b.setAttribute('aria-label', 'Remove row search: ' + label); b.textContent = label + ' ';
-      const x = document.createElement('span'); x.className = 'remove-mark'; x.setAttribute('aria-hidden', 'true'); x.textContent = '\u00d7'; b.append(x); b.addEventListener('click', () => removeRowFilter(key)); host.append(b);
+      const chip = document.createElement('span'); chip.className = 'filter-chip';
+      const text = document.createElement('span'); text.className = 'filter-label'; text.textContent = label;
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'filter-remove'; remove.textContent = 'Remove'; remove.setAttribute('aria-label', 'Remove row search: ' + label); remove.title = 'Remove this row search'; remove.addEventListener('click', () => removeRowFilter(key));
+      chip.append(text, remove); host.append(chip);
     }
-    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = 'Clear row searches'; clear.addEventListener('click', clearRowFilters); host.append(clear);
+    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = 'Clear all row searches'; clear.setAttribute('aria-label', 'Clear all row searches'); clear.addEventListener('click', clearRowFilters); host.append(clear);
   }
   async function removeRowFilter(key) {
     if (!Object.prototype.hasOwnProperty.call(G.filters, key)) return;
@@ -30200,28 +30207,31 @@ self.LookPanel = (function () {
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Put on a map: the rows now shown, or the whole summary, go to LFC-Gatlas inside this browser; nothing is uploaded.
   // A one-file Workbench opened from disk has no site to hand the table to, so both buttons are hidden there.
-  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html';
-  const MAP_BIG = 'This table is too large for the map (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
-  if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = true;
-  async function toMap(make) {
+  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html', NETFLOW_PAGE = 'https://lfcfoundry.github.io/netflow-map/';
+  const MAP_BIG = 'This table is too large for GAtlas (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
+  const NETFLOW_BIG = 'This table is too large for Netflow Map (the limit is 60 MB). Filter it down or save a smaller CSV first.';
+  if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = $('openinnetflow').hidden = true;
+  async function toVisualize(make, page, token, appName, maxBytes) {
     const tab = window.open('', '_blank'); if (tab) tab.opener = null;   // the tab has to open during the tap
     try {
+      status('Preparing the current rows for ' + appName + '…');
       const r = await make();
       if (r.type === 'error') throw new Error(r.message);
-      if (r.blob.size > 20e6) throw new Error(MAP_BIG);
+      if (r.blob.size > maxBytes) throw new Error(appName === 'Gatlas' ? MAP_BIG : NETFLOW_BIG);
       const id = String(Date.now()) + Math.random().toString(36).slice(2), csv = await r.blob.text(), title = $('gridtitle').textContent;
       const db = await new Promise((ok, no) => { const q = indexedDB.open('lfc-handoff', 1); q.onupgradeneeded = () => q.result.createObjectStore('t'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
       await new Promise((ok, no) => { const tx = db.transaction('t', 'readwrite'); tx.objectStore('t').put({ at: Date.now(), title, csv }, id); tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error || new Error('The browser could not keep the table.')); });
       db.close();
-      const to = MAP_PAGE + '#own=' + id;
+      const to = page + '#' + token + '=' + id;
       if (tab) { tab.location.replace(to); return; }
       // the browser blocked the new tab: this page stays, with the open table, and offers a link to tap
       status('Your browser blocked the new tab. ');
-      const a = document.createElement('a'); a.href = to; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Tap here to open the map with your table'; $('status').appendChild(a);
+      const a = document.createElement('a'); a.href = to; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Tap here to open ' + appName + ' with your table'; $('status').appendChild(a);
     } catch (e) { if (tab) tab.close(); status(e.message, true); }
   }
-  $('putonmap').addEventListener('click', () => { if (G.count > 500000) status(MAP_BIG, true); else toMap(() => exportCsv(false, false)); });
-  $('gmap').addEventListener('click', () => toMap(() => call({ type: 'groupCsv' })));
+  $('putonmap').addEventListener('click', () => { if (G.count > 500000) status(MAP_BIG, true); else toVisualize(() => exportCsv(false, false), MAP_PAGE, 'own', 'Gatlas', 20e6); });
+  $('gmap').addEventListener('click', () => toVisualize(() => call({ type: 'groupCsv' }), MAP_PAGE, 'own', 'Gatlas', 20e6));
+  $('openinnetflow').addEventListener('click', () => toVisualize(() => exportCsv(false, false), NETFLOW_PAGE, 'workbench', 'Netflow Map', 60e6));
   // Save the rows now shown (filter and sort applied) as a Parquet file (rebuild engine: rb/pqw.js; DuckDB, pandas and Spark read it)
   async function exportParquet(download) {
     const title = $('gridtitle').textContent, end = saveHold(); let r;
@@ -30239,7 +30249,8 @@ self.LookPanel = (function () {
   const FUNCS = ['hour', 'year', 'month', 'day', 'minute', 'length', 'upper', 'lower', 'trim', 'first'];
   const fillTools = () => {
     const opts = (f) => G.cols.filter(f || (() => true)).map((c) => '<option>' + esc(c.name) + '</option>').join('');
-    $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option>' + f + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
+    const labels = { hour: 'Hour from a date', year: 'Year from a date', month: 'Month from a date', day: 'Day from a date', minute: 'Minute from a time', length: 'Text length', upper: 'Make text uppercase', lower: 'Make text lowercase', trim: 'Trim outside spaces', first: 'First character' };
+    $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option value="' + f + '">' + labels[f] + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
   };
   // A page script read on first use: a file beside the page, or in the one-file page its own text carried inside (allowed by its hash)
   const pageScript = (name) => new Promise((res, rej) => { const s = document.createElement('script'), own = document.getElementById('ui-' + name); if (own) { s.textContent = own.textContent; document.head.appendChild(s); res(); } else { s.src = name; s.onload = res; s.onerror = rej; document.head.appendChild(s); } });

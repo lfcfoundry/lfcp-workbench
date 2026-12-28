@@ -4,6 +4,10 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## December 28
+
+- **2026.12.28.1425**: Random samples now appear in random order. Each active row search has a clear Remove button, the table picture opens with its chart visible, and Add column explains the per-row change. You can also open the current rows in Netflow Map in a new tab; the table stays in this browser.
+
 ## December 26
 
 - A file with two columns of the same name keeps every column's own values: after closing the page and through "Save as LFCP". The repeat is renamed (amount, amount_2) and the page says so (2026.12.26.1157).

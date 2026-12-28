@@ -286,7 +286,11 @@
     if (!count) { $('preview').innerHTML = '<p>No rows.</p>'; return; }
     $('samplemsg').textContent = 'Choosing rows…';
     while (chosen.size < count) chosen.add(Math.floor(Math.random() * d.rows));
-    const indexes = [...chosen].sort((a, b) => a - b); let rows;
+    const indexes = [...chosen];
+    // Keep the sample's presentation random too. Sorting these indexes made a valid random
+    // selection look like the first rows of an already-sorted file.
+    for (let i = indexes.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [indexes[i], indexes[j]] = [indexes[j], indexes[i]]; }
+    let rows;
     try { rows = await Promise.all(indexes.map(async (start) => {
       const r = await call({ type: 'page', start, count: 1, raw: true });
       if (r.type === 'error' || !r.rows || !r.rows[0]) throw new Error(r.message || 'A row could not be read.');
@@ -442,10 +446,12 @@
     host.replaceChildren(); host.hidden = !entries.length; if (!entries.length) return;
     for (const [key, value] of entries) {
       const label = key === DOT_FILTER ? 'Dot selection' : key === FIND_FILTER ? 'Search ' + String(value.col ? 'in ' + value.col + ': ' : 'any column: ') + '\u201c' + value.q + '\u201d' : key + ': ' + value;
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'filter-chip'; b.setAttribute('aria-label', 'Remove row search: ' + label); b.textContent = label + ' ';
-      const x = document.createElement('span'); x.className = 'remove-mark'; x.setAttribute('aria-hidden', 'true'); x.textContent = '\u00d7'; b.append(x); b.addEventListener('click', () => removeRowFilter(key)); host.append(b);
+      const chip = document.createElement('span'); chip.className = 'filter-chip';
+      const text = document.createElement('span'); text.className = 'filter-label'; text.textContent = label;
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'filter-remove'; remove.textContent = 'Remove'; remove.setAttribute('aria-label', 'Remove row search: ' + label); remove.title = 'Remove this row search'; remove.addEventListener('click', () => removeRowFilter(key));
+      chip.append(text, remove); host.append(chip);
     }
-    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = 'Clear row searches'; clear.addEventListener('click', clearRowFilters); host.append(clear);
+    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = 'Clear all row searches'; clear.setAttribute('aria-label', 'Clear all row searches'); clear.addEventListener('click', clearRowFilters); host.append(clear);
   }
   async function removeRowFilter(key) {
     if (!Object.prototype.hasOwnProperty.call(G.filters, key)) return;
@@ -563,28 +569,31 @@
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Put on a map: the rows now shown, or the whole summary, go to LFC-Gatlas inside this browser; nothing is uploaded.
   // A one-file Workbench opened from disk has no site to hand the table to, so both buttons are hidden there.
-  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html';
-  const MAP_BIG = 'This table is too large for the map (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
-  if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = true;
-  async function toMap(make) {
+  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html', NETFLOW_PAGE = 'https://lfcfoundry.github.io/netflow-map/';
+  const MAP_BIG = 'This table is too large for GAtlas (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
+  const NETFLOW_BIG = 'This table is too large for Netflow Map (the limit is 60 MB). Filter it down or save a smaller CSV first.';
+  if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = $('openinnetflow').hidden = true;
+  async function toVisualize(make, page, token, appName, maxBytes) {
     const tab = window.open('', '_blank'); if (tab) tab.opener = null;   // the tab has to open during the tap
     try {
+      status('Preparing the current rows for ' + appName + '…');
       const r = await make();
       if (r.type === 'error') throw new Error(r.message);
-      if (r.blob.size > 20e6) throw new Error(MAP_BIG);
+      if (r.blob.size > maxBytes) throw new Error(appName === 'Gatlas' ? MAP_BIG : NETFLOW_BIG);
       const id = String(Date.now()) + Math.random().toString(36).slice(2), csv = await r.blob.text(), title = $('gridtitle').textContent;
       const db = await new Promise((ok, no) => { const q = indexedDB.open('lfc-handoff', 1); q.onupgradeneeded = () => q.result.createObjectStore('t'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
       await new Promise((ok, no) => { const tx = db.transaction('t', 'readwrite'); tx.objectStore('t').put({ at: Date.now(), title, csv }, id); tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error || new Error('The browser could not keep the table.')); });
       db.close();
-      const to = MAP_PAGE + '#own=' + id;
+      const to = page + '#' + token + '=' + id;
       if (tab) { tab.location.replace(to); return; }
       // the browser blocked the new tab: this page stays, with the open table, and offers a link to tap
       status('Your browser blocked the new tab. ');
-      const a = document.createElement('a'); a.href = to; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Tap here to open the map with your table'; $('status').appendChild(a);
+      const a = document.createElement('a'); a.href = to; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Tap here to open ' + appName + ' with your table'; $('status').appendChild(a);
     } catch (e) { if (tab) tab.close(); status(e.message, true); }
   }
-  $('putonmap').addEventListener('click', () => { if (G.count > 500000) status(MAP_BIG, true); else toMap(() => exportCsv(false, false)); });
-  $('gmap').addEventListener('click', () => toMap(() => call({ type: 'groupCsv' })));
+  $('putonmap').addEventListener('click', () => { if (G.count > 500000) status(MAP_BIG, true); else toVisualize(() => exportCsv(false, false), MAP_PAGE, 'own', 'Gatlas', 20e6); });
+  $('gmap').addEventListener('click', () => toVisualize(() => call({ type: 'groupCsv' }), MAP_PAGE, 'own', 'Gatlas', 20e6));
+  $('openinnetflow').addEventListener('click', () => toVisualize(() => exportCsv(false, false), NETFLOW_PAGE, 'workbench', 'Netflow Map', 60e6));
   // Save the rows now shown (filter and sort applied) as a Parquet file (rebuild engine: rb/pqw.js; DuckDB, pandas and Spark read it)
   async function exportParquet(download) {
     const title = $('gridtitle').textContent, end = saveHold(); let r;
@@ -602,7 +611,8 @@
   const FUNCS = ['hour', 'year', 'month', 'day', 'minute', 'length', 'upper', 'lower', 'trim', 'first'];
   const fillTools = () => {
     const opts = (f) => G.cols.filter(f || (() => true)).map((c) => '<option>' + esc(c.name) + '</option>').join('');
-    $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option>' + f + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
+    const labels = { hour: 'Hour from a date', year: 'Year from a date', month: 'Month from a date', day: 'Day from a date', minute: 'Minute from a time', length: 'Text length', upper: 'Make text uppercase', lower: 'Make text lowercase', trim: 'Trim outside spaces', first: 'First character' };
+    $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option value="' + f + '">' + labels[f] + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
   };
   // A page script read on first use: a file beside the page, or in the one-file page its own text carried inside (allowed by its hash)
   const pageScript = (name) => new Promise((res, rej) => { const s = document.createElement('script'), own = document.getElementById('ui-' + name); if (own) { s.textContent = own.textContent; document.head.appendChild(s); res(); } else { s.src = name; s.onload = res; s.onerror = rej; document.head.appendChild(s); } });
