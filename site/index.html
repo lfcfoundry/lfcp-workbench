@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1b+1oNypxGgtT00UhGq1UudY8OYGjcVzHMTTXwozock=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-44mHG8/gJGktdi62ZbKgkPiQdkUWBPAp7M7VQ//shHs='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Xh36HwJKwNZO/uvkxVoNC29V1r3L4S7hqUdNkLZJ1jA=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-h8vOyZvNoH8zrjMpzbLhd+vqOUOtYmSbKKxL6tQgSG4='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
-<style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
-@media(prefers-color-scheme:dark){:root{--bg:#121416;--fg:#ececec;--mut:#a6a6a6;--line:#33383d;--acc:#5db8e8;--bad:#ff8a8c}}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+<style>:root{--bg:#dfe8ec;--surface:#fff;--soft:#eef3f4;--fg:#14282f;--mut:#40555c;--line:#cfdadd;--acc:#12363f;--bad:#b3372f;--shadow:0 1px 2px #0002,0 10px 34px #0f2a3a26}
+@media(prefers-color-scheme:dark){:root{--bg:#10181c;--surface:#182328;--soft:#253239;--fg:#e7eef0;--mut:#a4b5ba;--line:#394a50;--acc:#7fd3e6;--bad:#ff9a92;--shadow:0 10px 32px #0006}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header,main{max-width:60rem;margin:0 auto;padding:1rem}h1{margin:.2em 0;font-size:1.5rem}h2{font-size:1.1rem;border-top:2px solid var(--fg);padding-top:.5rem}
 h1 small{font-size:.6em;font-weight:400;opacity:.7}
 section{margin-bottom:1.5rem}button,select,input{font:inherit;margin:.25rem .25rem .25rem 0;color:inherit;background:var(--bg);border:1px solid var(--line);padding:.35rem .7rem;border-radius:4px}
@@ -124,11 +124,48 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 /* every row as a dot */
 #dots{margin:.5rem 0 1rem}#dots [hidden]{display:none}.dtm{font-size:1.1rem;line-height:1.35;margin:.4rem 0 .5rem;min-height:1.35em;overflow-wrap:anywhere}#dtbox{position:relative;height:min(62vh,36rem);min-height:20rem;border-radius:8px;overflow:hidden;background:#080a18}#dtplot,#dtover{position:absolute;inset:0;width:100%;height:100%}#dtover{touch-action:none;cursor:grab}#dtover.dtdraw{cursor:crosshair}
 #dtwait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:1.2rem;color:#eef0f8;background:#080a18}.dtk{display:flex;align-items:center;gap:.5rem;font-size:.85rem;color:var(--mut);margin:.4rem 0}.dtk i{flex:0 1 9rem;height:.6rem;border-radius:.3rem;background:linear-gradient(90deg,#5670e8,#7050d8,#a03eb4,#d04282,#f06650,#fda242,#fed674,#fffce8);border:1px solid var(--line)}.dtp{margin-left:auto;display:flex;align-items:center;gap:.35rem}.dtp b{width:.7rem;height:.7rem;background:#7ff0ff;border:1px solid var(--line)}
-.dtb button{min-height:44px}.dtb button[aria-pressed=true]{background:var(--acc);color:var(--bg)}.dtb label{display:inline-flex;align-items:center;gap:.4rem;max-width:100%}.dtb select{min-height:44px;min-width:0;max-width:14rem}</style>
+.dtb button{min-height:44px}.dtb button[aria-pressed=true]{background:var(--acc);color:var(--bg)}.dtb label{display:inline-flex;align-items:center;gap:.4rem;max-width:100%}.dtb select{min-height:44px;min-width:0;max-width:14rem}
+
+/* LFC-Gatlas inspired surfaces, teal controls and compact rounded panels. */
+*{box-sizing:border-box}
+header,main{max-width:68rem;margin-left:auto;margin-right:auto;padding:clamp(1rem,2.4vw,1.5rem)}
+header{margin-top:1rem;margin-bottom:.7rem;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+main{margin-bottom:2rem;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+h1{font-size:1.55rem;line-height:1.2;letter-spacing:-.015em}h1 small{color:var(--mut);font-variant-numeric:tabular-nums}
+h2{font-size:1.15rem;line-height:1.3;border:0;padding:0;margin:.2rem 0 .65rem}
+header>p{color:var(--mut);margin:.2rem 0 .6rem}
+section{margin-bottom:1rem}
+#panel-workbench>section,#panel-saved,#panel-compare{padding:clamp(.8rem,2vw,1.2rem);border:1px solid var(--line);border-radius:14px;background:var(--soft)}
+#panel-workbench>section:last-child{margin-bottom:0}
+#panel-compare>h2{margin-top:0}
+button,select,input{color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:9px}
+button{min-height:2.4rem;padding:.35rem .8rem;background:var(--soft);border-color:transparent;color:var(--fg);font-weight:550;transition:background-color .12s ease,border-color .12s ease,box-shadow .12s ease}
+button:hover:not(:disabled){border-color:var(--line);box-shadow:0 1px 3px #0002}
+button:active:not(:disabled){transform:translateY(1px)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5}
+#go,#cmpgo,#whygo,#lookgo,#applyworking{background:var(--acc);border-color:var(--acc);color:var(--surface);font-weight:650}
+#gridwrap{border-radius:11px;background:var(--surface);border-color:var(--line)}
+#gridhead{background:var(--soft);border-bottom:2px solid var(--line)}
+#gridscroll{background:var(--surface)}
+.app-tabs{display:flex;gap:.2rem;align-items:center;padding:4px;margin:0 0 1rem;overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.app-tabs button{flex:0 0 auto;border:0;border-radius:9px;color:var(--mut);margin:0;padding:.55rem .8rem;min-height:2.5rem}
+.app-tabs button[aria-selected=true]{background:var(--surface);color:var(--acc);box-shadow:0 1px 3px #0002;font-weight:700}
+.app-tabs button:focus-visible{outline-offset:-2px}
+#resultdetails>summary,#sampledetails>summary{border:0;padding-top:0}
+#resultdetails>summary{font-size:1.1rem}
+#saved{gap:.55rem}.saved-card{background:var(--surface);border-radius:11px;padding:.8rem 1rem}.saved-card:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
+#why,#pic,.lkb{border-radius:12px;background:var(--surface)}
+#pic{background:var(--surface)}
+#cols .colmap-row{padding:.42rem 0}
+#cmptabs button{border-radius:9px;background:var(--surface)}
+input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)}
+@media(max-width:45rem){header,main{margin-left:.5rem;margin-right:.5rem;padding:1rem;border-radius:12px}header{margin-top:.5rem;margin-bottom:.55rem}main{margin-bottom:1rem}#panel-workbench>section,#panel-saved,#panel-compare{padding:.8rem;border-radius:11px}.app-tabs{margin-bottom:.75rem}}
+@media(prefers-reduced-motion:reduce){button{transition:none}button:active:not(:disabled){transform:none}}</style>
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.28.1806</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.1325</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -14364,10 +14401,10 @@ async function saveView(packer, parts) {
 // Grid rows: the view's rows [start, start+count) as cell text, with their 1-based row numbers in the file.
 let fileOrd = null, selCnt = null; const FP1 = !/nofp1/.test(location.hash); let FPG = null;   /* Dec 22 (lead 9): cells of the first kept rows of block 0, sent with the filter's count; good only for the counts (sc) they came with */   /* kept rows per shard after the last filter: a page of the filtered view in file order is found from these counts, without the whole order (#oldford = old way) */
 let PAGECOLS = null, LASTPC = null, LASTPN = 60; const PG1 = !/nopg1/.test(location.hash);   /* (Dec 17) one trip for a sorted first page: each helper sends the cells of its first rows with its sorted list, so the first page needs no second ask of the helpers (#nopg1 = old way) */   /* (page requests that name the columns on screen) helpers read and send only those cells; #noviscols = every cell */
-async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter and sort applied), as the page shows them, and their file row numbers
+async function viewSlice(a0, cnt, raw = false) {   // rows a0.. of the current view (filter and sort applied), or source rows when raw=true
   const tot = totalRows(), base = []; let acc = 0; for (let i = 0; i < shardRows.length; i++) { base.push(acc); acc += shardRows[i]; }
   let S, R, O;
-  if ((lzOpen || FPAGE) && !order && filtered && selCnt && !fileOrd && !/oldford/.test(location.hash)) { const n = viewCount, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a), s = new Int32Array(k), I = new Int32Array(k), rr = new Int32Array(k), rows = new Array(k);
+  if (!raw && (lzOpen || FPAGE) && !order && filtered && selCnt && !fileOrd && !/oldford/.test(location.hash)) { const n = viewCount, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a), s = new Int32Array(k), I = new Int32Array(k), rr = new Int32Array(k), rows = new Array(k);
     let acc = 0, sh = 0; for (let i = 0; i < k; i++) { const g = a + i; while (sh < selCnt.length && acc + selCnt[sh] <= g) { acc += selCnt[sh]; sh++; } s[i] = sh; I[i] = g - acc; }
     const b0has = typeof B0 !== 'undefined' && B0 && lzOpen && !/nob0rows/.test(location.hash) && shardRows[0] === B0.n && headers.length === B0.cols.length, b0ok = b0has && selCnt[0] === B0.n;
     /* block 0 partly kept by the filter: its owner names the file rows (a short reply) and the rows come from block 0's columns held here, not from a row-by-row read of the block (Chromium taxi 13.5 ms). #nob0sel = old way */
@@ -14375,12 +14412,12 @@ async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter a
     const fp = FPG && FPG.sc === selCnt && FPG.cols === (PAGECOLS ? PAGECOLS.join(',') : '') ? FPG : null; const per = owners.map(() => []); for (let i = 0; i < k; i++) { if (fp && s[i] === 0 && fp.pg[I[i]]) { rows[i] = fp.pg[I[i]]; rr[i] = fp.R[I[i]]; continue; } if (s[i] === -1) { s[i] = 0; continue; } if (b0ok && s[i] === 0) { const o = earlyFromCols(B0.b, B0.cols, I[i], I[i] + 1)[0]; rows[i] = B0.cols.map((c) => earlyCell(c, o[c.name])); rr[i] = I[i]; } else per[shardOwner[s[i]]].push(i); }
     await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const p = await ask(o, { op: 'rows', cols: PAGECOLS || undefined, S: Int32Array.from(per[o], (i) => s[i]), R: Int32Array.from(per[o], (i) => I[i]), sel: true }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; rr[i] = p.R[j]; }); }));
     return { a, n, rows, numbers: () => Array.from({ length: k }, (_, i) => base[s[i]] + rr[i] + 1) }; }
-  if (order && !order.range) ({ O, S, R } = order); else if (!order && filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
-  const n = order || filtered ? viewCount : tot, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a); if (order && order.ready) await order.ready(b); if (order && order.need) order.need(b); if (order && order.range) { const w = order.range(a, b); S = w.S; R = w.R; a0 = -a; }
+  if (!raw && order && !order.range) ({ O, S, R } = order); else if (!raw && !order && filtered) { fileOrd ||= await fileOrder(); ({ O, S, R } = fileOrd); }
+  const n = !raw && (order || filtered) ? viewCount : tot, a = Math.max(0, a0 | 0), b = Math.min(n, a + (cnt | 0)), k = Math.max(0, b - a); if (!raw && order && order.ready) await order.ready(b); if (!raw && order && order.need) order.need(b); if (!raw && order && order.range) { const w = order.range(a, b); S = w.S; R = w.R; a0 = -a; }
   const s = new Int32Array(k), r = new Int32Array(k);
   if (S && a0 < 0) { s.set(S); r.set(R); } else if (S) { s.set(S.subarray(a, b)); r.set(R.subarray(a, b)); }
   else { let sh = 0; for (let i = 0; i < k; i++) { const g = a + i; while (sh + 1 < base.length && base[sh + 1] <= g) sh++; s[i] = sh; r[i] = g - base[sh]; } }
-  const per = owners.map(() => []), rows = new Array(k), pc = order && order.pgc && order.pgc.cols === (PAGECOLS ? PAGECOLS.join(',') : '') ? order.pgc.m : null; for (let i = 0; i < k; i++) { const x = pc && pc.get(s[i] * 4294967296 + r[i]); if (x) rows[i] = x; else per[shardOwner[s[i]]].push(i); }
+  const per = owners.map(() => []), rows = new Array(k), pc = !raw && order && order.pgc && order.pgc.cols === (PAGECOLS ? PAGECOLS.join(',') : '') ? order.pgc.m : null; for (let i = 0; i < k; i++) { const x = pc && pc.get(s[i] * 4294967296 + r[i]); if (x) rows[i] = x; else per[shardOwner[s[i]]].push(i); }
   if (B0 && lzOpen && !/nob0rows/.test(location.hash) && shardRows[0] === B0.n && headers.length === B0.cols.length) for (const pl of per) { const keep = []; for (const i of pl) if (s[i] === 0) { const o = earlyFromCols(B0.b, B0.cols, r[i], r[i] + 1)[0]; rows[i] = B0.cols.map((c) => earlyCell(c, o[c.name])); } else keep.push(i); pl.length = 0; pl.push(...keep); }
   await Promise.all(owners.map(async (w, o) => { if (!per[o].length) return; const S1 = Int32Array.from(per[o], (i) => s[i]), R1 = Int32Array.from(per[o], (i) => r[i]); const p = await ask(o, { op: 'rows', cols: PAGECOLS || undefined, S: S1, R: R1 }); per[o].forEach((i, j) => { rows[i] = p.rows[j]; }); }));
   return { a, n, rows, numbers: () => Array.from({ length: k }, (_, i) => base[s[i]] + r[i] + 1) };
@@ -14388,7 +14425,7 @@ async function viewSlice(a0, cnt) {   // rows a0.. of the current view (filter a
 /* (Dec 25) the first rows go with the answer of a filter or sort, so the page draws once. Before, it drew the new count, then asked for the rows: they were ready in 1 ms and waited 10-30 ms behind that
    drawing. Rows that take over 25 ms do not hold the answer up: the page asks for them as before. #nofirstpg = off */
 function firstPage(m) { const p = doPage({ start: 0, count: m.pg.count, cols: m.pg.cols, keep: true }).catch(() => null); return Promise.race([p, new Promise((r) => setTimeout(r, 25, null))]); }
-async function doPage(m) { lastAt = Math.max(0, m.start | 0); const nc = headers ? headers.length : 0, vc = !/noviscols/.test(location.hash) && Array.isArray(m.cols) && m.cols.length === 2 && nc ? [Math.max(0, m.cols[0] | 0), Math.min(nc, m.cols[1] | 0)] : null; PAGECOLS = vc && vc[1] > vc[0] && vc[1] - vc[0] < nc ? vc : null; LASTPC = PAGECOLS; if ((m.start | 0) === 0 && m.count > 0) LASTPN = Math.min(200, m.count | 0); let v; try { v = await viewSlice(m.start, m.count); } finally { PAGECOLS = null; } const out = { start: v.a, rows: v.rows, numbers: v.numbers() }; if (m.keep) return Object.assign(out, { cols: m.cols || null }); send('paged', m.id, out); }
+async function doPage(m) { lastAt = Math.max(0, m.start | 0); const nc = headers ? headers.length : 0, vc = !/noviscols/.test(location.hash) && Array.isArray(m.cols) && m.cols.length === 2 && nc ? [Math.max(0, m.cols[0] | 0), Math.min(nc, m.cols[1] | 0)] : null; PAGECOLS = vc && vc[1] > vc[0] && vc[1] - vc[0] < nc ? vc : null; LASTPC = PAGECOLS; if ((m.start | 0) === 0 && m.count > 0) LASTPN = Math.min(200, m.count | 0); let v; try { v = await viewSlice(m.start, m.count, !!m.raw); } finally { PAGECOLS = null; } const out = { start: v.a, rows: v.rows, numbers: v.numbers() }; if (m.keep) return Object.assign(out, { cols: m.cols || null }); send('paged', m.id, out); }
 // Parquet of the rows now shown, written by the owners (rb/pqw.js): a row group per shard in file order; a sorted view is not built yet
 let pqwP = null;
 async function doExportParquet(m) {
@@ -23180,7 +23217,7 @@ self.RbFindOld = { make(a) {
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1806 */
+/* build 2026.12.28.1325 (Detroit local time) */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -26751,7 +26788,7 @@ const cellText = (v, c) => v == null ? '' : typeof v === 'string' ? v : typeof v
 async function pageView(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   let out, numbers;
-  if (!view.filtered) {
+  if (m.raw || !view.filtered) {
     const n = Math.max(0, Math.min(m.count, view.total - m.start));
     const objs = n ? (view.live || view.pv ? Array.from({ length: n }, (_, i) => (view.live || view.pv).row(m.start + i)) : await view.R.rows({ from: m.start, count: n })) : [];
     if (view.derived && view.derived.size) overlayDerived(objs, (i) => m.start + i);
@@ -29787,7 +29824,7 @@ self.LookPanel = (function () {
     $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; the loaded columns stay intact.' : '';
     setHeaderPreview(headerRow).catch((e) => status('Could not update the header preview: ' + (e.message || e), true));
   });
-  function show(d, extra) { G.saved = d.name;
+  function show(d, extra) { sampleSeq++; G.saved = d.name;
     clearHeaderPreview();
     last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
@@ -29798,23 +29835,27 @@ self.LookPanel = (function () {
   }
   let sampleSeq = 0;
   async function showRandomSample() {
-    const d = last && last.dataset; if (!d) return;
+    const source = last, d = source && source.dataset; if (!d) return;
     const mine = ++sampleSeq, count = Math.min(20, d.rows), chosen = new Set();
     if (!count) { $('preview').innerHTML = '<p>No rows.</p>'; return; }
     $('samplemsg').textContent = 'Choosing rows…';
     while (chosen.size < count) chosen.add(Math.floor(Math.random() * d.rows));
-    const indexes = [...chosen].sort((a, b) => a - b), rows = await Promise.all(indexes.map(async (start) => {
-      const r = await call({ type: 'page', start, count: 1 });
+    const indexes = [...chosen].sort((a, b) => a - b); let rows;
+    try { rows = await Promise.all(indexes.map(async (start) => {
+      const r = await call({ type: 'page', start, count: 1, raw: true });
       if (r.type === 'error' || !r.rows || !r.rows[0]) throw new Error(r.message || 'A row could not be read.');
       return r.rows[0];
-    }));
-    if (mine !== sampleSeq || $('samplemode').value !== 'random') return;
+    })); } catch (e) {
+      if (mine === sampleSeq && last === source && $('samplemode').value === 'random') $('samplemsg').textContent = 'Could not get a random sample: ' + (e.message || e);
+      return;
+    }
+    if (mine !== sampleSeq || last !== source || $('samplemode').value !== 'random') return;
     previewSample = rows.map((r) => Object.fromEntries(G.cols.map((c, i) => [c.name, r[i]])));
     renderFormatPreview(d, previewSample);
     $('samplemsg').textContent = `A random sample of ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} from ${d.rows.toLocaleString()}.`;
   }
   $('samplemode').addEventListener('change', () => {
-    if ($('samplemode').value === 'random') showRandomSample().catch((e) => { $('samplemsg').textContent = 'Could not get a random sample: ' + e.message; });
+    if ($('samplemode').value === 'random') showRandomSample();
     else { sampleSeq++; previewSample = last && last.dataset && last.dataset.sample; const d = last && last.dataset; if (d) renderFormatPreview(d, previewSample); $('samplemsg').textContent = ''; }
   });
   async function refresh(force = false) {
@@ -29842,8 +29883,9 @@ self.LookPanel = (function () {
   /* A Save or export reads its rows from the worker's helpers, and a new file or another table ends them. Before (Dec 25), a file picked 0.06 s after Save gave a saved file with 0 rows under the new
      table's name. Now the new file waits until every running Save or export has its answer; Stop drops the waiting file. #nosavewait = as before */
   const SAVERUN = new Set();
-  const saveHold = () => { const h = {}; h.p = new Promise((r) => { h.end = () => { SAVERUN.delete(h); r(); }; }); SAVERUN.add(h); return h.end; };
-  const savesDone = async () => { while (SAVERUN.size && !/nosavewait/.test(location.hash)) { status('Finishing the Save first…'); await Promise.all([...SAVERUN].map((h) => h.p)); } };
+  // Compare holds its place in this set before waiting; exclude that hold so new imports wait without making the export wait on itself.
+  const saveHold = () => { const h = {}; h.p = new Promise((r) => { h.end = () => { SAVERUN.delete(h); r(); }; }); SAVERUN.add(h); h.end.hold = h; return h.end; };
+  const savesDone = async (skip = null) => { while ([...SAVERUN].some((h) => h !== skip) && !/nosavewait/.test(location.hash)) { status('Finishing the Save first…'); await Promise.all([...SAVERUN].filter((h) => h !== skip).map((h) => h.p)); } };
   let importWait = null;
   async function runImport(file, inline, opts) {
     if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
@@ -30560,7 +30602,7 @@ self.LookPanel = (function () {
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1734 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1325 (Detroit local build time; LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
@@ -30589,11 +30631,16 @@ self.LookPanel = (function () {
   async function goImport(f, o) { const n = ++goN, r = await runImport(f, false, o); if (n === goN && r && r.type === 'done' && r.dataset && openName !== r.dataset.name) await openGrid(r.dataset.name); }
   $('cancel').addEventListener('click', () => { if (importWait) { const w = importWait; importWait = null; w.end(); return; } if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
-  let cmpP = null, cmpAutoFile = null, cmpAutoEpoch = -1, cmpManual = false, cmpSettingAuto = false; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
+  let cmpP = null, cmpAutoFile = null, cmpAutoEpoch = -1, cmpManual = false, cmpSettingAuto = false, cmpBaselineP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
     if (one) window.__TCW = URL.createObjectURL(new Blob(['self.__TCM=' + JSON.stringify(JSON.parse(el('rbwasm').textContent)['table-compare']) + ';\n' + el('tcwsrc').textContent], { type: 'text/javascript' }));
     await pageScript(one ? 'table-compare.js' : '../rb/table-compare.js'); await pageScript('compare.js'); })();
   $('cmpa').addEventListener('change', () => { if (!cmpSettingAuto) { cmpManual = true; cmpAutoFile = null; cmpAutoEpoch = -1; } $('cmpout').hidden = true; $('cmpout').replaceChildren(); });
-  async function fillCompareBaseline(force = false) {
+  function fillCompareBaseline(force = false) {
+    if (cmpBaselineP) return cmpBaselineP;
+    const p = fillCompareBaselineRun(force); cmpBaselineP = p;
+    return p.finally(() => { if (cmpBaselineP === p) cmpBaselineP = null; });
+  }
+  async function fillCompareBaselineRun(force = false) {
     if (!G.saved || !G.cols.length || G.preview) { if (force) $('cmpmsg').textContent = 'Open a completed table in Workbench first.'; return false; }
     const current = $('cmpa').files[0];
     if (!force && cmpManual) return false;
@@ -30602,7 +30649,8 @@ self.LookPanel = (function () {
     const end = saveHold(); $('cmpmsg').className = ''; $('cmpmsg').textContent = 'Preparing the current table as a CSV baseline…';
     const filters = Object.assign(NOF(), G.filters), sort = G.sort && { col: G.sort.col, dir: G.sort.dir }, needsRestore = !!sort || Object.values(filters).some(Boolean); let changedView = false, result;
     try {
-      await savesDone(); const pending = settled(); if (pending) await pending;
+      await savesDone(end.hold);
+      const pending = settled(); if (pending) await pending;
       if (needsRestore) { changedView = true; const all = await call({ type: 'query', filters: NOF(), sort: null, noFirst: true, noPositions: true }); if (!all || all.type === 'error') throw new Error(all && all.message || 'Could not prepare the full table.'); }
       result = await call({ type: 'export', delim: ',', bom: false });
       if (!result || result.type === 'error' || !result.blob) throw new Error(result && result.message || 'Could not export the current table as CSV.');
@@ -30618,9 +30666,24 @@ self.LookPanel = (function () {
   }
   $('cmpcurrent').addEventListener('click', async () => { cmpManual = false; try { await fillCompareBaseline(true); } catch (e) { $('cmpmsg').textContent = e.message || 'Could not prepare the current table.'; $('cmpmsg').className = 'bad'; } });
   const TAB_NAMES = ['workbench', 'compare', 'saved'];
+  let cmpInitP = null;
+  function prepareCompare() {
+    if (cmpInitP) return cmpInitP;
+    cmpInitP = (async () => {
+      $('cmpmsg').className = ''; $('cmpmsg').textContent = 'Loading comparison tools…';
+      await cmpLoad();
+      const filled = await fillCompareBaseline(false);
+      if (!filled && $('cmpmsg').textContent === 'Loading comparison tools…') $('cmpmsg').textContent = G.saved ? '' : 'Open a completed table in Workbench, or choose an older file.';
+    })().catch((e) => {
+      cmpP = null;
+      $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.';
+      $('cmpmsg').className = 'bad';
+    }).finally(() => { cmpInitP = null; });
+    return cmpInitP;
+  }
   function activateTab(name) {
     for (const key of TAB_NAMES) { const active = key === name, button = $('tab-' + key); button.setAttribute('aria-selected', active); button.tabIndex = active ? 0 : -1; $('panel-' + key).hidden = !active; }
-    if (name === 'compare') { const end = busyHold({ type: 'compare-load' }); $('cmpmsg').textContent = 'Preparing comparison…'; cmpLoad().then(async () => { const filled = await fillCompareBaseline(false); if (!filled && $('cmpmsg').textContent === 'Preparing comparison…') $('cmpmsg').textContent = G.saved ? '' : 'Open a completed table in Workbench, or choose an older file.'; }).catch((e) => { $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.'; $('cmpmsg').className = 'bad'; }).finally(end); }
+    if (name === 'compare') prepareCompare();
     if (name === 'saved') refresh(true).catch((e) => { $('saved').textContent = e.message || 'Saved files could not be listed.'; });
   }
   for (const key of TAB_NAMES) $('tab-' + key).addEventListener('click', () => activateTab(key));

@@ -262,7 +262,7 @@
     $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; the loaded columns stay intact.' : '';
     setHeaderPreview(headerRow).catch((e) => status('Could not update the header preview: ' + (e.message || e), true));
   });
-  function show(d, extra) { G.saved = d.name;
+  function show(d, extra) { sampleSeq++; G.saved = d.name;
     clearHeaderPreview();
     last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
@@ -273,23 +273,27 @@
   }
   let sampleSeq = 0;
   async function showRandomSample() {
-    const d = last && last.dataset; if (!d) return;
+    const source = last, d = source && source.dataset; if (!d) return;
     const mine = ++sampleSeq, count = Math.min(20, d.rows), chosen = new Set();
     if (!count) { $('preview').innerHTML = '<p>No rows.</p>'; return; }
     $('samplemsg').textContent = 'Choosing rows…';
     while (chosen.size < count) chosen.add(Math.floor(Math.random() * d.rows));
-    const indexes = [...chosen].sort((a, b) => a - b), rows = await Promise.all(indexes.map(async (start) => {
-      const r = await call({ type: 'page', start, count: 1 });
+    const indexes = [...chosen].sort((a, b) => a - b); let rows;
+    try { rows = await Promise.all(indexes.map(async (start) => {
+      const r = await call({ type: 'page', start, count: 1, raw: true });
       if (r.type === 'error' || !r.rows || !r.rows[0]) throw new Error(r.message || 'A row could not be read.');
       return r.rows[0];
-    }));
-    if (mine !== sampleSeq || $('samplemode').value !== 'random') return;
+    })); } catch (e) {
+      if (mine === sampleSeq && last === source && $('samplemode').value === 'random') $('samplemsg').textContent = 'Could not get a random sample: ' + (e.message || e);
+      return;
+    }
+    if (mine !== sampleSeq || last !== source || $('samplemode').value !== 'random') return;
     previewSample = rows.map((r) => Object.fromEntries(G.cols.map((c, i) => [c.name, r[i]])));
     renderFormatPreview(d, previewSample);
     $('samplemsg').textContent = `A random sample of ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} from ${d.rows.toLocaleString()}.`;
   }
   $('samplemode').addEventListener('change', () => {
-    if ($('samplemode').value === 'random') showRandomSample().catch((e) => { $('samplemsg').textContent = 'Could not get a random sample: ' + e.message; });
+    if ($('samplemode').value === 'random') showRandomSample();
     else { sampleSeq++; previewSample = last && last.dataset && last.dataset.sample; const d = last && last.dataset; if (d) renderFormatPreview(d, previewSample); $('samplemsg').textContent = ''; }
   });
   async function refresh(force = false) {
@@ -317,8 +321,9 @@
   /* A Save or export reads its rows from the worker's helpers, and a new file or another table ends them. Before (Dec 25), a file picked 0.06 s after Save gave a saved file with 0 rows under the new
      table's name. Now the new file waits until every running Save or export has its answer; Stop drops the waiting file. #nosavewait = as before */
   const SAVERUN = new Set();
-  const saveHold = () => { const h = {}; h.p = new Promise((r) => { h.end = () => { SAVERUN.delete(h); r(); }; }); SAVERUN.add(h); return h.end; };
-  const savesDone = async () => { while (SAVERUN.size && !/nosavewait/.test(location.hash)) { status('Finishing the Save first…'); await Promise.all([...SAVERUN].map((h) => h.p)); } };
+  // Compare holds its place in this set before waiting; exclude that hold so new imports wait without making the export wait on itself.
+  const saveHold = () => { const h = {}; h.p = new Promise((r) => { h.end = () => { SAVERUN.delete(h); r(); }; }); SAVERUN.add(h); h.end.hold = h; return h.end; };
+  const savesDone = async (skip = null) => { while ([...SAVERUN].some((h) => h !== skip) && !/nosavewait/.test(location.hash)) { status('Finishing the Save first…'); await Promise.all([...SAVERUN].filter((h) => h !== skip).map((h) => h.p)); } };
   let importWait = null;
   async function runImport(file, inline, opts) {
     if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
@@ -1035,7 +1040,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1734 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1325 (Detroit local build time; LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
@@ -1064,11 +1069,16 @@
   async function goImport(f, o) { const n = ++goN, r = await runImport(f, false, o); if (n === goN && r && r.type === 'done' && r.dataset && openName !== r.dataset.name) await openGrid(r.dataset.name); }
   $('cancel').addEventListener('click', () => { if (importWait) { const w = importWait; importWait = null; w.end(); return; } if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
   // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
-  let cmpP = null, cmpAutoFile = null, cmpAutoEpoch = -1, cmpManual = false, cmpSettingAuto = false; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
+  let cmpP = null, cmpAutoFile = null, cmpAutoEpoch = -1, cmpManual = false, cmpSettingAuto = false, cmpBaselineP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
     if (one) window.__TCW = URL.createObjectURL(new Blob(['self.__TCM=' + JSON.stringify(JSON.parse(el('rbwasm').textContent)['table-compare']) + ';\n' + el('tcwsrc').textContent], { type: 'text/javascript' }));
     await pageScript(one ? 'table-compare.js' : '../rb/table-compare.js'); await pageScript('compare.js'); })();
   $('cmpa').addEventListener('change', () => { if (!cmpSettingAuto) { cmpManual = true; cmpAutoFile = null; cmpAutoEpoch = -1; } $('cmpout').hidden = true; $('cmpout').replaceChildren(); });
-  async function fillCompareBaseline(force = false) {
+  function fillCompareBaseline(force = false) {
+    if (cmpBaselineP) return cmpBaselineP;
+    const p = fillCompareBaselineRun(force); cmpBaselineP = p;
+    return p.finally(() => { if (cmpBaselineP === p) cmpBaselineP = null; });
+  }
+  async function fillCompareBaselineRun(force = false) {
     if (!G.saved || !G.cols.length || G.preview) { if (force) $('cmpmsg').textContent = 'Open a completed table in Workbench first.'; return false; }
     const current = $('cmpa').files[0];
     if (!force && cmpManual) return false;
@@ -1077,7 +1087,8 @@
     const end = saveHold(); $('cmpmsg').className = ''; $('cmpmsg').textContent = 'Preparing the current table as a CSV baseline…';
     const filters = Object.assign(NOF(), G.filters), sort = G.sort && { col: G.sort.col, dir: G.sort.dir }, needsRestore = !!sort || Object.values(filters).some(Boolean); let changedView = false, result;
     try {
-      await savesDone(); const pending = settled(); if (pending) await pending;
+      await savesDone(end.hold);
+      const pending = settled(); if (pending) await pending;
       if (needsRestore) { changedView = true; const all = await call({ type: 'query', filters: NOF(), sort: null, noFirst: true, noPositions: true }); if (!all || all.type === 'error') throw new Error(all && all.message || 'Could not prepare the full table.'); }
       result = await call({ type: 'export', delim: ',', bom: false });
       if (!result || result.type === 'error' || !result.blob) throw new Error(result && result.message || 'Could not export the current table as CSV.');
@@ -1093,9 +1104,24 @@
   }
   $('cmpcurrent').addEventListener('click', async () => { cmpManual = false; try { await fillCompareBaseline(true); } catch (e) { $('cmpmsg').textContent = e.message || 'Could not prepare the current table.'; $('cmpmsg').className = 'bad'; } });
   const TAB_NAMES = ['workbench', 'compare', 'saved'];
+  let cmpInitP = null;
+  function prepareCompare() {
+    if (cmpInitP) return cmpInitP;
+    cmpInitP = (async () => {
+      $('cmpmsg').className = ''; $('cmpmsg').textContent = 'Loading comparison tools…';
+      await cmpLoad();
+      const filled = await fillCompareBaseline(false);
+      if (!filled && $('cmpmsg').textContent === 'Loading comparison tools…') $('cmpmsg').textContent = G.saved ? '' : 'Open a completed table in Workbench, or choose an older file.';
+    })().catch((e) => {
+      cmpP = null;
+      $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.';
+      $('cmpmsg').className = 'bad';
+    }).finally(() => { cmpInitP = null; });
+    return cmpInitP;
+  }
   function activateTab(name) {
     for (const key of TAB_NAMES) { const active = key === name, button = $('tab-' + key); button.setAttribute('aria-selected', active); button.tabIndex = active ? 0 : -1; $('panel-' + key).hidden = !active; }
-    if (name === 'compare') { const end = busyHold({ type: 'compare-load' }); $('cmpmsg').textContent = 'Preparing comparison…'; cmpLoad().then(async () => { const filled = await fillCompareBaseline(false); if (!filled && $('cmpmsg').textContent === 'Preparing comparison…') $('cmpmsg').textContent = G.saved ? '' : 'Open a completed table in Workbench, or choose an older file.'; }).catch((e) => { $('cmpmsg').textContent = e.message || 'The comparison tools could not be loaded.'; $('cmpmsg').className = 'bad'; }).finally(end); }
+    if (name === 'compare') prepareCompare();
     if (name === 'saved') refresh(true).catch((e) => { $('saved').textContent = e.message || 'Saved files could not be listed.'; });
   }
   for (const key of TAB_NAMES) $('tab-' + key).addEventListener('click', () => activateTab(key));

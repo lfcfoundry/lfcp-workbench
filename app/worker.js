@@ -1,5 +1,5 @@
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1806 */
+/* build 2026.12.28.1325 (Detroit local time) */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 importScripts(/lib=old/.test(LIBH) ? '../vendor/lfcp/0.14.10/lfc-pack.js' : '../vendor/lfcp/1.7.2n/lfc-pack-format1.js'); //@@IMPORT_LFC@@
@@ -3570,7 +3570,7 @@ const cellText = (v, c) => v == null ? '' : typeof v === 'string' ? v : typeof v
 async function pageView(m) {
   if (!view) return send('error', m.id, { message: 'No dataset is open.' });
   let out, numbers;
-  if (!view.filtered) {
+  if (m.raw || !view.filtered) {
     const n = Math.max(0, Math.min(m.count, view.total - m.start));
     const objs = n ? (view.live || view.pv ? Array.from({ length: n }, (_, i) => (view.live || view.pv).row(m.start + i)) : await view.R.rows({ from: m.start, count: n })) : [];
     if (view.derived && view.derived.size) overlayDerived(objs, (i) => m.start + i);
