@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-a2G3B1JmLRK2OQvHObFgoh4nNv4hrMfSDzZCIwAXZ4Q=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-vJfS/PoTUdHLpBTaBMd8ZHpSVM7zMHv+hQFq6TE27G4='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SpYFddHvLJw/hxx7l4E/tVIPS477a5PEuRUnDHlYvtY=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-7xt05U3rvLzNv6iW99j/0bxLb7Ez5u7a4Ik9qnt29E0='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#dfe8ec;--surface:#fff;--soft:#eef3f4;--fg:#14282f;--mut:#40555c;--line:#cfdadd;--acc:#12363f;--bad:#b3372f;--shadow:0 1px 2px #0002,0 10px 34px #0f2a3a26}
@@ -90,6 +90,7 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 #saved{display:grid;gap:.65rem}.saved-card{display:flex;justify-content:space-between;align-items:center;gap:1rem;border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;min-width:0}.saved-card h3{margin:0;font-size:1rem;overflow-wrap:anywhere}.saved-card p{margin:.15rem 0 0;color:var(--mut);font-size:.9rem;overflow-wrap:anywhere}.saved-actions{display:flex;flex:0 0 auto;gap:.35rem}.saved-actions button{margin:0}.saved-actions .delete{color:var(--bad);border-color:var(--bad)}.saved-warning{border-left:3px solid var(--bad);padding:.6rem .8rem;background:color-mix(in srgb,var(--bad) 9%,var(--bg));overflow-wrap:anywhere}.saved-warning button{margin:.2rem}.saved-recovery{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.saved-space{margin:.5rem 0;color:var(--mut);font-size:.9rem}
 #busy{position:fixed;inset:0 0 auto;z-index:1000;padding:.45rem 1rem .35rem;background:var(--bg);color:var(--fg);border-bottom:1px solid var(--line);box-shadow:0 2px 14px #0003;font-weight:600;pointer-events:none}#busy[hidden]{display:none}.busy-inner{display:flex;min-height:1.6rem;align-items:center;justify-content:center;gap:.6rem}.spinner{width:1.2rem;height:1.2rem;flex:0 0 auto;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:wbspin .75s linear infinite}.busy-track{height:3px;margin:.3rem -1rem -.35rem;overflow:hidden;background:color-mix(in srgb,var(--acc) 15%,var(--bg))}.busy-track i{display:block;width:32%;height:100%;background:var(--acc);animation:wbbusy 1.1s ease-in-out infinite}@keyframes wbspin{to{transform:rotate(360deg)}}@keyframes wbbusy{from{transform:translateX(-110%)}to{transform:translateX(340%)}}@media(prefers-reduced-motion:reduce){.spinner,.busy-track i{animation:none}.spinner{border-right-color:var(--acc)}.busy-track i{width:100%;opacity:.7}}
 #pic{border:1px solid var(--line);border-radius:8px;padding:.65rem;background:color-mix(in srgb,var(--line) 13%,var(--bg))}#pic canvas{border-radius:4px;outline:1px solid var(--line)}
+#visualtools{display:flex;flex-wrap:wrap;gap:.45rem;margin:.45rem 0 .7rem}#visualtools button{margin:0;min-height:2.7rem}
 @media(max-width:38rem){.saved-card{align-items:flex-start;flex-direction:column}.saved-actions{width:100%}.saved-actions button{flex:1}}
 #cmpout h3{margin:1.1rem 0 .3rem}#cmpout .hint{margin:.2rem 0 .4rem}
 
@@ -116,7 +117,7 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 .pclegend-item i{display:inline-block;width:.7rem;height:.7rem;border-radius:2px;background:#758d99}
 .pc-sort i{background:#006ba2}.pc-focus i{background:#c8140c}.pc-other i{background:#758d99}.pc-empty i{background:#c19b50}
 .pcsample{margin:.5rem 0 .6rem 46px;padding:.5rem .65rem;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--bg) 78%,var(--line));color:var(--fg)}
-.pcsample-title{margin:0 0 .3rem;font-weight:650;font-size:.86rem}
+.pcsample-title{display:list-item;cursor:pointer;margin:0;font-weight:650;font-size:.86rem}.pcsample[open] .pcsample-title{margin-bottom:.3rem}
 .pcsample-values{max-height:14rem;overflow:auto}.pcsample table{border-collapse:collapse;width:100%;font-size:.82rem}.pcsample th,.pcsample td{text-align:left;vertical-align:top;padding:.22rem .4rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.pcsample th{width:28%;color:var(--mut);font-weight:600}.pcsample td{max-width:40rem;white-space:pre-wrap}
 @media(prefers-color-scheme:dark){.pc-sort i{background:#73c5f2}.pc-focus i{background:#ff9b8c}.pc-other i{background:#bdc9d0}.pc-empty i{background:#d7b56d}.pcsample{background:#1c2227}.pcsample-title{color:#f3f6f8}.pcsample td{color:#e8eef2}}
 @media(max-width:40rem){.pcsample{margin-left:0}}
@@ -172,8 +173,9 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
 #cols .colmap-example{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:normal}
 #pic .pcm{margin:0 0 .35rem}
 .pcinsight{padding:.55rem .7rem;border-left:3px solid var(--acc);border-radius:0 6px 6px 0;background:color-mix(in srgb,var(--acc) 9%,var(--surface))}
-.pc-examples{margin:.55rem 0 .8rem;padding:.65rem;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
-.pc-examples-title,.pcprofile-heading{margin:0 0 .25rem;font-size:1rem;line-height:1.35}
+.pc-examples,.pcprofile,.pcpatterns{margin:.55rem 0 .8rem;padding:.65rem;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.pc-examples-title,.pcprofile-heading,.pcpatterns>summary{display:list-item;cursor:pointer;margin:0;font-size:1rem;line-height:1.35;font-weight:700;color:var(--fg)}
+.pc-examples-body,.pcprofile-body{padding-top:.4rem}
 .pc-examples-note,.pc-examples-status{margin:.15rem 0 .45rem;color:var(--mut);font-size:.82rem}
 .pc-examples-status{font-variant-numeric:tabular-nums}
 .pc-examples[aria-busy=true] .pc-examples-status::before{content:"";display:inline-block;width:.72rem;height:.72rem;margin-right:.4rem;vertical-align:-.08rem;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:pc-spin .7s linear infinite}
@@ -212,15 +214,15 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
 .pcprofile-track{grid-column:1/-1;display:block;height:.2rem;background:color-mix(in srgb,var(--line) 42%,var(--surface));border-radius:999px;overflow:hidden}
 .pcprofile-track i{display:block;height:100%;background:var(--acc);border-radius:inherit}
 .pcprofile-note{margin:.55rem 0 0;color:var(--mut);font-size:.8rem}
-.pcpatterns{margin-top:.75rem;border-top:1px solid var(--line);padding-top:.5rem}
-.pcpatterns>summary{cursor:pointer;color:var(--acc);font-size:.87rem;font-weight:650}
+.pcpatterns>summary{color:var(--fg)}
+.pc-pattern-help{margin:.35rem 0 .55rem;color:var(--mut);font-size:.84rem;line-height:1.45}
 @media(max-width:48rem){#cols .colmap-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#cols .colmap-source{grid-column:1/-1}#cols .colmap-row .colmap-precision{grid-column:2}}
 @media(prefers-color-scheme:dark){.pcprofile-key .pc-key-empty::before,.pcprofile-meter b{background:#e0ad50}}
 @media(prefers-reduced-motion:reduce){.pc-examples[aria-busy=true] .pc-examples-status::before{animation:none}}</style>
 
 </head>
 <body>
-  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.1453</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.1639</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -265,11 +267,10 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
     <div id="activefilters" aria-label="Applied row searches" hidden></div>
     <button id="whygo" hidden>What sets these rows apart?</button> <span id="whymsg" role="status"></span>
     <div id="why" hidden></div>
-    <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p>
-    <button id="picgo" aria-expanded="false">View table as a picture</button>
+    <div id="visualtools" role="group" aria-label="Ways to explore these rows"><button id="picgo" aria-controls="pic" aria-expanded="false">Table overview</button> <button id="dotgo" aria-controls="dots" aria-expanded="false">Explore rows as dots</button></div>
+    <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <div id="pic" hidden></div>
-    <button id="dotgo" aria-expanded="false">Explore rows as dots</button>
     <div id="dots" hidden></div>
     <div id="lookbox" hidden><button id="lookgo">Rows worth a look</button> <span id="lookmsg" role="status"></span><div id="look" hidden></div></div>
     <div id="tools">
@@ -23275,7 +23276,7 @@ self.RbFindOld = { make(a) {
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1453 (Detroit local time) */
+/* build 2026.12.28.1639 (Detroit local time) */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -29334,17 +29335,22 @@ function pictureWords(R, sort, end) {
 
 function makePicture(host, app) {
   let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0, sampleTimer = 0, sampleSeq = 0, exampleSeq = 0;
-  const head = el('p', 'pcm', 'Table as a picture'), insight = el('p', 'pcinsight'), examples = el('section', 'pc-examples'), exampleTitle = el('h4', 'pc-examples-title', 'Rows from this view'), exampleNote = el('p', 'pc-examples-note'), exampleStatus = el('p', 'pc-examples-status'), exampleScroll = el('div', 'pc-examples-scroll'), exampleTable = el('table', 'pc-examples-table'), profile = el('div', 'pcprofile'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'Row pattern across the whole table'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close picture');
+  const head = el('p', 'pcm', 'Table overview'), insight = el('p', 'pcinsight'), examples = el('details', 'pc-examples'), exampleTitle = el('summary', 'pc-examples-title', 'Rows from this view'), exampleBody = el('div', 'pc-examples-body'), exampleNote = el('p', 'pc-examples-note'), exampleStatus = el('p', 'pc-examples-status'), exampleScroll = el('div', 'pc-examples-scroll'), exampleTable = el('table', 'pc-examples-table'), profile = el('details', 'pcprofile'), profileTitle = el('summary', 'pcprofile-heading', 'Column quality and values'), profileBody = el('div', 'pcprofile-body'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'How values change down the table'), patternHelp = el('p', 'pc-pattern-help', 'Numeric columns show group averages; text columns show how much is filled. Each column has its own scale, so compare values within a column. Bands summarize groups in the current row order, not individual cells. Use “Explore rows as dots” to select individual rows.'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('details', 'pcsample'), sampleTitle = el('summary', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
   const item = (kind, text) => { const p = el('span', 'pclegend-item ' + kind), swatch = el('i'); p.append(swatch, document.createTextNode(text)); return p; };
   legend.className = 'pclegend'; const sortedItem = item('pc-sort', 'Sorted column'), focusItem = item('pc-focus', 'Pattern column'), otherItem = item('pc-other', 'Other displayed columns'), emptyItem = item('pc-empty', 'Missing values'); legend.append(sortedItem, focusItem, otherItem, emptyItem);
   head.setAttribute('role', 'heading'); head.setAttribute('aria-level', '3'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Picture of the current table. Columns run left to right, rows run from first at the top to last at the bottom, and horizontal bars show each column value or share. Drag vertically to select a row group.'); cv.style.touchAction = 'none';
-  sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true;
+  sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true; sample.open = false;
   examples.setAttribute('aria-label', 'Example rows from the current table view');
   exampleNote.textContent = 'First, middle, and last positions in the current filtered and sorted view. These are examples, not a random sample.';
   exampleStatus.setAttribute('role', 'status'); exampleStatus.setAttribute('aria-live', 'polite');
   examples.hidden = true; profile.hidden = true;
-  examples.append(exampleTitle, exampleNote, exampleStatus, exampleScroll); exampleScroll.append(exampleTable);
-  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, note, legend, cols, cv, sample, acts, more); patterns.open = true; host.replaceChildren(head, insight, examples, profile, patterns); go.disabled = true;
+  exampleBody.append(exampleNote, exampleStatus, exampleScroll); examples.append(exampleTitle, exampleBody); exampleScroll.append(exampleTable);
+  profile.append(profileTitle, profileBody);
+  profile.open = true; examples.open = false; patterns.open = false;
+  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, patternHelp, note, legend, cols, cv, sample, acts, more); host.replaceChildren(head, examples, profile, patterns); go.disabled = true;
+  examples.addEventListener('toggle', () => { if (examples.open && open && R && R.rows) drawExamples(); });
+  profile.addEventListener('toggle', () => { if (profile.open && open && R && R.rows) drawProfile(); });
+  patterns.addEventListener('toggle', () => { if (patterns.open && open && R && R.rows) later(); });
   const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#73c5f2', say: '#ff9b8c', rest: '#bdc9d0', track: '#252c32', grid: 'rgba(238,244,248,.24)', none: '#715b32', ink: '#f3f6f8', mut: '#c3ccd1', band: 'rgba(255,255,255,.22)', alt: '#263f4d', bg: '#171a1d' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.18)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
   const byName = (n) => R.cols.find((c) => c.name === n), most = () => Math.max(3, Math.min(12, Math.floor((host.clientWidth + GAP) / 72))), usual = () => Math.max(3, Math.min(8, Math.floor((host.clientWidth + GAP) / 88)));
   const isSort = (c) => S && S.col === c.name, plain = (c) => !drawable(c) || (isSort(c) && R.marks);   // the sorted text column shows its values, not a bar
@@ -29375,12 +29381,12 @@ function makePicture(host, app) {
       b.textContent = cur !== null ? said(c, mean(c, ...band())) : c.kind !== 'num' ? '0 to ' + pct(c.to) : c.type === 'date' ? said(c, c.from) + ' to ' + said(c, c.to) : pictureNumber(c.from, c) + ' to ' + pictureNumber(c.to, c); });
     const each = Math.max(1, Math.round(R.rows / bars.length)), per = each === 1 ? 'one row' : (R.rows % bars.length ? 'about ' : '') + each.toLocaleString('en-US') + ' rows';
     const some = R.rows < R.total ? R.rows.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows' : 'All ' + R.rows.toLocaleString('en-US') + ' rows';
-    if (cur === null) { note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Top to bottom follows the current row order. Each horizontal band summarizes ' + (each === 1 ? 'one row' : per) + '; bar length or dot position is measured against the scale under its column heading. Drag down the picture to inspect a row, or select a column heading to sort.' + (words.ends ? ' The pattern sentence compares the first and last tenth.' : ''); sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; }
-    else { const [a, b] = band(); note.textContent = 'Selected rows ' + (R.cut[a] + 1).toLocaleString('en-US') + '–' + R.cut[b].toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + '. Release to see an actual row from this group.'; if (fetchExample) scheduleSample(); else { sample.hidden = false; clearTimeout(sampleTimer); sampleSeq++; sampleTitle.textContent = 'Release or use the arrow keys to inspect an example row'; sampleValues.replaceChildren(); } }
+    if (cur === null) { note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Top to bottom follows the current row order. Each horizontal band summarizes ' + (each === 1 ? 'one row' : per) + '. Drag down to inspect a group, or select a column heading to sort.'; sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; }
+    else { const [a, b] = band(); note.textContent = 'Selected rows ' + (R.cut[a] + 1).toLocaleString('en-US') + '–' + R.cut[b].toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + '. Release to see an actual row from this group.'; sample.open = true; if (fetchExample) scheduleSample(); else { sample.hidden = false; clearTimeout(sampleTimer); sampleSeq++; sampleTitle.textContent = 'Release or use the arrow keys to inspect an example row'; sampleValues.replaceChildren(); } }
     go.disabled = cur === null;
   }
   function scheduleSample() {
-    const my = ++sampleSeq, [a] = band(), row = R.cut[a]; clearTimeout(sampleTimer); sample.hidden = false;
+    const my = ++sampleSeq, [a] = band(), row = R.cut[a]; clearTimeout(sampleTimer); sample.hidden = false; sample.open = true;
     sampleTitle.textContent = 'Loading an example from displayed row ' + (row + 1).toLocaleString('en-US') + '…'; sampleValues.replaceChildren();
     sampleTimer = setTimeout(async () => {
       try {
@@ -29423,8 +29429,8 @@ function makePicture(host, app) {
     while (a < R.bins) { let b = a + 1; while (b < R.bins && m[b] === m[a]) b++; const y0 = yOf(a), y1 = yOf(b), tall = y1 - y0; if (b - a > 1 && m[a] !== '') { g.fillStyle = side ? P.alt : P.track; g.fillRect(x, y0, cw, tall); g.fillStyle = P.on; g.fillRect(x, y0, 3, tall - (tall > 3 ? 1 : 0)); } side ^= 1;
       const y = tall > 17 ? y0 + 10 : (y0 + y1) / 2; if (y - last > 17 && y > 7 && y < h - 6) { last = y; g.fillStyle = P.ink; let t = m[a] || '(empty)'; if (g.measureText(t).width > cw - 10) { while (t.length > 1 && g.measureText(t + '\u2026').width > cw - 10) t = t.slice(0, -1); t += '\u2026'; } g.fillText(t, x + 7, y); } a = b; }
   }
-  const later = () => { if (!raf) raf = requestAnimationFrame(draw); };
-  function glide() { const t0 = performance.now(), step = (t) => { const q = Math.min(1, Math.max(0, (t - t0) / 450)); mix = q < 0.5 ? 4 * q * q * q : 1 - (-2 * q + 2) ** 3 / 2; draw(); if (q < 1 && open) raf = requestAnimationFrame(step); else { old = null; mix = 1; } }; if (raf) cancelAnimationFrame(raf); raf = requestAnimationFrame(step); }
+  const later = () => { if (patterns.open && !raf) raf = requestAnimationFrame(draw); };
+  function glide() { const t0 = performance.now(), step = (t) => { const q = Math.min(1, Math.max(0, (t - t0) / 450)); mix = q < 0.5 ? 4 * q * q * q : 1 - (-2 * q + 2) ** 3 / 2; draw(); if (q < 1 && open && patterns.open) raf = requestAnimationFrame(step); else { old = null; mix = 1; } }; if (raf) cancelAnimationFrame(raf); raf = requestAnimationFrame(step); }
   function list() {
     chips.replaceChildren(...R.cols.filter(canShow).map((c) => { const b = el('button', '', nice(c.name)), on = shown.includes(c.name); b.setAttribute('aria-pressed', on); b.addEventListener('click', () => { picked = true; if (shown.includes(c.name)) { if (shown.length > 1) shown = shown.filter((n) => n !== c.name); } else { shown = [...shown, c.name]; if (shown.length > most()) { const i = shown.findIndex((n) => n !== c.name && !(S && n === S.col)); shown.splice(i, 1); } } layout(); list(); }); return b; }));
     const out = (k) => R.cols.filter((c) => c.kind === k && !canShow(c)).map((c) => nice(c.name)), v = out('varied'), e = out('empty'), s = out('skipped');
@@ -29436,8 +29442,7 @@ function makePicture(host, app) {
   }
   function drawProfile() {
     const total = R.rows, ncols = R.cols.length, shownRows = total === R.total ? 'All ' + total.toLocaleString('en-US') + ' rows' : total.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows after filters';
-    profile.replaceChildren();
-    const title = el('h4', 'pcprofile-heading', 'Column quality and values');
+    profileBody.replaceChildren();
     const summary = el('p', 'pcprofile-summary', shownRows + ' · ' + (ncols + R.left).toLocaleString('en-US') + ' columns');
     const key = el('p', 'pcprofile-key'); key.append(el('span', 'pc-key-filled', 'Filled'), el('span', 'pc-key-empty', 'Empty'));
     const table = el('table', 'pcprofile-table'), thead = el('thead'), header = el('tr'), body = el('tbody');
@@ -29473,8 +29478,8 @@ function makePicture(host, app) {
       } else if (c.kind === 'varied' && !distinct) valuesCell.append(el('p', 'pcprofile-distinct', 'Many distinct values; no common value stands out.'));
       row.append(name, type, qualityCell, valuesCell); body.append(row);
     }
-    const scroll = el('div', 'pcprofile-scroll'); scroll.append(table); profile.append(title, summary, key, scroll);
-    if (R.left) profile.append(el('p', 'pcprofile-note', 'Showing ' + ncols.toLocaleString('en-US') + ' columns here. The remaining ' + R.left.toLocaleString('en-US') + ' columns were skipped to keep this overview responsive.'));
+    const scroll = el('div', 'pcprofile-scroll'); scroll.append(table); profileBody.append(summary, key, scroll);
+    if (R.left) profileBody.append(el('p', 'pcprofile-note', 'Showing ' + ncols.toLocaleString('en-US') + ' columns here. The remaining ' + R.left.toLocaleString('en-US') + ' columns were skipped to keep this overview responsive.'));
   }
 
   async function drawExamples() {
@@ -29508,14 +29513,14 @@ function makePicture(host, app) {
   function show(r, sort) {
     const before = R && open && !calm.matches ? Object.create(null) : null; if (before) for (const n of shown) { const c = byName(n); if (c && c.len) before[n] = c.len; }
     R = r; S = sort; cur = null; sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; examples.hidden = profile.hidden = !r.rows; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = !r.rows;
-    if (!r.rows) { exampleSeq++; exampleStatus.textContent = ''; exampleTable.replaceChildren(); profile.replaceChildren(); insight.textContent = 'No rows to draw'; note.textContent = 'Clear or change a row search to bring the picture back.'; return; }
-    plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; drawExamples(); drawProfile(); layout(); list(); old = before; if (before) glide();
+    if (!r.rows) { exampleSeq++; exampleStatus.textContent = ''; exampleTable.replaceChildren(); profileBody.replaceChildren(); insight.textContent = 'No rows to draw'; note.textContent = 'Clear or change a row search to bring the picture back.'; return; }
+    plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; if (examples.open) drawExamples(); if (profile.open) drawProfile(); layout(); list(); old = patterns.open ? before : null; if (before && patterns.open) glide();
   }
   async function load() {
     const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { insight.textContent = 'Summarizing the current rows…'; note.textContent = 'The picture uses up to 40 row groups and a small set of columns.'; sample.hidden = true; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; }
     host.setAttribute('aria-busy', 'true'); const r = await app.call({ type: 'picture', sort }); if (my !== req || !open) return;
     if (r.stale) { clearTimeout(timer); timer = setTimeout(() => { if (open && my === req) load(); }, 150); return; }
-    host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; exampleSeq++; examples.hidden = profile.hidden = true; exampleStatus.textContent = ''; exampleTable.replaceChildren(); sample.hidden = true; profile.replaceChildren(); for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; insight.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
+    host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; exampleSeq++; examples.hidden = profile.hidden = true; exampleStatus.textContent = ''; exampleTable.replaceChildren(); sample.hidden = true; profileBody.replaceChildren(); for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; insight.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
     show(r, sort);
   }
   const point = (e, fetchExample = true) => { const b = cv.getBoundingClientRect(); cur = Math.max(0, Math.min(1, (e.clientY - b.top) / b.height)); reads(fetchExample); later(); }; let held = false;
@@ -30188,11 +30193,11 @@ self.LookPanel = (function () {
     if (pic && pic.open) return pic.close();
     if (dots && dots.open) dots.close();
     if (!pic) { const { makePicture } = window.__M || await Promise.resolve(self.__M); pic ||= makePicture($('pic'), {
-      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => { $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'View table as a picture'; },
+      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => { $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'Table overview'; },
       sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
       goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
     }); }
-    $('picgo').setAttribute('aria-expanded', 'true'); $('picgo').textContent = 'Hide table as a picture'; $('dotgo').setAttribute('aria-expanded', 'false'); $('dotgo').textContent = 'Explore rows as dots'; const w = settled(); if (w) await w; return pic.show();
+    $('picgo').setAttribute('aria-expanded', 'true'); $('picgo').textContent = 'Hide table overview'; $('dotgo').setAttribute('aria-expanded', 'false'); $('dotgo').textContent = 'Explore rows as dots'; const w = settled(); if (w) await w; return pic.show();
   });
   /* An Excel-type table just imported is held by the engine before the rebuild, which has no dots: the same table is opened in the rebuilt one, with the filters and sort kept. First its stored copy; where the browser stores nothing (a page
      opened by double-click), a copy made in memory. Says whether it is worth asking again */
@@ -30207,7 +30212,7 @@ self.LookPanel = (function () {
     if (pic && pic.open) pic.close();
     try { dotsJs = dotsJs || (window.DotsPanel ? Promise.resolve() : pageScript('dots.js').then(() => pageScript('dots-ui.js'))); await dotsJs; } catch { dotsJs = null; status('The picture could not be read. Reload the page and try again.', true); return; }
     dots = dots || window.DotsPanel.start($('dots'), { G, call, applyQuery, move: moveHere, closed: () => { $('dotgo').setAttribute('aria-expanded', 'false'); $('dotgo').textContent = 'Explore rows as dots'; } });
-    $('dotgo').setAttribute('aria-expanded', 'true'); $('dotgo').textContent = 'Hide rows as dots'; $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'View table as a picture'; const w = settled(); if (w) await w; return dots.show();
+    $('dotgo').setAttribute('aria-expanded', 'true'); $('dotgo').textContent = 'Hide rows as dots'; $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'Table overview'; const w = settled(); if (w) await w; return dots.show();
   });
   function buildHead() {
     const names = G.headerPreview >= 0 && last && last.dataset ? headerNamesFor(last.dataset) : G.cols.map((c) => c.name);
@@ -30266,7 +30271,7 @@ self.LookPanel = (function () {
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Put on a map: the rows now shown, or the whole summary, go to LFC-Gatlas inside this browser; nothing is uploaded.
   // A one-file Workbench opened from disk has no site to hand the table to, so both buttons are hidden there.
-  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html', NETFLOW_PAGE = 'https://lfcfoundry.github.io/netflow-map/';
+  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html', NETFLOW_PAGE = 'https://lfcfoundry.github.io/netflow-map/play/';
   const MAP_BIG = 'This table is too large for GAtlas (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
   const NETFLOW_BIG = 'This table is too large for Netflow Map (the limit is 60 MB). Filter it down or save a smaller CSV first.';
   if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = $('openinnetflow').hidden = true;

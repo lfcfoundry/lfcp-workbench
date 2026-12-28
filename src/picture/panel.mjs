@@ -51,17 +51,22 @@ export function pictureWords(R, sort, end) {
 
 export function makePicture(host, app) {
   let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0, sampleTimer = 0, sampleSeq = 0, exampleSeq = 0;
-  const head = el('p', 'pcm', 'Table as a picture'), insight = el('p', 'pcinsight'), examples = el('section', 'pc-examples'), exampleTitle = el('h4', 'pc-examples-title', 'Rows from this view'), exampleNote = el('p', 'pc-examples-note'), exampleStatus = el('p', 'pc-examples-status'), exampleScroll = el('div', 'pc-examples-scroll'), exampleTable = el('table', 'pc-examples-table'), profile = el('div', 'pcprofile'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'Row pattern across the whole table'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close picture');
+  const head = el('p', 'pcm', 'Table overview'), insight = el('p', 'pcinsight'), examples = el('details', 'pc-examples'), exampleTitle = el('summary', 'pc-examples-title', 'Rows from this view'), exampleBody = el('div', 'pc-examples-body'), exampleNote = el('p', 'pc-examples-note'), exampleStatus = el('p', 'pc-examples-status'), exampleScroll = el('div', 'pc-examples-scroll'), exampleTable = el('table', 'pc-examples-table'), profile = el('details', 'pcprofile'), profileTitle = el('summary', 'pcprofile-heading', 'Column quality and values'), profileBody = el('div', 'pcprofile-body'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'How values change down the table'), patternHelp = el('p', 'pc-pattern-help', 'Numeric columns show group averages; text columns show how much is filled. Each column has its own scale, so compare values within a column. Bands summarize groups in the current row order, not individual cells. Use “Explore rows as dots” to select individual rows.'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('details', 'pcsample'), sampleTitle = el('summary', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
   const item = (kind, text) => { const p = el('span', 'pclegend-item ' + kind), swatch = el('i'); p.append(swatch, document.createTextNode(text)); return p; };
   legend.className = 'pclegend'; const sortedItem = item('pc-sort', 'Sorted column'), focusItem = item('pc-focus', 'Pattern column'), otherItem = item('pc-other', 'Other displayed columns'), emptyItem = item('pc-empty', 'Missing values'); legend.append(sortedItem, focusItem, otherItem, emptyItem);
   head.setAttribute('role', 'heading'); head.setAttribute('aria-level', '3'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Picture of the current table. Columns run left to right, rows run from first at the top to last at the bottom, and horizontal bars show each column value or share. Drag vertically to select a row group.'); cv.style.touchAction = 'none';
-  sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true;
+  sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true; sample.open = false;
   examples.setAttribute('aria-label', 'Example rows from the current table view');
   exampleNote.textContent = 'First, middle, and last positions in the current filtered and sorted view. These are examples, not a random sample.';
   exampleStatus.setAttribute('role', 'status'); exampleStatus.setAttribute('aria-live', 'polite');
   examples.hidden = true; profile.hidden = true;
-  examples.append(exampleTitle, exampleNote, exampleStatus, exampleScroll); exampleScroll.append(exampleTable);
-  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, note, legend, cols, cv, sample, acts, more); patterns.open = true; host.replaceChildren(head, insight, examples, profile, patterns); go.disabled = true;
+  exampleBody.append(exampleNote, exampleStatus, exampleScroll); examples.append(exampleTitle, exampleBody); exampleScroll.append(exampleTable);
+  profile.append(profileTitle, profileBody);
+  profile.open = true; examples.open = false; patterns.open = false;
+  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, patternHelp, note, legend, cols, cv, sample, acts, more); host.replaceChildren(head, examples, profile, patterns); go.disabled = true;
+  examples.addEventListener('toggle', () => { if (examples.open && open && R && R.rows) drawExamples(); });
+  profile.addEventListener('toggle', () => { if (profile.open && open && R && R.rows) drawProfile(); });
+  patterns.addEventListener('toggle', () => { if (patterns.open && open && R && R.rows) later(); });
   const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#73c5f2', say: '#ff9b8c', rest: '#bdc9d0', track: '#252c32', grid: 'rgba(238,244,248,.24)', none: '#715b32', ink: '#f3f6f8', mut: '#c3ccd1', band: 'rgba(255,255,255,.22)', alt: '#263f4d', bg: '#171a1d' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.18)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
   const byName = (n) => R.cols.find((c) => c.name === n), most = () => Math.max(3, Math.min(12, Math.floor((host.clientWidth + GAP) / 72))), usual = () => Math.max(3, Math.min(8, Math.floor((host.clientWidth + GAP) / 88)));
   const isSort = (c) => S && S.col === c.name, plain = (c) => !drawable(c) || (isSort(c) && R.marks);   // the sorted text column shows its values, not a bar
@@ -92,12 +97,12 @@ export function makePicture(host, app) {
       b.textContent = cur !== null ? said(c, mean(c, ...band())) : c.kind !== 'num' ? '0 to ' + pct(c.to) : c.type === 'date' ? said(c, c.from) + ' to ' + said(c, c.to) : pictureNumber(c.from, c) + ' to ' + pictureNumber(c.to, c); });
     const each = Math.max(1, Math.round(R.rows / bars.length)), per = each === 1 ? 'one row' : (R.rows % bars.length ? 'about ' : '') + each.toLocaleString('en-US') + ' rows';
     const some = R.rows < R.total ? R.rows.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows' : 'All ' + R.rows.toLocaleString('en-US') + ' rows';
-    if (cur === null) { note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Top to bottom follows the current row order. Each horizontal band summarizes ' + (each === 1 ? 'one row' : per) + '; bar length or dot position is measured against the scale under its column heading. Drag down the picture to inspect a row, or select a column heading to sort.' + (words.ends ? ' The pattern sentence compares the first and last tenth.' : ''); sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; }
-    else { const [a, b] = band(); note.textContent = 'Selected rows ' + (R.cut[a] + 1).toLocaleString('en-US') + '–' + R.cut[b].toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + '. Release to see an actual row from this group.'; if (fetchExample) scheduleSample(); else { sample.hidden = false; clearTimeout(sampleTimer); sampleSeq++; sampleTitle.textContent = 'Release or use the arrow keys to inspect an example row'; sampleValues.replaceChildren(); } }
+    if (cur === null) { note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Top to bottom follows the current row order. Each horizontal band summarizes ' + (each === 1 ? 'one row' : per) + '. Drag down to inspect a group, or select a column heading to sort.'; sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; }
+    else { const [a, b] = band(); note.textContent = 'Selected rows ' + (R.cut[a] + 1).toLocaleString('en-US') + '–' + R.cut[b].toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + '. Release to see an actual row from this group.'; sample.open = true; if (fetchExample) scheduleSample(); else { sample.hidden = false; clearTimeout(sampleTimer); sampleSeq++; sampleTitle.textContent = 'Release or use the arrow keys to inspect an example row'; sampleValues.replaceChildren(); } }
     go.disabled = cur === null;
   }
   function scheduleSample() {
-    const my = ++sampleSeq, [a] = band(), row = R.cut[a]; clearTimeout(sampleTimer); sample.hidden = false;
+    const my = ++sampleSeq, [a] = band(), row = R.cut[a]; clearTimeout(sampleTimer); sample.hidden = false; sample.open = true;
     sampleTitle.textContent = 'Loading an example from displayed row ' + (row + 1).toLocaleString('en-US') + '…'; sampleValues.replaceChildren();
     sampleTimer = setTimeout(async () => {
       try {
@@ -140,8 +145,8 @@ export function makePicture(host, app) {
     while (a < R.bins) { let b = a + 1; while (b < R.bins && m[b] === m[a]) b++; const y0 = yOf(a), y1 = yOf(b), tall = y1 - y0; if (b - a > 1 && m[a] !== '') { g.fillStyle = side ? P.alt : P.track; g.fillRect(x, y0, cw, tall); g.fillStyle = P.on; g.fillRect(x, y0, 3, tall - (tall > 3 ? 1 : 0)); } side ^= 1;
       const y = tall > 17 ? y0 + 10 : (y0 + y1) / 2; if (y - last > 17 && y > 7 && y < h - 6) { last = y; g.fillStyle = P.ink; let t = m[a] || '(empty)'; if (g.measureText(t).width > cw - 10) { while (t.length > 1 && g.measureText(t + '\u2026').width > cw - 10) t = t.slice(0, -1); t += '\u2026'; } g.fillText(t, x + 7, y); } a = b; }
   }
-  const later = () => { if (!raf) raf = requestAnimationFrame(draw); };
-  function glide() { const t0 = performance.now(), step = (t) => { const q = Math.min(1, Math.max(0, (t - t0) / 450)); mix = q < 0.5 ? 4 * q * q * q : 1 - (-2 * q + 2) ** 3 / 2; draw(); if (q < 1 && open) raf = requestAnimationFrame(step); else { old = null; mix = 1; } }; if (raf) cancelAnimationFrame(raf); raf = requestAnimationFrame(step); }
+  const later = () => { if (patterns.open && !raf) raf = requestAnimationFrame(draw); };
+  function glide() { const t0 = performance.now(), step = (t) => { const q = Math.min(1, Math.max(0, (t - t0) / 450)); mix = q < 0.5 ? 4 * q * q * q : 1 - (-2 * q + 2) ** 3 / 2; draw(); if (q < 1 && open && patterns.open) raf = requestAnimationFrame(step); else { old = null; mix = 1; } }; if (raf) cancelAnimationFrame(raf); raf = requestAnimationFrame(step); }
   function list() {
     chips.replaceChildren(...R.cols.filter(canShow).map((c) => { const b = el('button', '', nice(c.name)), on = shown.includes(c.name); b.setAttribute('aria-pressed', on); b.addEventListener('click', () => { picked = true; if (shown.includes(c.name)) { if (shown.length > 1) shown = shown.filter((n) => n !== c.name); } else { shown = [...shown, c.name]; if (shown.length > most()) { const i = shown.findIndex((n) => n !== c.name && !(S && n === S.col)); shown.splice(i, 1); } } layout(); list(); }); return b; }));
     const out = (k) => R.cols.filter((c) => c.kind === k && !canShow(c)).map((c) => nice(c.name)), v = out('varied'), e = out('empty'), s = out('skipped');
@@ -153,8 +158,7 @@ export function makePicture(host, app) {
   }
   function drawProfile() {
     const total = R.rows, ncols = R.cols.length, shownRows = total === R.total ? 'All ' + total.toLocaleString('en-US') + ' rows' : total.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows after filters';
-    profile.replaceChildren();
-    const title = el('h4', 'pcprofile-heading', 'Column quality and values');
+    profileBody.replaceChildren();
     const summary = el('p', 'pcprofile-summary', shownRows + ' · ' + (ncols + R.left).toLocaleString('en-US') + ' columns');
     const key = el('p', 'pcprofile-key'); key.append(el('span', 'pc-key-filled', 'Filled'), el('span', 'pc-key-empty', 'Empty'));
     const table = el('table', 'pcprofile-table'), thead = el('thead'), header = el('tr'), body = el('tbody');
@@ -190,8 +194,8 @@ export function makePicture(host, app) {
       } else if (c.kind === 'varied' && !distinct) valuesCell.append(el('p', 'pcprofile-distinct', 'Many distinct values; no common value stands out.'));
       row.append(name, type, qualityCell, valuesCell); body.append(row);
     }
-    const scroll = el('div', 'pcprofile-scroll'); scroll.append(table); profile.append(title, summary, key, scroll);
-    if (R.left) profile.append(el('p', 'pcprofile-note', 'Showing ' + ncols.toLocaleString('en-US') + ' columns here. The remaining ' + R.left.toLocaleString('en-US') + ' columns were skipped to keep this overview responsive.'));
+    const scroll = el('div', 'pcprofile-scroll'); scroll.append(table); profileBody.append(summary, key, scroll);
+    if (R.left) profileBody.append(el('p', 'pcprofile-note', 'Showing ' + ncols.toLocaleString('en-US') + ' columns here. The remaining ' + R.left.toLocaleString('en-US') + ' columns were skipped to keep this overview responsive.'));
   }
 
   async function drawExamples() {
@@ -225,14 +229,14 @@ export function makePicture(host, app) {
   function show(r, sort) {
     const before = R && open && !calm.matches ? Object.create(null) : null; if (before) for (const n of shown) { const c = byName(n); if (c && c.len) before[n] = c.len; }
     R = r; S = sort; cur = null; sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; examples.hidden = profile.hidden = !r.rows; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = !r.rows;
-    if (!r.rows) { exampleSeq++; exampleStatus.textContent = ''; exampleTable.replaceChildren(); profile.replaceChildren(); insight.textContent = 'No rows to draw'; note.textContent = 'Clear or change a row search to bring the picture back.'; return; }
-    plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; drawExamples(); drawProfile(); layout(); list(); old = before; if (before) glide();
+    if (!r.rows) { exampleSeq++; exampleStatus.textContent = ''; exampleTable.replaceChildren(); profileBody.replaceChildren(); insight.textContent = 'No rows to draw'; note.textContent = 'Clear or change a row search to bring the picture back.'; return; }
+    plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; if (examples.open) drawExamples(); if (profile.open) drawProfile(); layout(); list(); old = patterns.open ? before : null; if (before && patterns.open) glide();
   }
   async function load() {
     const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { insight.textContent = 'Summarizing the current rows…'; note.textContent = 'The picture uses up to 40 row groups and a small set of columns.'; sample.hidden = true; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; }
     host.setAttribute('aria-busy', 'true'); const r = await app.call({ type: 'picture', sort }); if (my !== req || !open) return;
     if (r.stale) { clearTimeout(timer); timer = setTimeout(() => { if (open && my === req) load(); }, 150); return; }
-    host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; exampleSeq++; examples.hidden = profile.hidden = true; exampleStatus.textContent = ''; exampleTable.replaceChildren(); sample.hidden = true; profile.replaceChildren(); for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; insight.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
+    host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; exampleSeq++; examples.hidden = profile.hidden = true; exampleStatus.textContent = ''; exampleTable.replaceChildren(); sample.hidden = true; profileBody.replaceChildren(); for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; insight.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
     show(r, sort);
   }
   const point = (e, fetchExample = true) => { const b = cv.getBoundingClientRect(); cur = Math.max(0, Math.min(1, (e.clientY - b.top) / b.height)); reads(fetchExample); later(); }; let held = false;

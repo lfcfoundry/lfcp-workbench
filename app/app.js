@@ -493,11 +493,11 @@
     if (pic && pic.open) return pic.close();
     if (dots && dots.open) dots.close();
     if (!pic) { const { makePicture } = window.__M || await import('../src/picture/panel.mjs'); pic ||= makePicture($('pic'), {
-      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => { $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'View table as a picture'; },
+      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => { $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'Table overview'; },
       sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
       goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
     }); }
-    $('picgo').setAttribute('aria-expanded', 'true'); $('picgo').textContent = 'Hide table as a picture'; $('dotgo').setAttribute('aria-expanded', 'false'); $('dotgo').textContent = 'Explore rows as dots'; const w = settled(); if (w) await w; return pic.show();
+    $('picgo').setAttribute('aria-expanded', 'true'); $('picgo').textContent = 'Hide table overview'; $('dotgo').setAttribute('aria-expanded', 'false'); $('dotgo').textContent = 'Explore rows as dots'; const w = settled(); if (w) await w; return pic.show();
   });
   /* An Excel-type table just imported is held by the engine before the rebuild, which has no dots: the same table is opened in the rebuilt one, with the filters and sort kept. First its stored copy; where the browser stores nothing (a page
      opened by double-click), a copy made in memory. Says whether it is worth asking again */
@@ -512,7 +512,7 @@
     if (pic && pic.open) pic.close();
     try { dotsJs = dotsJs || (window.DotsPanel ? Promise.resolve() : pageScript('dots.js').then(() => pageScript('dots-ui.js'))); await dotsJs; } catch { dotsJs = null; status('The picture could not be read. Reload the page and try again.', true); return; }
     dots = dots || window.DotsPanel.start($('dots'), { G, call, applyQuery, move: moveHere, closed: () => { $('dotgo').setAttribute('aria-expanded', 'false'); $('dotgo').textContent = 'Explore rows as dots'; } });
-    $('dotgo').setAttribute('aria-expanded', 'true'); $('dotgo').textContent = 'Hide rows as dots'; $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'View table as a picture'; const w = settled(); if (w) await w; return dots.show();
+    $('dotgo').setAttribute('aria-expanded', 'true'); $('dotgo').textContent = 'Hide rows as dots'; $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'Table overview'; const w = settled(); if (w) await w; return dots.show();
   });
   function buildHead() {
     const names = G.headerPreview >= 0 && last && last.dataset ? headerNamesFor(last.dataset) : G.cols.map((c) => c.name);
@@ -571,7 +571,7 @@
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Put on a map: the rows now shown, or the whole summary, go to LFC-Gatlas inside this browser; nothing is uploaded.
   // A one-file Workbench opened from disk has no site to hand the table to, so both buttons are hidden there.
-  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html', NETFLOW_PAGE = 'https://lfcfoundry.github.io/netflow-map/';
+  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html', NETFLOW_PAGE = 'https://lfcfoundry.github.io/netflow-map/play/';
   const MAP_BIG = 'This table is too large for GAtlas (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
   const NETFLOW_BIG = 'This table is too large for Netflow Map (the limit is 60 MB). Filter it down or save a smaller CSV first.';
   if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = $('openinnetflow').hidden = true;
