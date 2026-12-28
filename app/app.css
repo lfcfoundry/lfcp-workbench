@@ -20,6 +20,7 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}th,td{border-bottom:1p
 .pch .on button{color:var(--acc)}.pch .say button{color:#c8140c}.pch span,.pch b{display:block;color:var(--mut);font-weight:400;overflow-wrap:anywhere}.pch span{min-height:2.6em}.pch b{min-height:2.6em}.pch .now{max-height:2.6em;overflow:hidden;color:var(--fg);font-weight:700}.pca{margin:.6rem 0}.pcd summary{cursor:pointer}.pcc button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
 @media(prefers-color-scheme:dark){.pch .say button{color:#ff7a6b}}@media(min-width:44rem){.pcs{min-height:3em}.pch button,.pch span{min-height:1.3em}.pch b{min-height:1.3em}}
 .nowrap{white-space:nowrap}#fmts{color:var(--mut);font-size:.9rem}#fmts summary{cursor:pointer}#fmts p{margin:.3rem 0 0}
+#resultdetails>summary{cursor:pointer;font-size:1.1rem;font-weight:700;border-top:2px solid var(--fg);padding-top:.5rem}#sampledetails>summary{cursor:pointer;font-weight:600;margin:.7rem 0}
 
 #earlychart{--ecbar:#8a8f94}#earlychart.final{--ecbar:var(--acc)}
 @media(prefers-color-scheme:dark){#earlychart{--ecbar:#7b8187}#earlychart.final{--ecbar:var(--acc)}}

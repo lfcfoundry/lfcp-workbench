@@ -1413,7 +1413,7 @@ function ymdOf(out, xs, n, per, fn) { let lastDay = NaN, lastY = NaN; for (let r
 function memoOf(out, memo, cd, n) { for (let r = 0; r < n; r++) out[r] = memo[cd[r]]; }
 function deriveCol(src, fn, name) {
   if (TEXT_DERIVE.includes(fn)) return deriveText(src, fn, name);
-  const c = colIdx(src); headers.push(name); plan.push({ kind: 'number', fmt: 0, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
+  const c = colIdx(src), cv = /^(number|latitude|longitude):(\d{1,2})$/.exec(fn); headers.push(name); plan.push({ kind: 'number', fmt: cv ? +cv[2] : 0, coordinate: cv && cv[1] !== 'number' ? cv[1] : undefined, derived: true }); tsLen.push(0); tsUnit.push(null); const NF = self.__deriveNum;
   for (const sh of qshards.values()) { shardEp(); const n = sh.n, out = shards.get(sh.id).cold && !/noscratch/.test(location.hash) ? scratchF64(n) : new Float64Array(n), k = sh.kind[c], lazy = !!Object.getOwnPropertyDescriptor(sh.cols, c).get, x = lazy ? null : sh.cols[c];
     const raw0 = shards.get(sh.id), rts = raw0.kind[c] === 'ts' && raw0.plan[c];   // any parsed date (ISO or not): derive from its value (UTC, as read), never from character positions
     if ((k === 'ts' || rts) && (fn === 'hour' || fn === 'minute' || fn === 'year' || fn === 'month' || fn === 'day')) {

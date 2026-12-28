@@ -11,16 +11,16 @@
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.26.1157</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.26.1157</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <section>
     <h2>Import</h2>
     <input id="file" type="file" accept=".csv,.lfc,.lfcp,.tsv,.txt,.json,.geojson,.xml,.ndjson,.jsonl,.xlsx,.xlsm,.xlsb,.xls,.ods,.feather,.arrow,.arrows,.dbf,.dta,.sqlite,.sqlite3,.db,.db3,.s3db,.gz,.zip,.parquet,text/csv,text/tab-separated-values,text/xml,application/xml,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.ms-excel.sheet.binary.macroEnabled.12,application/vnd.ms-excel,application/vnd.oasis.opendocument.spreadsheet,application/vnd.sqlite3,application/x-sqlite3,application/zip,application/gzip">
     <label id="zipbox" hidden><span id="zipboxlabel">File in the zip</span> <select id="zipentry"></select></label>
     <label>Delimiter <select id="delim"><option value="auto">Detect</option><option value=",">Comma</option><option value="&#9;">Tab</option><option value=";">Semicolon</option><option value="|">Bar</option><option value="fixed">Fixed width</option></select></label> <span id="fwbox" class="nowrap" hidden><label for="fwidths">Column widths</label> <input id="fwidths" size="16" placeholder="Detect" title="Only for fixed-width text files. Type whole numbers such as 5,12,10,9; the last column takes the rest of each line. Leave empty to detect."></span>
-    <button id="go" disabled>Import</button> <button id="cancel" hidden>Cancel</button> <button id="selftest">Run self-test</button>
+    <button id="go" disabled>Import</button> <button id="cancel" hidden>Cancel</button>
     <progress id="prog" max="1" value="0" hidden></progress>
-    <p id="status" role="status">Choose a file, or run the self-test.</p>
+    <p id="status" role="status">Choose a file to import.</p>
     <p id="keep" role="status" hidden></p>
   </section>
   <details id="cmpbox"><summary><h2>Compare two files</h2></summary>
@@ -36,11 +36,17 @@
     <div id="ecbars" role="img" aria-label="Bar chart of the most common values"></div>
   </section>
   <section id="result" hidden>
-    <h2>Result</h2>
-    <p id="summary"></p>
-    <h3>Columns</h3><div id="cols"></div>
-    <h3>First rows</h3><div id="preview"></div>
-    <button id="copy">Copy results</button> <span id="copied" role="status"></span>
+    <details id="resultdetails"><summary>Result</summary>
+      <p id="summary"></p>
+      <h3>Loaded and working formats</h3><p class="hint">Keep the loaded column, or add a converted numeric working column. The first rows preview updates as you choose conversions. Applying uses every row and clears grid filters and sorting. Blank or out-of-range coordinates become empty cells.</p><div id="cols"></div>
+      <button id="applyworking" disabled>Save working format as LFCP</button> <span id="workingmsg" role="status"></span>
+      <details id="sampledetails"><summary>First rows</summary>
+        <label>Rows to show <select id="samplemode"><option value="first">First rows</option><option value="random">Random sample</option></select></label>
+        <span id="samplemsg" role="status"></span>
+        <div id="preview"></div>
+      </details>
+      <button id="copy">Copy results</button> <span id="copied" role="status"></span>
+    </details>
   </section>
   <section id="gridbox" hidden>
     <h2 id="gridtitle">Data</h2>

@@ -3788,7 +3788,7 @@ async function deriveColumn(m) {
     if (!data) { const cols = await loadColumns([m.source], false, true); data = deriveMod.derive(cols[m.source], view.total, m.fn); }
     const isNum = ArrayBuffer.isView(data);
     let whole = isNum; if (isNum) for (let i = 0; i < data.length; i++) { const x = data[i]; if (x === x && x !== Math.floor(x)) { whole = false; break; } }
-    const meta = { name, type: isNum ? (whole ? 'integer' : 'number') : 'string', nullable: true, derived: true, from: m.source, fn: m.fn };
+    const cv = /^(number|latitude|longitude):(\d{1,2})$/.exec(m.fn), meta = Object.assign({ name, type: isNum ? (cv ? 'number' : whole ? 'integer' : 'number') : 'string', nullable: true, derived: true, from: m.source, fn: m.fn }, cv && +cv[2] ? { decimals: +cv[2] } : {}, cv && cv[1] !== 'number' ? { coordinate: cv[1] } : {});
     (view.derived ||= new Map()).set(name, data); view.cols.set(name, data); view.columns = view.columns.concat([meta]); view.cache && view.cache.clear();
     if (isNum && colMod && colMod.primeTopN) colMod.primeTopN(data);
     send('derived', m.id, { columns: view.columns, ms: Math.round(performance.now() - t0) });

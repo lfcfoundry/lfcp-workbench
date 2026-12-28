@@ -96,13 +96,74 @@
   let fwGuess = '', fwAuto = false, liveHook = null, liveDone = null, liveSeen = 0, encNote = '', renNote = '', renFor = null;
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
 
+  const workingRules = new Map();
+  const workingColumnName = (c, r) => {
+    const base = `${c.name} (${r.target}${r.decimals ? ', ' + r.decimals + ' dp' : ''})`;
+    const used = new Set((last && last.dataset ? last.dataset.columns : []).map((x) => x.name)); let name = base, n = 2;
+    while (used.has(name)) name = base + ' ' + n++;
+    return name;
+  };
+  function renderFormatControls(d) {
+    $('cols').innerHTML = '<div class="wrap"><table><thead><tr><th>Column</th><th>Loaded type</th><th>Working type</th></tr></thead><tbody>' + d.columns.map((c, i) => {
+      const r = workingRules.get(i), value = r ? r.target : 'keep', decimals = r ? r.decimals : 5;
+      return '<tr><td>' + esc(c.name) + '</td><td>' + esc((c.coordinate ? c.coordinate + ' · ' : '') + c.type + (c.decimals ? ' (' + c.decimals + ' dp)' : '')) + '</td><td>' + (c.working ? 'Working column' : '<select data-work-target="' + i + '"><option value="keep"' + (value === 'keep' ? ' selected' : '') + '>Keep loaded value</option><option value="number"' + (value === 'number' ? ' selected' : '') + '>Number</option><option value="latitude"' + (value === 'latitude' ? ' selected' : '') + '>Latitude</option><option value="longitude"' + (value === 'longitude' ? ' selected' : '') + '>Longitude</option></select> <label>decimal places <input data-work-decimals="' + i + '" type="number" min="0" max="10" step="1" value="' + decimals + '"' + (value === 'keep' ? ' disabled' : '') + '></label>') + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  }
+  function convertPreviewValue(value, rule) {
+    const text = String(value ?? '').trim(); if (!text || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return '';
+    const n = Number(text), limit = rule.target === 'latitude' ? 90 : rule.target === 'longitude' ? 180 : Infinity;
+    if (!Number.isFinite(n) || n < -limit || n > limit) return '';
+    const p = Math.max(0, Math.min(10, rule.decimals | 0)), scale = 10 ** p, scaled = n * scale;
+    return Number.isFinite(scaled) ? (Math.round(scaled) / scale).toFixed(p) : n.toFixed(p);
+  }
+  function renderFormatPreview(d, samples) {
+    const keys = d.columns.slice(0, 12).map((c) => c.name);
+    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(c.name)) keys.push(c.name); const name = workingColumnName(c, rule); if (!keys.includes(name)) keys.push(name); }
+    for (const c of d.columns) if (c.working && !keys.includes(c.name)) keys.push(c.name);
+    $('preview').innerHTML = table((samples || d.sample).map((row) => {
+      const out = Object.create(null); for (const key of keys) out[key] = row[key] ?? '';
+      for (const [i, rule] of workingRules) { const c = d.columns[i]; if (c) out[workingColumnName(c, rule)] = convertPreviewValue(row[c.name], rule); }
+      return out;
+    }), keys);
+  }
+  $('cols').addEventListener('change', (e) => {
+    const t = e.target, i = +(t.dataset.workTarget ?? t.dataset.workDecimals); if (!Number.isInteger(i)) return;
+    const target = $('cols').querySelector('[data-work-target="' + i + '"]');
+    if (t.dataset.workTarget !== undefined && t.value === 'keep') workingRules.delete(i);
+    else if (target && target.value !== 'keep') { const decimals = $('cols').querySelector('[data-work-decimals="' + i + '"]'); workingRules.set(i, { target: target.value, decimals: Math.max(0, Math.min(10, Number(decimals.value) || 0)) }); }
+    if (target) { const decimals = $('cols').querySelector('[data-work-decimals="' + i + '"]'); decimals.disabled = target.value === 'keep'; }
+    const d = last && last.dataset; if (d) renderFormatPreview(d);
+    $('applyworking').disabled = !workingRules.size;
+    $('workingmsg').textContent = workingRules.size ? 'Converted values are previewed as additional working columns; the loaded columns stay intact.' : '';
+  });
   function show(d, extra) { G.saved = d.name;
     last = { dataset: d, extra: extra || null };
+    workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
     $('result').hidden = false;
+    $('resultdetails').open = false; $('sampledetails').open = false; $('samplemode').value = 'first'; $('samplemsg').textContent = '';
     $('summary').textContent = `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total.`;
-    $('cols').innerHTML = table(d.columns.map((c) => ({ column: c.name, type: c.type, empty_cells: c.nullable ? 'yes' : 'no' })), ['column', 'type', 'empty_cells']);
-    $('preview').innerHTML = table(d.sample, d.columns.slice(0, 12).map((c) => c.name));
+    renderFormatControls(d); renderFormatPreview(d);
   }
+  let sampleSeq = 0;
+  async function showRandomSample() {
+    const d = last && last.dataset; if (!d) return;
+    const mine = ++sampleSeq, count = Math.min(20, d.rows), chosen = new Set();
+    if (!count) { $('preview').innerHTML = '<p>No rows.</p>'; return; }
+    $('samplemsg').textContent = 'Choosing rows…';
+    while (chosen.size < count) chosen.add(Math.floor(Math.random() * d.rows));
+    const indexes = [...chosen].sort((a, b) => a - b), rows = await Promise.all(indexes.map(async (start) => {
+      const r = await call({ type: 'page', start, count: 1 });
+      if (r.type === 'error' || !r.rows || !r.rows[0]) throw new Error(r.message || 'A row could not be read.');
+      return r.rows[0];
+    }));
+    if (mine !== sampleSeq || $('samplemode').value !== 'random') return;
+    renderFormatPreview(d, rows.map((r) => Object.fromEntries(G.cols.map((c, i) => [c.name, r[i]]))));
+    $('samplemsg').textContent = `A random sample of ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} from ${d.rows.toLocaleString()}.`;
+  }
+  $('samplemode').addEventListener('change', () => {
+    if ($('samplemode').value === 'random') showRandomSample().catch((e) => { $('samplemsg').textContent = 'Could not get a random sample: ' + e.message; });
+    else { sampleSeq++; const d = last && last.dataset; if (d) renderFormatPreview(d); $('samplemsg').textContent = ''; }
+  });
   async function refresh() {
     const r = await call({ type: 'list' }), host = $('saved');
     if (r.message) { host.textContent = r.message; return; }
@@ -136,7 +197,7 @@
       if (stopped) { $('cancel').hidden = true; $('go').disabled = !$('file').files.length; status('Canceled. Nothing was kept.'); return { type: 'canceled' }; } }
     ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
     const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
-    $('go').disabled = true; $('selftest').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
+    $('go').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id; renNote = '';
     let res = null;
     if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
@@ -149,7 +210,7 @@
       /* Chromium gives one process room for about 124 WebAssembly memories, and the Save helper that practiced early holds up to 32. Two Workbench windows in one process: when a file finds no room, the early helpers (here and in the other windows) are ended and the file is read once more. */
       if (F3Q && res.type === 'error' && /WebAssembly.*memory|ran out of memory/i.test(res.message) && active === id) { f3Free(); if (f3Bus) f3Bus.postMessage('free'); await new Promise((r) => setTimeout(r, 300)); if (active === id) { const id2 = 'j' + (++seq); active = id2; res = await once(id2); } } }
     if (h0) f3Hold(-1);
-    active = null; $('cancel').hidden = true; $('prog').hidden = true; $('selftest').disabled = false; $('go').disabled = !$('file').files.length;
+    active = null; $('cancel').hidden = true; $('prog').hidden = true; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
     else status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled');
@@ -295,7 +356,7 @@
   $('exportcsv').addEventListener('click', () => exportCsv(true));
   // Put on a map: the rows now shown, or the whole summary, go to LFC-Gatlas inside this browser; nothing is uploaded.
   // A one-file Workbench opened from disk has no site to hand the table to, so both buttons are hidden there.
-  const MAP_PAGE = 'https://lfcfoundry.github.io/JS-modules/testers/united-states-map.html';
+  const MAP_PAGE = 'https://lfcfoundry.github.io/LFC-Gatlas/united-states-map.html';
   const MAP_BIG = 'This table is too large for the map (the limit is 20 MB). Summarize it by county or state first, then tap "Put summary on a map".';
   if (location.protocol === 'file:') $('putonmap').hidden = $('gmap').hidden = true;
   async function toMap(make) {
@@ -424,6 +485,36 @@
   }
   $('gsave').addEventListener('click', () => saveSummary(true));
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
+  async function applyWorkingFormat() {
+    const d = last && last.dataset, rules = [...workingRules.entries()].filter(([, r]) => r.target);
+    if (!d || !rules.length) return;
+    const sourceName = d.name, baseColumns = d.columns.slice(), baseSample = d.sample.map((row) => Object.assign(Object.create(null), row)); let committed = false;
+    const button = $('applyworking'); button.disabled = true; $('workingmsg').textContent = 'Building converted columns…';
+    try {
+      if (G.sort || Object.values(G.filters).some(Boolean)) { G.filters = NOF(); G.sort = null; buildHead(); await applyQuery(); }
+      const made = [];
+      for (const [i, rule] of rules) {
+        const c = d.columns[i], name = workingColumnName(c, rule), fn = rule.target + ':' + rule.decimals;
+        const r = await call({ type: 'derive', source: c.name, fn, name });
+        if (r.type === 'error') throw new Error(r.message);
+        G.cols = r.columns; fillTools(); buildHead(); await applyQuery();
+        for (const row of d.sample) row[name] = convertPreviewValue(row[c.name], rule);
+        const madeCol = r.columns.find((x) => x.name === name) || { name, type: 'number', decimals: rule.decimals };
+        d.columns.push(Object.assign({}, madeCol, { working: true, sourceColumn: c.name }, rule.target === 'number' ? {} : { coordinate: rule.target })); made.push(name);
+      }
+      const saved = await saveLfcp(false); if (saved.type === 'error') throw new Error(saved.message);
+      committed = true;
+      workingRules.clear(); renderFormatControls(d); renderFormatPreview(d);
+      $('summary').textContent = `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total. Working columns saved in an internal LFCP copy (${fmt(saved.bytes)}; ${made.join(', ')}); the loaded columns remain available.`;
+      $('workingmsg').textContent = 'Saved the converted working dataset as LFCP in this browser (' + fmt(saved.bytes) + ').';
+      const name = saved.stored || saved.name; if (name) await openGrid(name); await refresh();
+    } catch (e) {
+      if (!committed) { d.columns = baseColumns; d.sample = baseSample; try { await openGrid(sourceName); } catch {} renderFormatControls(d); renderFormatPreview(d); }
+      $('workingmsg').textContent = 'Could not save the working format: ' + e.message;
+      $('applyworking').disabled = !workingRules.size;
+    }
+  }
+  $('applyworking').addEventListener('click', applyWorkingFormat);
   // Save as web page: the rows now shown as one .html file that opens by itself (app/pagekit.js, loaded on first use)
   $('exportpage').addEventListener('click', async () => {
     if (G.preview) { status('The file is still being read; try again when the rows are all in.', true); return; }
@@ -773,7 +864,6 @@
   /* A file the current engine reads (Excel, Arrow and others) opens its table by itself too. Before, the page kept showing the table before it, and after two quick picks the wrong name above it */
   async function goImport(f, o) { const n = ++goN, r = await runImport(f, false, o); if (n === goN && r && r.type === 'done' && r.dataset && openName !== r.dataset.name) await openGrid(r.dataset.name); }
   $('cancel').addEventListener('click', () => { if (importWait) { const w = importWait; importWait = null; w.end(); return; } if (active) { worker.postMessage({ type: 'cancel', id: active }); status('Stopping…'); } });
-  $('selftest').addEventListener('click', selfTest);
   // Compare two files: nothing of it loads until the panel is opened. The one-file page holds it as text, with its helper's source and wasm.
   let cmpP = null; const cmpLoad = () => cmpP ||= (async () => { const el = (n) => document.getElementById(n), one = el('ui-table-compare.js'); if (REB) await Promise.race([call({ type: 'room', n: 9 }), new Promise((r) => setTimeout(r, 1000))]).then(() => new Promise((r) => setTimeout(r, 100)));   /* its helpers need up to 5 WebAssembly memories, and Chromium gives one tab about 124 */
     if (one) window.__TCW = URL.createObjectURL(new Blob(['self.__TCM=' + JSON.stringify(JSON.parse(el('rbwasm').textContent)['table-compare']) + ';\n' + el('tcwsrc').textContent], { type: 'text/javascript' }));
