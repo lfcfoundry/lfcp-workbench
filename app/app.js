@@ -17,7 +17,7 @@
     return () => { for (const h of hs.values()) h.terminate(); hs.clear(); };
   }
   if (window.__WORKER_URL && !REB) hostHelpers(worker);
-  let seq = 0, active = null, last = null, busyN = 0, busyT = 0; const waiters = new Map();
+  let seq = 0, active = null, last = null, busyN = 0, busyT = 0, datasetImporting = false; const waiters = new Map();
   const BUSY_LABELS = { import: 'Reading and checking the file…', open: 'Loading table…', query: 'Loading rows…', page: 'Loading rows…', picture: 'Building the table picture…', dots: 'Preparing row view…', export: 'Preparing CSV…', exportLfcp: 'Saving LFCP…', exportParquet: 'Saving Parquet…', compare: 'Preparing comparison…', 'compare-load': 'Preparing comparison…', 'page-prepare': 'Preparing the results page…' };
   const busyHold = (msg) => { if (msg.dry || ['mem', 'room', 'whyahead'].includes(msg.type)) return () => {}; busyN++; const label = msg.label || BUSY_LABELS[msg.type] || 'Working…'; $('busytext').textContent = label; if (busyN === 1) { clearTimeout(busyT); busyT = setTimeout(() => { if (busyN) $('busy').hidden = false; }, msg.immediate ? 45 : 100); } let ended = false; return () => { if (ended) return; ended = true; busyN = Math.max(0, busyN - 1); if (!busyN) { clearTimeout(busyT); $('busy').hidden = true; $('busytext').textContent = 'Working…'; } }; };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }));
@@ -27,6 +27,13 @@
   const readableName = (value) => fileStem(value).replace(/[._-]+/g, ' ').trim() || 'dataset';
   const fmt = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   const status = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
+  function datasetTimer(label) {
+    const el = $('loadtimer'), started = performance.now(); let ended = false;
+    const elapsed = () => { const ms = performance.now() - started; return ms < 1000 ? Math.round(ms) + ' ms' : (ms < 10000 ? (ms / 1000).toFixed(1) : (ms / 1000).toFixed(0)) + ' s'; };
+    const tick = () => { if (!ended) { el.hidden = false; el.textContent = label + ' · ' + elapsed(); } };
+    tick(); const id = setInterval(tick, 100);
+    return (result) => { if (ended) return; ended = true; clearInterval(id); el.hidden = false; el.textContent = result + ' · ' + elapsed(); };
+  }
   const FR = self.FieldReport ? FieldReport.start({ name: 'lfcp-workbench', version: ($('ver') && $('ver').textContent) || '' }) : null;   /* hidden speed report and error log: five quick taps in the top-left corner (no network) */
   const call = (msg) => { if (F3Q && msg.type !== 'page' && msg.type !== 'list') { if (f3T) f3Later(1500); else if (f3W) { f3Hold(1); const p0 = call0(msg); p0.then(() => f3Hold(-1), () => f3Hold(-1)); return p0; } } return call0(msg); };
   const call0 = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve, reject) => { const id = 'j' + (++seq), t0 = performance.now(), finish = busyHold(msg), done = (r) => { finish(); if (r && r.type !== 'error') FR && FR.time(msg.type, performance.now() - t0); resolve(r); }; waiters.set(id, done); try { worker.postMessage(Object.assign({ id }, msg)); } catch (e) { waiters.delete(id); finish(); reject(e); } }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
@@ -147,8 +154,9 @@
       const actions = workActionsFor(c), actionOptions = actions.map(([value, label]) => '<option value="' + value + '"' + (r.action === value ? ' selected' : '') + '>' + label + '</option>').join('');
       const viewOptions = options.map(([value, label]) => '<option value="' + value + '"' + (r.view === value ? ' selected' : '') + '>' + label + '</option>').join('');
       const type = (c.coordinate ? c.coordinate + ' · ' : '') + c.type + (c.decimals ? ' (' + c.decimals + ' dp)' : '');
+      const rows = previewSample && previewSample.length ? previewSample : d.sample || [], exampleRow = rows.find((row) => row && row[c.name] != null && String(row[c.name]).trim() !== ''), example = exampleRow ? String(exampleRow[c.name]) : '(empty)', exampleText = example.length > 96 ? example.slice(0, 93) + '…' : example;
       const precision = precisionFormats.has(r.view);
-      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(sourceNames[i]) + '</b><small>' + esc(type) + '</small></div>' +
+      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(sourceNames[i]) + '</b><small>' + esc(type) + '</small><small class="colmap-example" title="Example: ' + esc(example.slice(0, 500)) + '">Example: ' + esc(exampleText) + '</small></div>' +
         '<label class="colmap-control"><span>Work as</span>' + (c.working ? '<em>Already converted</em>' : '<select data-work-action="' + i + '">' + actionOptions + '</select>') + '</label>' +
         '<label class="colmap-control"><span>Preview</span><select data-work-view="' + i + '">' + viewOptions + '</select></label>' +
         '<label class="colmap-control colmap-precision"' + (precision ? '' : ' hidden') + '><span>Places</span><input data-work-precision="' + i + '" type="number" min="0" max="15" step="1" value="' + esc(r.precision) + '" placeholder="Auto" aria-label="Preview precision for ' + esc(c.name) + '"' + (precision ? '' : ' disabled') + '></label></div>';
@@ -289,12 +297,12 @@
     }
     if (mine !== sampleSeq || last !== source || $('samplemode').value !== 'random') return;
     previewSample = rows.map((r) => Object.fromEntries(G.cols.map((c, i) => [c.name, r[i]])));
-    renderFormatPreview(d, previewSample);
+    renderFormatControls(d); renderFormatPreview(d, previewSample);
     $('samplemsg').textContent = `A random sample of ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} from ${d.rows.toLocaleString()}.`;
   }
   $('samplemode').addEventListener('change', () => {
     if ($('samplemode').value === 'random') showRandomSample();
-    else { sampleSeq++; previewSample = last && last.dataset && last.dataset.sample; const d = last && last.dataset; if (d) renderFormatPreview(d, previewSample); $('samplemsg').textContent = ''; }
+    else { sampleSeq++; previewSample = last && last.dataset && last.dataset.sample; const d = last && last.dataset; if (d) { renderFormatControls(d); renderFormatPreview(d, previewSample); } $('samplemsg').textContent = ''; }
   });
   async function refresh(force = false) {
     if (!force && $('panel-saved').hidden) return;
@@ -329,7 +337,7 @@
     if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
       const stopped = await Promise.race([savesDone().then(() => false), w.stop]); if (importWait === mine) importWait = null;
       if (stopped) { $('cancel').hidden = true; $('go').disabled = !$('file').files.length; status('Canceled. Nothing was kept.'); return { type: 'canceled' }; } }
-    const loadDone = busyHold({ type: 'import', immediate: true });
+    const loadDone = busyHold({ type: 'import', immediate: true }), wasImporting = datasetImporting, stopTimer = datasetTimer('Loading dataset'); let loadOutcome = 'Dataset load stopped'; datasetImporting = true;
     try {
     ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
     const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
@@ -348,10 +356,10 @@
     if (h0) f3Hold(-1);
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
-    if (res.type === 'done') { status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
-    else status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled');
+    if (res.type === 'done') { loadOutcome = 'Dataset loaded'; status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
+    else { loadOutcome = res.type === 'canceled' ? 'Dataset load canceled' : 'Dataset load failed'; status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled'); }
     return res;
-    } finally { loadDone(); }
+    } finally { stopTimer(loadOutcome); datasetImporting = wasImporting; loadDone(); }
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
@@ -365,6 +373,7 @@
     return Math.max(0, Math.round(sc.scrollTop / (MAXH - sc.clientHeight) * (G.count - vis)));
   }
   const colWidth = () => 11 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);   // the .gc width in css is 11rem
+  function alignGridHead() { const sc = $('gridscroll'), head = $('gridhead'); head.style.width = sc.clientWidth + 'px'; head.scrollLeft = sc.scrollLeft; }
   function setHeaderPreviewControls(on) {
     if (on && !headerPreviewDisabled) {
       headerPreviewDisabled = [...$('gridbox').querySelectorAll('button,input,select')].filter((e) => e.id !== 'closegrid').map((e) => [e, e.disabled]);
@@ -477,11 +486,11 @@
   $('picgo').addEventListener('click', async () => {
     if (pic && pic.open) return pic.close();
     if (!pic) { const { makePicture } = window.__M || await import('../src/picture/panel.mjs'); pic ||= makePicture($('pic'), {
-      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => $('picgo').setAttribute('aria-expanded', 'false'),
+      call, state: () => ({ cols: G.cols, sort: G.sort, count: G.count, name: readableName($('gridtitle').textContent) }), closed: () => { $('picgo').setAttribute('aria-expanded', 'false'); $('picgo').textContent = 'View table overview'; },
       sort: (col, dir) => { G.sort = { col, dir }; buildHead(); return applyQuery(); },
       goTo: (row) => { const sc = $('gridscroll'), vis = Math.ceil(sc.clientHeight / ROW); sc.scrollTop = scaled() ? row / Math.max(1, G.count - vis) * (MAXH - sc.clientHeight) : row * ROW; $('gridwrap').scrollIntoView({ block: 'nearest' }); return loadWindow(); },
     }); }
-    $('picgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return pic.show();
+    $('picgo').setAttribute('aria-expanded', 'true'); $('picgo').textContent = 'Hide table overview'; const w = settled(); if (w) await w; return pic.show();
   });
   /* An Excel-type table just imported is held by the engine before the rebuild, which has no dots: the same table is opened in the rebuilt one, with the filters and sort kept. First its stored copy; where the browser stores nothing (a page
      opened by double-click), a copy made in memory. Says whether it is worth asking again */
@@ -500,6 +509,7 @@
   function buildHead() {
     const names = G.headerPreview >= 0 && last && last.dataset ? headerNamesFor(last.dataset) : G.cols.map((c) => c.name);
     $('gridhead').innerHTML = G.cols.map((c, i) => { const name = names[i] || c.name; return '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(name) + '">' + esc(name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>'; }).join('');
+    alignGridHead();
     if (G.preview || G.headerPreview >= 0) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
     $('gridhead').querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
       const c = G.cols[+b.dataset.sort]; G.sort = G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? { col: c.name, dir: 'desc' } : null) : { col: c.name, dir: 'asc' };
@@ -525,19 +535,19 @@
     show({ name: r.name, source: 'Saved in this browser', rows: r.total, columns: r.columns, sample, saved: true }, { saved: true });
   }
   async function openGrid(name, options = {}) {
-    const done = busyHold({ type: 'open', immediate: true });
+    const done = busyHold({ type: 'open', immediate: true }), stopTimer = datasetImporting ? null : datasetTimer('Loading saved dataset'); let loadOutcome = 'Dataset load failed';
     try {
     clearHeaderPreview();
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.');
+    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.'); loadOutcome = 'Dataset ready';
     return r;
-    } finally { done(); }
+    } finally { done(); if (stopTimer) stopTimer(loadOutcome); }
   }
-  $('gridscroll').addEventListener('scroll', () => { if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
+  $('gridscroll').addEventListener('scroll', () => { alignGridHead(); if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
   $('gridrows').addEventListener('mouseover', (e) => { const t = e.target; if (t.classList && t.classList.contains('gc') && !t.title) t.title = t.textContent; });   // the full text of a cut-off cell shows on hover (made then, not for every cell)
-  window.addEventListener('resize', () => { if (typeof G !== 'undefined' && G.rows && G.rows.length) renderRows(); });
+  window.addEventListener('resize', () => { if (typeof G !== 'undefined') alignGridHead(); if (typeof G !== 'undefined' && G.rows && G.rows.length) renderRows(); });
   // Export the rows now shown (filter and sort applied) as CSV. Returns the worker's reply; with download=true also saves the file.
   async function exportCsv(download, bom) {
     const title = $('gridtitle').textContent, end = saveHold(); let r;
@@ -1040,7 +1050,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1325 (Detroit local build time; LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1402 (Detroit local build time; LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }

@@ -39,7 +39,7 @@ function deal(plan, part, out, at, total) {
   const cut = plan.cut; let k = Math.min(plan.m - 1, Math.floor(a * plan.m / plan.n)); while (cut[k + 1] <= a) k++; while (k > 0 && cut[k] > a) k--;
   for (; k < plan.m && cut[k] < b; k++) out[at + k] += total * (Math.min(b, cut[k + 1]) - Math.max(a, cut[k])) / (b - a);
 }
-function sumRows(v, o, a, b, r) { let s = 0, q = 0, z = 0; if (o) for (let i = a; i < b; i++) { const x = v[o[i]]; if (x === x) { s += x; z += x * x; q++; } } else for (let i = a; i < b; i++) { const x = v[i]; if (x === x) { s += x; z += x * x; q++; } } r[0] = s; r[1] = q; r[2] = z; }
+function sumRows(v, o, a, b, r) { let s = 0, q = 0, z = 0, lo = Infinity, hi = -Infinity; if (o) for (let i = a; i < b; i++) { const x = v[o[i]]; if (x === x) { s += x; z += x * x; q++; if (x < lo) lo = x; if (x > hi) hi = x; } } else for (let i = a; i < b; i++) { const x = v[i]; if (x === x) { s += x; z += x * x; q++; if (x < lo) lo = x; if (x > hi) hi = x; } } r[0] = s; r[1] = q; r[2] = z; r[3] = lo; r[4] = hi; }
 // How much of a number column's spread the place in the order explains (see pull), worked out on about 60,000 rows spread over the view, with wild cells cut off first:
 // a few 300,000 mile taxi trips would otherwise hide how trip length moves with the fare. A row inside a run of equal sorted values gets a place anywhere in the run.
 const pullNum = (v, plan) => { const o = plan.order; return pullAt((i) => v[o ? o[i] : i], plan); };
@@ -78,57 +78,60 @@ function pull(sum, cnt, z) {
 export function squeezeColumn(col, plan) {
   const { m, order: o, parts, n } = plan, sum = new Float64Array(m), cnt = new Float64Array(m);
   if (col.num) {
-    const r = [0, 0, 0], k = 1 / (col.scale || 1); let zero = true, q = 0;
-    for (const p of parts) { sumRows(col.num, o, p[0], p[1], r); deal(plan, p, sum, 0, r[0]); deal(plan, p, cnt, 0, r[1]); q += r[1]; if (r[0] !== r[2]) zero = false; }
+    const r = [0, 0, 0, Infinity, -Infinity], k = 1 / (col.scale || 1); let zero = true, q = 0, total = 0, lo = Infinity, hi = -Infinity;
+    for (const p of parts) { sumRows(col.num, o, p[0], p[1], r); deal(plan, p, sum, 0, r[0]); deal(plan, p, cnt, 0, r[1]); q += r[1]; total += r[0]; if (r[1]) { lo = Math.min(lo, r[3]); hi = Math.max(hi, r[4]); } if (r[0] !== r[2]) zero = false; }
     if (k !== 1) for (let j = 0; j < m; j++) sum[j] *= k;
     if (!q) return { kind: 'empty', empty: n };
     const yes = zero && k === 1 && only01(col.num, plan);   // 0 and 1 only: a share, in percent
-    return { kind: yes ? 'share' : 'num', value: yes ? '1' : undefined, sum, cnt, empty: n - q, pull: pullNum(col.num, plan) };
+    return { kind: yes ? 'share' : 'num', value: yes ? '1' : undefined, sum, cnt, empty: n - q, pull: pullNum(col.num, plan), stats: { min: lo * k, max: hi * k, mean: total * k / q } };
   }
   const c = col.ids || col.mask ? col : idsOf(col.text, plan);
-  let empty = c.empty, best = null;
+  let empty = c.empty, best = null, profile = {};
   if (c.ids) {
     const h = new Float64Array(c.dict.length); countIds(c.ids, o, 0, n, h); let none = 0, used = 0; const list = [];
     for (let q = 0; q < h.length; q++) if (h[q]) { if (c.dict[q] == null || c.dict[q] === '') none += h[q]; else { used++; list.push(q); } }
     empty = none; if (!used) return { kind: 'empty', empty: n };
     list.sort((a, b) => h[b] - h[a]); const top = list.slice(0, TOP);
+    profile = { unique: used, top: top.slice(0, 5).map((q) => ({ value: String(c.dict[q]), count: h[q] })) };
     if (h[top[0]] >= 0.03 * (n - none) && used < 0.5 * (n - none) + 2) {
       const to = new Uint8Array(h.length).fill(TOP), W = TOP + 2; top.forEach((q, i) => { to[q] = i; }); for (let q = 0; q < h.length; q++) if (c.dict[q] == null || c.dict[q] === '') to[q] = TOP + 1;
       const mat = new Float64Array(m * TOP), hh = new Float64Array(W);
       for (const p of parts) { hh.fill(0); countSome(c.ids, o, p[0], p[1], to, hh); for (let i = 0; i < top.length; i++) if (hh[i]) deal(plan, p, mat, i * m, hh[i]); const f = p[1] - p[0] - hh[TOP + 1]; if (f) deal(plan, p, cnt, 0, f); }
       // the value whose share moves the most with the order stands for the column (of two values, the more common one)
       top.forEach((q, i) => { const s = mat.slice(i * m, i * m + m), g = pull(s, cnt, h[q]); if (!best || g > best.pull * 1.02) best = { kind: 'share', value: String(c.dict[q]), values: used, sum: s, cnt, pull: g, empty: none }; });
-      return best;
+      return Object.assign(best, profile);
     }
+    if (!empty) return Object.assign({ kind: 'varied', empty: 0 }, profile);
   }
   if (!empty) return { kind: 'varied', empty: 0 };
   const full = col.mask ? (i) => col.mask[i] === 1 : col.ids ? (i) => c.dict[c.ids[i]] !== '' && c.dict[c.ids[i]] != null : (i) => col.text[i] != null && col.text[i] !== '';
   for (const p of parts) { let q = 0; for (let i = p[0]; i < p[1]; i++) if (full(o ? o[i] : i)) q++; deal(plan, p, sum, 0, q); deal(plan, p, cnt, 0, p[1] - p[0]); }
-  return { kind: 'filled', sum, cnt, empty, pull: pull(sum, cnt, n - empty) };
+  return Object.assign({ kind: 'filled', sum, cnt, empty, pull: pull(sum, cnt, n - empty) }, profile);
 }
 // A number column whose rows were already added up part by part, where they are kept: r = [{ s, q, z: sum, filled cells and sum of squares of each part, bad: a value other than 0 and 1, one, nil }], x: the cells at the places pullStep picks
 export function squeezeSums(r, x, plan) {
   const { m, parts, n } = plan, sum = new Float64Array(m), cnt = new Float64Array(m); let q = 0;
-  for (let t = 0; t < parts.length; t++) { let a = 0, b = 0; for (const y of r) { a += y.s[t]; b += y.q[t]; } deal(plan, parts[t], sum, 0, a); deal(plan, parts[t], cnt, 0, b); q += b; }
+  let total = 0; for (let t = 0; t < parts.length; t++) { let a = 0, b = 0; for (const y of r) { a += y.s[t]; b += y.q[t]; } deal(plan, parts[t], sum, 0, a); deal(plan, parts[t], cnt, 0, b); q += b; total += a; }
   if (!q) return { kind: 'empty', empty: n };
   const yes = !r.some((y) => y.bad) && r.some((y) => y.one) && r.some((y) => y.nil);
-  return { kind: yes ? 'share' : 'num', value: yes ? '1' : undefined, sum, cnt, empty: n - q, pull: pullAt((i, nth) => x[nth], plan) };
+  return { kind: yes ? 'share' : 'num', value: yes ? '1' : undefined, sum, cnt, empty: n - q, pull: pullAt((i, nth) => x[nth], plan), stats: { mean: total / q } };
 }
 // A column of labels counted where it is kept: h[id] = how often label id stands in the picture (dict[0] = '', empty), E[t] = the empty cells of part t.
 // askTop(texts) gives, part by part, how often each of those few labels stands there: only needed when one label is common enough for a share
 export async function squeezeCounts(h, dict, E, plan, askTop) {
-  const { m, parts, n } = plan, NP = parts.length, cnt = new Float64Array(m); let none = 0; for (const x of E) none += x; if (none === n) return { kind: 'empty', empty: n };
+  const { m, parts, n } = plan, NP = parts.length, cnt = new Float64Array(m); let none = 0, profile = {}; for (const x of E) none += x; if (none === n) return { kind: 'empty', empty: n };
   if (h) {
     const list = []; for (let q = 1; q < h.length; q++) if (h[q]) list.push(q); const used = list.length; list.sort((a, b) => h[b] - h[a]); const top = list.slice(0, TOP), W = top.length; let best = null;
+    profile = { unique: used, top: top.slice(0, 5).map((q) => ({ value: String(dict[q]), count: h[q] })) };
     if (h[top[0]] >= 0.03 * (n - none) && used < 0.5 * (n - none) + 2) {
       const C = await askTop(top.map((q) => dict[q])); if (!C) return null; for (let t = 0; t < NP; t++) { const f = parts[t][1] - parts[t][0] - E[t]; if (f) deal(plan, parts[t], cnt, 0, f); }
       top.forEach((q, i) => { const s = new Float64Array(m); for (let t = 0; t < NP; t++) if (C[t * W + i]) deal(plan, parts[t], s, 0, C[t * W + i]); const g = pull(s, cnt, h[q]); if (!best || g > best.pull * 1.02) best = { kind: 'share', value: String(dict[q]), values: used, sum: s, cnt, pull: g, empty: none }; });
-      return best;
+      return Object.assign(best, profile);
     }
   }
-  if (!none) return { kind: 'varied', empty: 0 };
+  if (!none) return Object.assign({ kind: 'varied', empty: 0 }, profile);
   const sum = new Float64Array(m); for (let t = 0; t < NP; t++) { const f = parts[t][1] - parts[t][0]; deal(plan, parts[t], sum, 0, f - E[t]); deal(plan, parts[t], cnt, 0, f); }
-  return { kind: 'filled', sum, cnt, empty: none, pull: pull(sum, cnt, n - none) };
+  return Object.assign({ kind: 'filled', sum, cnt, empty: none, pull: pull(sum, cnt, n - none) }, profile);
 }
 function only01(v, plan) { const { n, order: o } = plan; let one = false, nil = false; for (let i = 0; i < n; i++) { const x = v[o ? o[i] : i]; if (x === 1) one = true; else if (x === 0) nil = true; else if (x === x) return false; } return one && nil; }
 // The sorted column's own values down the picture: the blocks of equal values, else a value at each slice (cut to 60 characters)

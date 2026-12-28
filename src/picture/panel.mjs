@@ -51,12 +51,12 @@ export function pictureWords(R, sort, end) {
 
 export function makePicture(host, app) {
   let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0, sampleTimer = 0, sampleSeq = 0;
-  const head = el('p', 'pcm', 'Table as picture'), insight = el('p', 'pcinsight'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
+  const head = el('p', 'pcm', 'Table overview'), profile = el('div', 'pcprofile'), patterns = el('details', 'pcpatterns'), patternTitle = el('summary', '', 'Explore patterns across rows'), insight = el('p', 'pcinsight'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
   const item = (kind, text) => { const p = el('span', 'pclegend-item ' + kind), swatch = el('i'); p.append(swatch, document.createTextNode(text)); return p; };
   legend.className = 'pclegend'; const sortedItem = item('pc-sort', 'Sorted column'), focusItem = item('pc-focus', 'Pattern column'), otherItem = item('pc-other', 'Other displayed columns'), emptyItem = item('pc-empty', 'Missing values'); legend.append(sortedItem, focusItem, otherItem, emptyItem);
   head.setAttribute('role', 'heading'); head.setAttribute('aria-level', '3'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Picture of the current table. Columns run left to right, rows run from first at the top to last at the bottom, and horizontal bars show each column value or share. Drag vertically to select a row group.'); cv.style.touchAction = 'none';
   sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true;
-  more.append(sum, chips, left); acts.append(go, shut); host.replaceChildren(head, insight, note, legend, cols, cv, sample, acts, more); go.disabled = true;
+  more.append(sum, chips, left); acts.append(go, shut); patterns.append(patternTitle, insight, note, legend, cols, cv, sample, acts, more); host.replaceChildren(head, profile, patterns); go.disabled = true;
   const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#73c5f2', say: '#ff9b8c', rest: '#bdc9d0', track: '#252c32', grid: 'rgba(238,244,248,.24)', none: '#715b32', ink: '#f3f6f8', mut: '#c3ccd1', band: 'rgba(255,255,255,.22)', alt: '#263f4d', bg: '#171a1d' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.18)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
   const byName = (n) => R.cols.find((c) => c.name === n), most = () => Math.max(3, Math.min(12, Math.floor((host.clientWidth + GAP) / 72))), usual = () => Math.max(3, Math.min(8, Math.floor((host.clientWidth + GAP) / 88)));
   const isSort = (c) => S && S.col === c.name, plain = (c) => !drawable(c) || (isSort(c) && R.marks);   // the sorted text column shows its values, not a bar
@@ -146,12 +146,50 @@ export function makePicture(host, app) {
     const cols = shown.map(byName).filter(Boolean), hasSort = cols.some(isSort), hasFocus = !!words.focus && cols.some((c) => c.name === words.focus), hasOther = cols.some((c) => !isSort(c) && c.name !== words.focus), hasEmpty = cols.some((c) => c.empty > 0);
     sortedItem.hidden = !hasSort; focusItem.hidden = !hasFocus; otherItem.hidden = !hasOther; emptyItem.hidden = !hasEmpty; legend.hidden = !(hasSort || hasFocus || hasOther || hasEmpty);
   }
+  function drawProfile() {
+    const total = R.rows, ncols = R.cols.length, shownRows = total === R.total ? 'All ' + total.toLocaleString('en-US') + ' rows' : total.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows after filters';
+    profile.replaceChildren();
+    const summary = el('p', 'pcprofile-summary', shownRows + ' · ' + (ncols + R.left).toLocaleString('en-US') + ' columns');
+    const key = el('p', 'pcprofile-key'); key.append(el('span', 'pc-key-filled', 'Filled cells'), el('span', 'pc-key-empty', 'Empty cells'));
+    const cards = el('div', 'pcprofile-grid');
+    for (const c of R.cols) {
+      const card = el('article', 'pcprofile-card'), title = el('div', 'pcprofile-title'), name = el('h4', '', c.name), type = el('span', 'pcprofile-type', c.type);
+      title.append(name, type);
+      const empty = Math.max(0, Math.min(total, Number(c.empty) || 0)), filled = Math.max(0, total - empty), share = total ? filled / total : 0;
+      const quality = el('p', 'pcprofile-quality', filled.toLocaleString('en-US') + ' filled · ' + empty.toLocaleString('en-US') + ' empty');
+      const meter = el('div', 'pcprofile-meter'), fill = el('i'), miss = el('b');
+      fill.style.width = (share * 100) + '%'; miss.style.width = ((1 - share) * 100) + '%'; meter.append(fill, miss); meter.setAttribute('role', 'meter'); meter.setAttribute('aria-valuemin', '0'); meter.setAttribute('aria-valuemax', '100'); meter.setAttribute('aria-valuenow', String(Math.round(share * 100))); meter.setAttribute('aria-label', c.name + ': ' + Math.round(share * 100) + '% filled');
+      card.append(title, quality, meter);
+      const identifier = label(c);
+      if (identifier) card.append(el('p', 'pcprofile-distinct', 'Identifier-like values; numeric averages are hidden.'));
+      else if (c.stats) {
+        const stats = el('p', 'pcprofile-stats');
+        if (c.stats.min !== undefined && c.stats.max !== undefined) { const span = c.stats.max - c.stats.min, average = c.stats.mean === undefined ? '' : ' · average ' + (c.type === 'date' ? when(c.stats.mean, span) : pictureNumber(c.stats.mean, c)); stats.textContent = (c.type === 'date' ? 'Date span: ' + when(c.stats.min, span) + ' – ' + when(c.stats.max, span) : 'Range: ' + pictureNumber(c.stats.min, c) + ' to ' + pictureNumber(c.stats.max, c)) + average; }
+        else if (c.stats.mean !== undefined) stats.textContent = 'Average: ' + pictureNumber(c.stats.mean, c);
+        card.append(stats);
+      }
+      const distinct = c.unique === undefined ? null : c.unique.toLocaleString('en-US') + ' distinct nonempty values';
+      const common = c.top && c.top.length && c.top[0].count >= Math.max(2, filled * 0.03) && (c.unique === undefined || c.unique < filled * 0.5 + 2);
+      if (distinct) card.append(el('p', 'pcprofile-distinct', distinct + (common ? '' : '; no common value stands out')));
+      if (common) {
+        const list = el('ul', 'pcprofile-top'), max = c.top[0].count || 1;
+        for (const item of c.top.slice(0, 4)) {
+          const row = el('li', 'pcprofile-value'), label = el('span', 'pcprofile-label', item.value || '(empty)'), count = el('b', '', item.count.toLocaleString('en-US') + ' · ' + pct(item.count / Math.max(1, filled))), bar = el('i');
+          bar.style.width = Math.max(2, item.count / max * 100) + '%'; label.title = item.value; const track = el('span', 'pcprofile-track'); track.append(bar); row.append(label, count, track); list.append(row);
+        }
+        card.append(el('p', 'pcprofile-lead', 'Most common values'), list);
+      } else if (c.kind === 'varied' && !distinct) card.append(el('p', 'pcprofile-distinct', 'Many distinct values; no common value stands out.'));
+      cards.append(card);
+    }
+    profile.append(summary, key, cards);
+    if (R.left) profile.append(el('p', 'pcprofile-note', 'Showing ' + ncols.toLocaleString('en-US') + ' columns here. The remaining ' + R.left.toLocaleString('en-US') + ' columns were skipped to keep this overview responsive.'));
+  }
   function layout() { for (const n of shown) { const c = byName(n); if (drawable(c)) c.len = lengths(c); } updateLegend(); heads(); later(); }
   function show(r, sort) {
     const before = R && open && !calm.matches ? Object.create(null) : null; if (before) for (const n of shown) { const c = byName(n); if (c && c.len) before[n] = c.len; }
     R = r; S = sort; cur = null; sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = !r.rows;
     if (!r.rows) { insight.textContent = 'No rows to draw'; note.textContent = 'Clear or change a row search to bring the picture back.'; return; }
-    plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; layout(); list(); old = before; if (before) glide();
+    plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; drawProfile(); layout(); list(); old = before; if (before) glide();
   }
   async function load() {
     const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { insight.textContent = 'Summarizing the current rows…'; note.textContent = 'The picture uses up to 40 row groups and a small set of columns.'; sample.hidden = true; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; }
