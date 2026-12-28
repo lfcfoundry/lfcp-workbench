@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G4JO88spWtDDcmUHltRUwhvaV5PLlfp6xQfPxeMYUmQ=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-yfBXlJBlBKI2SUpTz/KMC3mb0NhpA4QMlIS8ZqPzuJg='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1b+1oNypxGgtT00UhGq1UudY8OYGjcVzHMTTXwozock=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-44mHG8/gJGktdi62ZbKgkPiQdkUWBPAp7M7VQ//shHs='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#fff;--fg:#1b1b1b;--mut:#5a5a5a;--line:#d9d9d9;--acc:#006ba2;--bad:#c84d4f}
@@ -110,10 +110,15 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 #pic{border:1px solid var(--line);border-radius:8px;padding:.65rem;background:color-mix(in srgb,var(--line) 13%,var(--bg))}
 #pic .pch{margin-left:46px}
 .pclegend{display:flex;flex-wrap:wrap;gap:.25rem .9rem;margin:.3rem 0 .45rem;font-size:.76rem;color:var(--mut)}
+.pclegend-item[hidden],#pic .pclegend[hidden]{display:none!important}
 .pclegend-item{display:inline-flex;align-items:center;gap:.25rem}
 .pclegend-item i{display:inline-block;width:.7rem;height:.7rem;border-radius:2px;background:#758d99}
-.pc-sort i{background:var(--acc)}.pc-focus i{background:#c8140c}.pc-empty i{background:#c19b50}
-@media(prefers-color-scheme:dark){.pc-focus i{background:#ff7a6b}.pc-empty i{background:#b98c35}}
+.pc-sort i{background:#006ba2}.pc-focus i{background:#c8140c}.pc-other i{background:#758d99}.pc-empty i{background:#c19b50}
+.pcsample{margin:.5rem 0 .6rem 46px;padding:.5rem .65rem;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--bg) 78%,var(--line));color:var(--fg)}
+.pcsample-title{margin:0 0 .3rem;font-weight:650;font-size:.86rem}
+.pcsample-values{max-height:14rem;overflow:auto}.pcsample table{border-collapse:collapse;width:100%;font-size:.82rem}.pcsample th,.pcsample td{text-align:left;vertical-align:top;padding:.22rem .4rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.pcsample th{width:28%;color:var(--mut);font-weight:600}.pcsample td{max-width:40rem;white-space:pre-wrap}
+@media(prefers-color-scheme:dark){.pc-sort i{background:#73c5f2}.pc-focus i{background:#ff9b8c}.pc-other i{background:#bdc9d0}.pc-empty i{background:#d7b56d}.pcsample{background:#1c2227}.pcsample-title{color:#f3f6f8}.pcsample td{color:#e8eef2}}
+@media(max-width:40rem){.pcsample{margin-left:0}}
 #cmpcurrent{margin:.5rem 0}
 
 /* every row as a dot */
@@ -123,7 +128,7 @@ button .icon{width:1em;height:1em;vertical-align:-.16em;margin-right:.35em;fill:
 
 </head>
 <body>
-<header><h1>LFCP Workbench <small id="ver">2026.12.28.1743</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+<header><h1>LFCP Workbench <small id="ver">2026.12.28.1806</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -23175,7 +23180,7 @@ self.RbFindOld = { make(a) {
 
 ;
 /* Workbench import worker. Classic worker: loads the pinned LFC-pack build, then the ES-module ingest core. */
-/* build 2026.12.28.1743 */
+/* build 2026.12.28.1806 */
 'use strict';
 const LIBH = self.location.hash || '';   // tester link switch lib=old: the pinned older library (0.14.10) instead of the current one, to compare them on the same page; no switch = lfc-pack 1.4.1
 
@@ -29225,7 +29230,7 @@ function pictureWords(R, sort, end) {
   const down = sort && sort.dir === 'desc', num = S && (S.type === 'integer' || S.type === 'number'), date = S && S.type === 'date';
   const M = R.marks, T0 = Math.max(1, Math.round(end / 10)), v1 = M && M[0], v2 = M && M[end - 1], few = M && v1 !== v2 && M[T0 - 1] === v1 && M[end - T0] === v2, q = (t) => (t.length > 24 ? t.slice(0, 22) + '...' : t);   // few: the first and the last tenth are one value each, so the words name them
   const way = few ? 'From \u201C' + q(v1) + '\u201D to \u201C' + q(v2) + '\u201D in ' + nice(S.name) : !S ? 'From the first row to the last' : 'From the ' + (num ? (down ? 'highest ' : 'lowest ') : date ? (down ? 'latest ' : 'earliest ') : (down ? 'last ' : 'first ')) + nice(S.name) + (num ? (down ? ' to the lowest' : ' to the highest') : date ? (down ? ' to the earliest' : ' to the latest') : (down ? ' to the first (Z to A)' : ' to the last (A to Z)'));
-  if (!top || end < 4) return { focus: null, text: !any ? 'This table has no column to average' : S ? 'Nothing else here changes much with ' + nice(S.name) : 'No column changes much from the first row to the last' };
+  if (!top || end < 4) return { focus: null, text: !any ? 'No repeated or numeric values to summarize; select a row group to inspect the actual cells' : S ? 'No strong pattern stands out alongside ' + nice(S.name) + '; select a row group to inspect the actual cells' : 'No strong pattern stands out across these rows; select a row group to inspect the actual cells' };
   const T = Math.max(1, Math.round(end / 10)), a = mean(top, 0, T), b = mean(top, end - T, end), d = []; for (let g = 0; g < 10; g++) d.push(mean(top, Math.floor(g * end / 10), Math.max(Math.floor(g * end / 10) + 1, Math.floor((g + 1) * end / 10))));
   const ok = d.map((x, g) => [x, g]).filter((x) => x[0] === x[0]), hi = ok.reduce((p, x) => (x[0] > p[0] ? x : p)), lo = ok.reduce((p, x) => (x[0] < p[0] ? x : p)), wide = hi[0] - lo[0], over = hi[0] - Math.max(a, b), under = Math.min(a, b) - lo[0];
   if (a !== a || b !== b || Math.max(over, under) > 0.4 * wide) { const peak = !(under > over), x = peak ? hi : lo; return { focus: top.name, text: way + ', ' + called(top) + (peak ? ' peaks at ' : ' dips to ') + said(top, x[0]) + ' ' + PLACE[x[1]] }; }
@@ -29233,13 +29238,14 @@ function pictureWords(R, sort, end) {
 }
 
 function makePicture(host, app) {
-  let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0;
-  const head = el('p', 'pcm', 'Table as picture'), insight = el('p', 'pcinsight'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
+  let R = null, req = 0, open = false, shown = [], picked = false, bars = [], end = 0, cur = null, W = 0, H = 0, old = null, mix = 1, raf = 0, words = { text: '' }, S = null, timer = 0, sampleTimer = 0, sampleSeq = 0;
+  const head = el('p', 'pcm', 'Table as picture'), insight = el('p', 'pcinsight'), note = el('p', 'pcs'), legend = el('div', 'pclegend'), cols = el('div', 'pch'), cv = el('canvas'), sample = el('div', 'pcsample'), sampleTitle = el('p', 'pcsample-title'), sampleValues = el('div', 'pcsample-values'), acts = el('p', 'pca'), go = el('button', '', 'Show these rows in the table'), more = el('details', 'pcd'), sum = el('summary', '', 'Choose columns'), chips = el('div', 'pcc'), left = el('p', 'hint'), shut = el('button', '', 'Close overview');
   const item = (kind, text) => { const p = el('span', 'pclegend-item ' + kind), swatch = el('i'); p.append(swatch, document.createTextNode(text)); return p; };
-  legend.className = 'pclegend'; legend.append(item('pc-sort', 'Sorted column'), item('pc-focus', 'Column highlighted by the pattern'), item('pc-other', 'Other columns'), item('pc-empty', 'No value in this row group'));
+  legend.className = 'pclegend'; const sortedItem = item('pc-sort', 'Sorted column'), focusItem = item('pc-focus', 'Pattern column'), otherItem = item('pc-other', 'Other displayed columns'), emptyItem = item('pc-empty', 'Missing values'); legend.append(sortedItem, focusItem, otherItem, emptyItem);
   head.setAttribute('role', 'heading'); head.setAttribute('aria-level', '3'); cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Picture of the current table. Columns run left to right, rows run from first at the top to last at the bottom, and horizontal bars show each column value or share. Drag vertically to select a row group.'); cv.style.touchAction = 'none';
-  more.append(sum, chips, left); acts.append(go, shut); host.replaceChildren(head, insight, note, legend, cols, cv, acts, more); go.disabled = true;
-  const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#5db8e8', say: '#ff8a7a', rest: '#aebdc5', track: '#20262a', grid: 'rgba(236,236,236,.13)', none: '#4a3d22', ink: '#ececec', mut: '#a6a6a6', band: 'rgba(255,255,255,.2)', alt: '#17384a', bg: '#121416' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.12)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
+  sampleTitle.textContent = 'Example values from the selected rows'; sample.setAttribute('aria-live', 'polite'); sample.append(sampleTitle, sampleValues); sample.hidden = true;
+  more.append(sum, chips, left); acts.append(go, shut); host.replaceChildren(head, insight, note, legend, cols, cv, sample, acts, more); go.disabled = true;
+  const dark = matchMedia('(prefers-color-scheme:dark)'), calm = matchMedia('(prefers-reduced-motion:reduce)'), paint = () => (dark.matches ? { on: '#73c5f2', say: '#ff9b8c', rest: '#bdc9d0', track: '#252c32', grid: 'rgba(238,244,248,.24)', none: '#715b32', ink: '#f3f6f8', mut: '#c3ccd1', band: 'rgba(255,255,255,.22)', alt: '#263f4d', bg: '#171a1d' } : { on: '#006ba2', say: '#c8140c', rest: '#758d99', track: '#eef2f4', grid: 'rgba(27,27,27,.18)', none: '#f0e2c4', ink: '#1b1b1b', mut: '#5a5a5a', band: 'rgba(18,18,18,.14)', alt: '#d3e6f0', bg: '#fff' });
   const byName = (n) => R.cols.find((c) => c.name === n), most = () => Math.max(3, Math.min(12, Math.floor((host.clientWidth + GAP) / 72))), usual = () => Math.max(3, Math.min(8, Math.floor((host.clientWidth + GAP) / 88)));
   const isSort = (c) => S && S.col === c.name, plain = (c) => !drawable(c) || (isSort(c) && R.marks);   // the sorted text column shows its values, not a bar
   const canShow = (c) => drawable(c) || (isSort(c) && !!R.marks);
@@ -29262,16 +29268,33 @@ function makePicture(host, app) {
     reads();
   }
   const band = () => { const h = Math.max(1, Math.round(R.bins / 20)), a = Math.max(0, Math.min(R.bins - h, Math.round(cur * R.bins - h / 2))); return [a, a + h]; };
-  function reads() {
+  function reads(fetchExample = true) {
     if (cur === null) note.style.minHeight = cols.style.minHeight = ''; else if (!note.style.minHeight) { note.style.minHeight = note.offsetHeight + 'px'; cols.style.minHeight = cols.offsetHeight + 'px'; }   // the picture must not move under the finger when the words get shorter
     [...cols.children].forEach((d, i) => { const c = byName(shown[i]), b = d.lastChild; b.className = cur === null ? '' : 'now';
       if (isSort(c) && R.marks) { b.textContent = cur === null ? '' : R.marks[Math.floor((band()[0] + band()[1]) / 2)] || '(empty)'; return; }
       b.textContent = cur !== null ? said(c, mean(c, ...band())) : c.kind !== 'num' ? '0 to ' + pct(c.to) : c.type === 'date' ? said(c, c.from) + ' to ' + said(c, c.to) : pictureNumber(c.from, c) + ' to ' + pictureNumber(c.to, c); });
     const each = Math.max(1, Math.round(R.rows / bars.length)), per = each === 1 ? 'one row' : (R.rows % bars.length ? 'about ' : '') + each.toLocaleString('en-US') + ' rows';
     const some = R.rows < R.total ? R.rows.toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + ' rows' : 'All ' + R.rows.toLocaleString('en-US') + ' rows';
-    if (cur === null) note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Top to bottom follows row order. Each horizontal mark summarizes ' + (each === 1 ? 'one row' : per) + '; its length or dot position uses the value scale below that column name. Drag down the picture to select rows, or select a column name to sort.' + (words.ends ? ' The pattern sentence above compares the first and last tenth.' : '');
-    else { const [a, b] = band(); note.textContent = 'Selected rows ' + (R.cut[a] + 1).toLocaleString('en-US') + '–' + R.cut[b].toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + '. The shaded band averages this group.'; }
+    if (cur === null) { note.textContent = some + ' of ' + app.state().name + (S ? ', sorted by ' + nice(S.col) : ', in file order') + '. Top to bottom follows row order. Each horizontal mark summarizes ' + (each === 1 ? 'one row' : per) + '; its length or dot position uses the value scale below that column name. Drag down the picture to inspect a row, or select a column name to sort.' + (words.ends ? ' The pattern sentence above compares the first and last tenth.' : ''); sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; }
+    else { const [a, b] = band(); note.textContent = 'Selected rows ' + (R.cut[a] + 1).toLocaleString('en-US') + '–' + R.cut[b].toLocaleString('en-US') + ' of ' + R.total.toLocaleString('en-US') + '. Release to see an actual row from this group.'; if (fetchExample) scheduleSample(); else { sample.hidden = false; clearTimeout(sampleTimer); sampleSeq++; sampleTitle.textContent = 'Release or use the arrow keys to inspect an example row'; sampleValues.replaceChildren(); } }
     go.disabled = cur === null;
+  }
+  function scheduleSample() {
+    const my = ++sampleSeq, [a] = band(), row = R.cut[a]; clearTimeout(sampleTimer); sample.hidden = false;
+    sampleTitle.textContent = 'Loading an example from displayed row ' + (row + 1).toLocaleString('en-US') + '…'; sampleValues.replaceChildren();
+    sampleTimer = setTimeout(async () => {
+      try {
+        const r = await app.call({ type: 'page', start: row, count: 1 });
+        if (my !== sampleSeq || !open || cur === null) return;
+        if (!r || !Array.isArray(r.rows) || !r.rows[0]) throw new Error(r && r.message || 'This row is unavailable.');
+        const table = document.createElement('table'), body = document.createElement('tbody'), header = document.createElement('thead'), hr = document.createElement('tr');
+        hr.append(el('th', '', 'Column'), el('th', '', 'Example value')); header.append(hr);
+        const all = app.state().cols || [], visible = all.slice(0, 40);
+        visible.forEach((c, i) => { const tr = document.createElement('tr'), th = el('th', '', c.name), td = document.createElement('td'), v = r.rows[0][i]; td.textContent = v == null || v === '' ? '(empty)' : String(v); td.title = v == null ? '' : String(v); tr.append(th, td); body.append(tr); });
+        if (all.length > visible.length) { const tr = document.createElement('tr'), th = el('th', '', 'More columns'), td = el('td', '', (all.length - visible.length).toLocaleString('en-US') + ' not shown'); tr.append(th, td); body.append(tr); }
+        table.append(header, body); sampleValues.replaceChildren(table); sampleTitle.textContent = 'Example values from displayed row ' + (row + 1).toLocaleString('en-US');
+      } catch (e) { if (my === sampleSeq) { sampleTitle.textContent = 'Could not read an example row'; sampleValues.textContent = e.message || 'The row is unavailable.'; } }
+    }, 140);
   }
   function draw() {
     raf = 0; if (!R || !R.rows || !host.clientWidth) return; const dpr = Math.min(3, devicePixelRatio || 1), w = host.clientWidth, h = Math.round(Math.max(260, Math.min(460, innerHeight * 0.55)));
@@ -29291,7 +29314,7 @@ function makePicture(host, app) {
       }
       if (on && end < R.bins && yOf(R.bins) - yOf(end) > 18) { g.fillStyle = P.ink; g.font = '13px ' + font; g.textBaseline = 'top'; g.fillText('no value', x + 4, yOf(end) + 3, cw - 6); }
     });
-    g.strokeStyle = P.grid; g.fillStyle = P.mut; g.lineWidth = 1; g.font = '11px ' + getComputedStyle(host).fontFamily; g.textAlign = 'left';
+    g.strokeStyle = P.grid; g.fillStyle = P.mut; g.lineWidth = 1; g.font = '12px ' + getComputedStyle(host).fontFamily; g.textAlign = 'left';
     for (let q = 0; q <= 4; q++) { const y = Math.min(h - 1, Math.max(1, Math.round(h * q / 4))) + .5; g.beginPath(); g.moveTo(AXIS, y); g.lineTo(w, y); g.stroke(); g.textBaseline = q === 0 ? 'top' : q === 4 ? 'bottom' : 'middle'; g.fillText(q === 0 ? 'first' : q === 4 ? 'last' : q * 25 + '%', 2, y); }
     if (cur !== null) { const [a, b] = band(), y = yOf(a), h = Math.max(6, yOf(b) - y); g.fillStyle = P.band; g.fillRect(AXIS, y, w - AXIS, h); g.strokeStyle = P.on; g.lineWidth = 2; g.strokeRect(AXIS + 1, y, w - AXIS - 2, h); }
   }
@@ -29307,23 +29330,27 @@ function makePicture(host, app) {
     const out = (k) => R.cols.filter((c) => c.kind === k && !canShow(c)).map((c) => nice(c.name)), v = out('varied'), e = out('empty'), s = out('skipped');
     left.textContent = [v.length && 'Left out, nearly every value is different: ' + v.join(', ') + '.', e.length && 'Empty in these rows: ' + e.join(', ') + '.', s.length && 'Left out to save memory in a table this tall: ' + s.join(', ') + '.', R.left > 0 && 'The table has ' + R.left + ' more columns; the picture reads the first ' + R.cols.length + (S ? ', the sorted one included' : '') + '.'].filter(Boolean).join(' ');
   }
-  function layout() { for (const n of shown) { const c = byName(n); if (drawable(c)) c.len = lengths(c); } heads(); later(); }
+  function updateLegend() {
+    const cols = shown.map(byName).filter(Boolean), hasSort = cols.some(isSort), hasFocus = !!words.focus && cols.some((c) => c.name === words.focus), hasOther = cols.some((c) => !isSort(c) && c.name !== words.focus), hasEmpty = cols.some((c) => c.empty > 0);
+    sortedItem.hidden = !hasSort; focusItem.hidden = !hasFocus; otherItem.hidden = !hasOther; emptyItem.hidden = !hasEmpty; legend.hidden = !(hasSort || hasFocus || hasOther || hasEmpty);
+  }
+  function layout() { for (const n of shown) { const c = byName(n); if (drawable(c)) c.len = lengths(c); } updateLegend(); heads(); later(); }
   function show(r, sort) {
     const before = R && open && !calm.matches ? Object.create(null) : null; if (before) for (const n of shown) { const c = byName(n); if (c && c.len) before[n] = c.len; }
-    R = r; S = sort; cur = null; for (const e of [legend, cols, cv, acts, more]) e.hidden = !r.rows;
+    R = r; S = sort; cur = null; sample.hidden = true; clearTimeout(sampleTimer); sampleSeq++; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = !r.rows;
     if (!r.rows) { insight.textContent = 'No rows to draw'; note.textContent = 'Clear or change a row search to bring the picture back.'; return; }
     plan(); words = pictureWords(R, S, end); choose(); insight.textContent = words.text; layout(); list(); old = before; if (before) glide();
   }
   async function load() {
-    const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { insight.textContent = 'Summarizing the current rows…'; note.textContent = 'The picture uses up to 40 row groups and a small set of columns.'; for (const e of [legend, cols, cv, acts, more]) e.hidden = true; }
+    const my = ++req, st = app.state(), sort = st.sort ? { col: st.sort.col, dir: st.sort.dir } : null; if (!R) { insight.textContent = 'Summarizing the current rows…'; note.textContent = 'The picture uses up to 40 row groups and a small set of columns.'; sample.hidden = true; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; }
     host.setAttribute('aria-busy', 'true'); const r = await app.call({ type: 'picture', sort }); if (my !== req || !open) return;
     if (r.stale) { clearTimeout(timer); timer = setTimeout(() => { if (open && my === req) load(); }, 150); return; }
-    host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; for (const e of [legend, cols, cv, acts, more]) e.hidden = true; insight.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
+    host.removeAttribute('aria-busy'); if (r.type === 'error') { R = null; sample.hidden = true; for (const e of [legend, cols, cv, sample, acts, more]) e.hidden = true; insight.textContent = 'The picture could not be drawn'; note.textContent = r.message; return; }
     show(r, sort);
   }
-  const point = (e) => { const b = cv.getBoundingClientRect(); cur = Math.max(0, Math.min(1, (e.clientY - b.top) / b.height)); reads(); later(); }; let held = false;
-  cv.addEventListener('pointerdown', (e) => { if (!R) return; held = true; try { cv.setPointerCapture(e.pointerId); } catch {} point(e); }); cv.addEventListener('pointermove', (e) => { if (R && (held || e.pointerType === 'mouse')) point(e); });
-  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { held = false; });
+  const point = (e, fetchExample = true) => { const b = cv.getBoundingClientRect(); cur = Math.max(0, Math.min(1, (e.clientY - b.top) / b.height)); reads(fetchExample); later(); }; let held = false;
+  cv.addEventListener('pointerdown', (e) => { if (!R) return; held = true; try { cv.setPointerCapture(e.pointerId); } catch {} point(e, false); }); cv.addEventListener('pointermove', (e) => { if (R && (held || e.pointerType === 'mouse')) point(e, false); });
+  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { held = false; if (cur !== null) scheduleSample(); });
   cv.addEventListener('keydown', (e) => { const d = { ArrowDown: 0.05, ArrowUp: -0.05 }[e.key]; if (d && R) { e.preventDefault(); cur = cur === null ? 0.025 : Math.max(0.025, Math.min(0.975, cur + d)); reads(); later(); } });
   go.addEventListener('click', () => { if (cur !== null) app.goTo(R.cut[band()[0]]); });
   dark.addEventListener('change', later); let seenW = 0; new ResizeObserver(() => { if (!open || !R || !R.rows || host.clientWidth === seenW) return; seenW = host.clientWidth; later(); }).observe(host);
@@ -29331,7 +29358,7 @@ function makePicture(host, app) {
     get open() { return open; }, get data() { return R; }, get shown() { return shown; }, get text() { return head.textContent; },
     show() { open = true; host.hidden = false; seenW = host.clientWidth; return load(); },
     refresh() { if (open) return load(); },   // after a sort or a filter: the same columns, the rows now shown
-    close() { open = false; req++; host.hidden = true; R = null; shown = []; picked = false; old = null; cur = null; if (app.closed) app.closed(); },
+    close() { open = false; req++; sampleSeq++; clearTimeout(sampleTimer); sample.hidden = true; host.hidden = true; R = null; shown = []; picked = false; old = null; cur = null; if (app.closed) app.closed(); },
   };
   shut.addEventListener('click', () => me.close()); return me;
 }
@@ -29758,8 +29785,10 @@ self.LookPanel = (function () {
     renderFormatControls(d); renderFormatPreview(d, previewSample);
     const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep'); $('applyworking').disabled = !hasWork && headerRow < 0;
     $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; the loaded columns stay intact.' : '';
+    setHeaderPreview(headerRow).catch((e) => status('Could not update the header preview: ' + (e.message || e), true));
   });
   function show(d, extra) { G.saved = d.name;
+    clearHeaderPreview();
     last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
     $('result').hidden = false;
@@ -29846,7 +29875,7 @@ self.LookPanel = (function () {
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
-  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; let gridEpoch = 0; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
+  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; let gridEpoch = 0, headerPreviewState = null, headerPreviewSeq = 0, headerPreviewDisabled = null; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0, headerPreview: -1 };
   // Browsers cap element height (Firefox about 17.8M px), so a very long list scales the scrollbar instead of using real row heights.
   const MAXH = 10000000;
   const scaled = () => G.count * ROW > MAXH, spaceHeight = () => Math.min(G.count * ROW, MAXH);
@@ -29856,6 +29885,34 @@ self.LookPanel = (function () {
     return Math.max(0, Math.round(sc.scrollTop / (MAXH - sc.clientHeight) * (G.count - vis)));
   }
   const colWidth = () => 11 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);   // the .gc width in css is 11rem
+  function setHeaderPreviewControls(on) {
+    if (on && !headerPreviewDisabled) {
+      headerPreviewDisabled = [...$('gridbox').querySelectorAll('button,input,select')].filter((e) => e.id !== 'closegrid').map((e) => [e, e.disabled]);
+      for (const [e] of headerPreviewDisabled) e.disabled = true;
+    } else if (!on && headerPreviewDisabled) {
+      for (const [e, disabled] of headerPreviewDisabled) e.disabled = disabled;
+      headerPreviewDisabled = null;
+    }
+  }
+  function clearHeaderPreview() {
+    headerPreviewSeq++; G.headerPreview = -1; headerPreviewState = null; setHeaderPreviewControls(false);
+  }
+  async function setHeaderPreview(row) {
+    const mine = ++headerPreviewSeq;
+    if (row >= 0) {
+      if (G.headerPreview < 0) headerPreviewState = { filters: G.filters, sort: G.sort, mark: G.mark };
+      G.headerPreview = row; G.filters = NOF(); G.sort = null; G.mark = null;
+      if (pic && pic.open) pic.close(); if (dots && dots.open) dots.close(true);
+      setHeaderPreviewControls(true); buildHead(); await applyQuery();
+      if (mine === headerPreviewSeq) $('gridtitle').textContent = 'Data · preview using row ' + (row + 1) + ' as headers';
+      return;
+    }
+    if (G.headerPreview < 0) { buildHead(); return; }
+    G.headerPreview = -1; const prior = headerPreviewState; headerPreviewState = null; setHeaderPreviewControls(false);
+    if (prior) { G.filters = prior.filters; G.sort = prior.sort; G.mark = prior.mark; }
+    buildHead(); await applyQuery();
+    if (mine === headerPreviewSeq && last && last.dataset) $('gridtitle').textContent = 'Data: ' + readableName(last.dataset.name);
+  }
   function renderRows() {
     const sc = $('gridscroll'), first = topIndex(), host = $('gridrows');
     host.style.top = (scaled() ? sc.scrollTop - (first - G.start) * ROW : Math.max(0, G.start) * ROW) + 'px';
@@ -29873,10 +29930,11 @@ self.LookPanel = (function () {
   async function loadWindow(pre) {
     const sc = $('gridscroll'), first = Math.max(0, topIndex() - 10), mine = ++winSeq;
     if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length && colsHeld()) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
-    const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
-    G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
+    const offset = G.headerPreview >= 0 ? G.headerPreview + 1 : 0, sourceStart = first + offset;
+    const cr = viewCols(), here = !offset && pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: sourceStart, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
+    G.start = first; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
+  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); clearHeaderPreview(); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow().finally(done);
   }
@@ -29909,12 +29967,12 @@ self.LookPanel = (function () {
     G.filters = NOF(); G.mark = null; findReset(); buildHead(); drawActiveFilters();
     if (G.timer) { clearTimeout(G.timer); G.timer = 0; } return liveQuery();
   }
-  function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); drawActiveFilters(); }
+  function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : G.headerPreview >= 0 ? ' · preview after header row ' + (G.headerPreview + 1) + '; save the working format to keep it' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); drawActiveFilters(); }
   async function applyQuery() {
     drawActiveFilters();
     const mine = G.asked = (G.asked || 0) + 1, r = await call({ type: 'query', pg: { count: WINDOW, cols: viewCols() || undefined }, filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
     if (mine !== G.asked && !(r && r.type === 'error')) return r;   // a newer filter or sort is on its way: a late answer to the older one must not set the count or the rows
-    if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
+    if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ const offset = G.headerPreview >= 0 ? G.headerPreview + 1 : 0; G.count = Math.max(0, r.count - offset); G.total = Math.max(0, r.total - offset); G.start = -1; G.rows = []; G.lastQuery = r;
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.prototype.hasOwnProperty.call(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
@@ -29960,8 +30018,9 @@ self.LookPanel = (function () {
     $('dotgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return dots.show();
   });
   function buildHead() {
-    $('gridhead').innerHTML = G.cols.map((c, i) => '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(c.name) + '">' + esc(c.name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(c.name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>').join('');
-    if (G.preview) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
+    const names = G.headerPreview >= 0 && last && last.dataset ? headerNamesFor(last.dataset) : G.cols.map((c) => c.name);
+    $('gridhead').innerHTML = G.cols.map((c, i) => { const name = names[i] || c.name; return '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(name) + '">' + esc(name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>'; }).join('');
+    if (G.preview || G.headerPreview >= 0) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
     $('gridhead').querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
       const c = G.cols[+b.dataset.sort]; G.sort = G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? { col: c.name, dir: 'desc' } : null) : { col: c.name, dir: 'asc' };
       buildHead(); applyQuery();
@@ -29988,6 +30047,7 @@ self.LookPanel = (function () {
   async function openGrid(name, options = {}) {
     const done = busyHold({ type: 'open', immediate: true });
     try {
+    clearHeaderPreview();
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
@@ -30070,9 +30130,9 @@ self.LookPanel = (function () {
   // One search over every column (rebuild engine: rb/find.js; the list under the box is app/find-ui.js, read when the box is first tapped)
   let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const go = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); if (self.FindPanel) return go(); const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = go; s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
   $('findq').addEventListener('focus', () => findUi().then((u) => u.focus()).catch((e) => status(e.message, true))); $('findq').addEventListener('input', () => findUi().then((u) => u.input()).catch(() => {}));
-  const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
+  const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview || G.headerPreview >= 0; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
   // Rows worth a look (rebuild engine only: rb/rules.js; the panel is app/look-ui.js, read on the first tap)
-  let lookJs = null; function lookReset() { $('lookbox').hidden = !REB; $('lookgo').disabled = !!G.preview; $('look').hidden = true; $('look').innerHTML = ''; $('lookmsg').textContent = ''; }
+  let lookJs = null; function lookReset() { $('lookbox').hidden = !REB; $('lookgo').disabled = !!G.preview || G.headerPreview >= 0; $('look').hidden = true; $('look').innerHTML = ''; $('lookmsg').textContent = ''; }
   async function lookRun() {
     const b = $('lookgo'), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('lookmsg').textContent = 'Checking every row\u2026'; }, 150);
     try { lookJs = lookJs || new Promise((ok, no) => { if (self.LookPanel) return ok(); const s = document.createElement('script'); s.src = 'look-ui.js'; s.onload = ok; s.onerror = () => { lookJs = null; no(new Error('The panel could not be read. Reload the page and try again.')); }; document.head.appendChild(s); });
