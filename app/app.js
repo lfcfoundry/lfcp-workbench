@@ -97,44 +97,141 @@
   worker.onerror = (e) => status('Worker stopped: ' + (e.message || 'unknown error'), true);
 
   const workingRules = new Map();
+  const WORK_ACTIONS = [
+    ['keep', 'Keep loaded value'], ['text', 'Convert to text'], ['number', 'Convert to number'], ['integer', 'Convert to whole number'], ['latitude', 'Convert to latitude'], ['longitude', 'Convert to longitude'],
+    ['trim', 'Trim text'], ['upper', 'Uppercase text'], ['lower', 'Lowercase text'], ['first', 'First character'], ['length', 'Text length'],
+    ['year', 'Extract year'], ['month', 'Extract month'], ['day', 'Extract day'], ['hour', 'Extract hour'], ['minute', 'Extract minute'],
+  ];
+  const WORK_ACTION_LABEL = Object.fromEntries(WORK_ACTIONS);
+  const workActionsFor = (c) => {
+    const base = WORK_ACTIONS.slice(0, 2);
+    if (['string', 'number', 'integer'].includes(c.type)) base.push(...WORK_ACTIONS.slice(2, 6));
+    if (c.type === 'string') base.push(...WORK_ACTIONS.slice(6));
+    else if (c.type === 'date') base.push(...WORK_ACTIONS.slice(11));
+    return base;
+  };
   const workingColumnName = (c, r) => {
-    const base = `${c.name} (${r.target}${r.decimals ? ', ' + r.decimals + ' dp' : ''})`;
+    const base = `${c.name} (${WORK_ACTION_LABEL[r.action] || r.action})`;
     const used = new Set((last && last.dataset ? last.dataset.columns : []).map((x) => x.name)); let name = base, n = 2;
     while (used.has(name)) name = base + ' ' + n++;
     return name;
   };
+  const previewFormats = (c, action) => {
+    const out = [['auto', 'As stored']];
+    if (['string', 'number', 'integer'].includes(c.type) || ['number', 'integer', 'latitude', 'longitude'].includes(action)) out.push(['general', 'General number'], ['fixed', 'Fixed decimal places'], ['scientific', 'Scientific notation'], ['percent', 'Percent']);
+    if (action === 'latitude' || action === 'longitude' || c.coordinate === 'latitude' || c.coordinate === 'longitude') out.push(['degrees', 'Decimal degrees'], ['dm', 'Degrees and decimal minutes'], ['dms', 'Degrees, minutes, seconds']);
+    if (c.type === 'date') out.push(['date', 'Date'], ['datetime', 'Date and time']);
+    return out;
+  };
+  const precisionFormats = new Set(['fixed', 'degrees', 'dm', 'dms']);
   function renderFormatControls(d) {
-    $('cols').innerHTML = '<div class="wrap"><table><thead><tr><th>Column</th><th>Loaded type</th><th>Working type</th></tr></thead><tbody>' + d.columns.map((c, i) => {
-      const r = workingRules.get(i), value = r ? r.target : 'keep', decimals = r ? r.decimals : 5;
-      return '<tr><td>' + esc(c.name) + '</td><td>' + esc((c.coordinate ? c.coordinate + ' · ' : '') + c.type + (c.decimals ? ' (' + c.decimals + ' dp)' : '')) + '</td><td>' + (c.working ? 'Working column' : '<select data-work-target="' + i + '"><option value="keep"' + (value === 'keep' ? ' selected' : '') + '>Keep loaded value</option><option value="number"' + (value === 'number' ? ' selected' : '') + '>Number</option><option value="latitude"' + (value === 'latitude' ? ' selected' : '') + '>Latitude</option><option value="longitude"' + (value === 'longitude' ? ' selected' : '') + '>Longitude</option></select> <label>decimal places <input data-work-decimals="' + i + '" type="number" min="0" max="10" step="1" value="' + decimals + '"' + (value === 'keep' ? ' disabled' : '') + '></label>') + '</td></tr>';
-    }).join('') + '</tbody></table></div>';
+    $('cols').innerHTML = '<div class="colmap">' + d.columns.map((c, i) => {
+      const r = workingRules.get(i) || { action: 'keep', view: 'auto', precision: '' }, options = previewFormats(c, r.action);
+      const actions = workActionsFor(c), actionOptions = actions.map(([value, label]) => '<option value="' + value + '"' + (r.action === value ? ' selected' : '') + '>' + label + '</option>').join('');
+      const viewOptions = options.map(([value, label]) => '<option value="' + value + '"' + (r.view === value ? ' selected' : '') + '>' + label + '</option>').join('');
+      const type = (c.coordinate ? c.coordinate + ' · ' : '') + c.type + (c.decimals ? ' (' + c.decimals + ' dp)' : '');
+      const precision = precisionFormats.has(r.view);
+      return '<div class="colmap-row"><div class="colmap-source"><b>' + esc(c.name) + '</b><small>' + esc(type) + '</small></div>' +
+        '<label>Convert working value' + (c.working ? '<span>Already converted</span>' : '<select data-work-action="' + i + '">' + actionOptions + '</select>') + '</label>' +
+        '<label>Show in preview as<select data-work-view="' + i + '">' + viewOptions + '</select></label>' +
+        '<label class="colmap-precision"' + (precision ? '' : ' hidden') + '>Places<input data-work-precision="' + i + '" type="number" min="0" max="15" step="1" value="' + esc(r.precision) + '" placeholder="automatic" aria-label="Preview precision for ' + esc(c.name) + '"' + (precision ? '' : ' disabled') + '></label></div>';
+    }).join('') + '</div>';
   }
-  function convertPreviewValue(value, rule) {
-    const text = String(value ?? '').trim(); if (!text || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return '';
-    const n = Number(text), limit = rule.target === 'latitude' ? 90 : rule.target === 'longitude' ? 180 : Infinity;
-    if (!Number.isFinite(n) || n < -limit || n > limit) return '';
-    const p = Math.max(0, Math.min(10, rule.decimals | 0)), scale = 10 ** p, scaled = n * scale;
-    return Number.isFinite(scaled) ? (Math.round(scaled) / scale).toFixed(p) : n.toFixed(p);
+  function convertPreviewValue(value, rule, c) {
+    if (value == null || (typeof value === 'number' && !Number.isFinite(value))) return '';
+    const text = String(value ?? '');
+    if (rule.action === 'text') return text;
+    if (rule.action === 'number' || rule.action === 'integer' || rule.action === 'latitude' || rule.action === 'longitude') {
+      const clean = text.trim(); if (!clean || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(clean)) return '';
+      const n = Number(clean), limit = rule.action === 'latitude' ? 90 : rule.action === 'longitude' ? 180 : Infinity;
+      return Number.isFinite(n) && n >= -limit && n <= limit && (rule.action !== 'integer' || Number.isSafeInteger(n)) ? n : '';
+    }
+    if (rule.action === 'trim') return text.trim();
+    if (rule.action === 'upper') return text.toUpperCase();
+    if (rule.action === 'lower') return text.toLowerCase();
+    if (rule.action === 'first') return text ? String.fromCodePoint(text.codePointAt(0)) : '';
+    if (rule.action === 'length') return text.length;
+    if (['year', 'month', 'day', 'hour', 'minute'].includes(rule.action)) {
+      if (c && c.type === 'date' && typeof value === 'number') {
+        const date = new Date(value * 1000); if (!Number.isFinite(date.getTime())) return '';
+        const parts = { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour: date.getUTCHours(), minute: date.getUTCMinutes() };
+        return parts[rule.action];
+      }
+      const at = { year: 0, month: 5, day: 8, hour: 11, minute: 14 }[rule.action], size = rule.action === 'year' ? 4 : 2;
+      if (text.length < at + size || !/^\d+$/.test(text.slice(at, at + size))) return '';
+      return Number(text.slice(at, at + size));
+    }
+    return value ?? '';
+  }
+  function formatPreviewValue(value, rule, c) {
+    if (value == null || value === '') return '';
+    const pText = String(rule.precision ?? '').trim(), p = pText === '' ? null : Math.max(0, Math.min(15, Number(pText) | 0));
+    if (rule.view === 'auto') return value;
+    if (rule.view === 'date' || rule.view === 'datetime') {
+      const date = new Date(String(value)); if (!Number.isFinite(date.getTime())) return value;
+      return new Intl.DateTimeFormat(undefined, rule.view === 'date' ? { dateStyle: 'medium' } : { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+    }
+    const n = typeof value === 'number' ? value : Number(String(value).trim());
+    if (!Number.isFinite(n)) return value;
+    if (rule.view === 'general') return new Intl.NumberFormat(undefined, { maximumSignificantDigits: 15, useGrouping: false }).format(n);
+    if (rule.view === 'fixed') return p == null ? String(n) : n.toFixed(p);
+    if (rule.view === 'scientific') return p == null ? n.toExponential() : n.toExponential(p);
+    if (rule.view === 'percent') return new Intl.NumberFormat(undefined, { style: 'percent', maximumSignificantDigits: 15 }).format(n);
+    if (rule.view === 'degrees') return (p == null ? String(n) : n.toFixed(p)) + '°';
+    if (rule.view === 'dm' || rule.view === 'dms') {
+      const coordinate = rule.action === 'latitude' || rule.action === 'longitude' ? rule.action : c.coordinate;
+      const hemi = coordinate === 'latitude' ? (n < 0 ? 'S' : 'N') : (n < 0 ? 'W' : 'E');
+      let degrees = Math.floor(Math.abs(n)), minutes = (Math.abs(n) - degrees) * 60;
+      if (rule.view === 'dm') {
+        if (p != null) minutes = Number(minutes.toFixed(p));
+        if (minutes >= 60) { degrees++; minutes = 0; }
+        return degrees + '° ' + minutes + '′ ' + hemi;
+      }
+      let wholeMinutes = Math.floor(minutes), seconds = (minutes - wholeMinutes) * 60;
+      if (p != null) seconds = Number(seconds.toFixed(p));
+      if (seconds >= 60) { wholeMinutes++; seconds = 0; }
+      if (wholeMinutes >= 60) { degrees++; wholeMinutes = 0; }
+      return degrees + '° ' + wholeMinutes + '′ ' + seconds + '″ ' + hemi;
+    }
+    return value;
   }
   function renderFormatPreview(d, samples) {
     const keys = d.columns.slice(0, 12).map((c) => c.name);
-    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(c.name)) keys.push(c.name); const name = workingColumnName(c, rule); if (!keys.includes(name)) keys.push(name); }
+    for (const [i, rule] of workingRules) { const c = d.columns[i]; if (!c) continue; if (!keys.includes(c.name)) keys.push(c.name); if (rule.action !== 'keep') { const name = workingColumnName(c, rule); if (!keys.includes(name)) keys.push(name); } }
     for (const c of d.columns) if (c.working && !keys.includes(c.name)) keys.push(c.name);
     $('preview').innerHTML = table((samples || d.sample).map((row) => {
       const out = Object.create(null); for (const key of keys) out[key] = row[key] ?? '';
-      for (const [i, rule] of workingRules) { const c = d.columns[i]; if (c) out[workingColumnName(c, rule)] = convertPreviewValue(row[c.name], rule); }
+      for (const [i, rule] of workingRules) {
+        const c = d.columns[i]; if (!c) continue;
+        if (rule.action === 'keep') out[c.name] = formatPreviewValue(row[c.name], rule, c);
+        else out[workingColumnName(c, rule)] = formatPreviewValue(convertPreviewValue(row[c.name], rule, c), rule, c);
+      }
       return out;
     }), keys);
   }
   $('cols').addEventListener('change', (e) => {
-    const t = e.target, i = +(t.dataset.workTarget ?? t.dataset.workDecimals); if (!Number.isInteger(i)) return;
-    const target = $('cols').querySelector('[data-work-target="' + i + '"]');
-    if (t.dataset.workTarget !== undefined && t.value === 'keep') workingRules.delete(i);
-    else if (target && target.value !== 'keep') { const decimals = $('cols').querySelector('[data-work-decimals="' + i + '"]'); workingRules.set(i, { target: target.value, decimals: Math.max(0, Math.min(10, Number(decimals.value) || 0)) }); }
-    if (target) { const decimals = $('cols').querySelector('[data-work-decimals="' + i + '"]'); decimals.disabled = target.value === 'keep'; }
+    const t = e.target, i = +(t.dataset.workAction ?? t.dataset.workView ?? t.dataset.workPrecision); if (!Number.isInteger(i)) return;
+    const row = $('cols').querySelectorAll('.colmap-row')[i], prior = workingRules.get(i) || { action: 'keep', view: 'auto', precision: '' };
+    const rule = { ...prior };
+    if (t.dataset.workAction !== undefined) rule.action = t.value;
+    if (t.dataset.workView !== undefined) rule.view = t.value;
+    if (t.dataset.workPrecision !== undefined) rule.precision = t.value;
+    const c = last && last.dataset && last.dataset.columns[i];
+    if (c && !previewFormats(c, rule.action).some(([value]) => value === rule.view)) rule.view = 'auto';
+    if (row) {
+      const action = row.querySelector('[data-work-action]'), view = row.querySelector('[data-work-view]'), precision = row.querySelector('[data-work-precision]');
+      if (t.dataset.workAction !== undefined || t.dataset.workView !== undefined) {
+        const formats = previewFormats(c, rule.action);
+        if (view) view.innerHTML = formats.map(([value, label]) => '<option value="' + value + '"' + (rule.view === value ? ' selected' : '') + '>' + label + '</option>').join('');
+      }
+      if (precision) { precision.disabled = !precisionFormats.has(rule.view); precision.closest('label').hidden = precision.disabled; }
+      if (action) action.value = rule.action;
+    }
+    if (rule.action === 'keep' && rule.view === 'auto') workingRules.delete(i); else workingRules.set(i, rule);
     const d = last && last.dataset; if (d) renderFormatPreview(d);
-    $('applyworking').disabled = !workingRules.size;
-    $('workingmsg').textContent = workingRules.size ? 'Converted values are previewed as additional working columns; the loaded columns stay intact.' : '';
+    const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep');
+    $('applyworking').disabled = !hasWork;
+    $('workingmsg').textContent = hasWork ? 'Conversions are previewed as new working columns; loaded columns stay intact. Preview formatting changes how values look here without rounding stored numbers.' : workingRules.size ? 'Preview formatting changes how values look here; it does not change the loaded value.' : '';
   });
   function show(d, extra) { G.saved = d.name;
     last = { dataset: d, extra: extra || null };
@@ -486,25 +583,28 @@
   $('gsave').addEventListener('click', () => saveSummary(true));
   $('exportlfcp').addEventListener('click', () => saveLfcp(true));
   async function applyWorkingFormat() {
-    const d = last && last.dataset, rules = [...workingRules.entries()].filter(([, r]) => r.target);
+    const d = last && last.dataset, rules = [...workingRules.entries()].filter(([, r]) => r.action !== 'keep');
     if (!d || !rules.length) return;
     const sourceName = d.name, baseColumns = d.columns.slice(), baseSample = d.sample.map((row) => Object.assign(Object.create(null), row)); let committed = false;
     const button = $('applyworking'); button.disabled = true; $('workingmsg').textContent = 'Building converted columns…';
     try {
       if (G.sort || Object.values(G.filters).some(Boolean)) { G.filters = NOF(); G.sort = null; buildHead(); await applyQuery(); }
-      const made = [];
+      const made = [], savedPreviewFormats = [];
       for (const [i, rule] of rules) {
-        const c = d.columns[i], name = workingColumnName(c, rule), fn = rule.target + ':' + rule.decimals;
+        const c = d.columns[i], name = workingColumnName(c, rule), fn = rule.action;
         const r = await call({ type: 'derive', source: c.name, fn, name });
         if (r.type === 'error') throw new Error(r.message);
         G.cols = r.columns; fillTools(); buildHead(); await applyQuery();
-        for (const row of d.sample) row[name] = convertPreviewValue(row[c.name], rule);
-        const madeCol = r.columns.find((x) => x.name === name) || { name, type: 'number', decimals: rule.decimals };
-        d.columns.push(Object.assign({}, madeCol, { working: true, sourceColumn: c.name }, rule.target === 'number' ? {} : { coordinate: rule.target })); made.push(name);
+        for (const row of d.sample) row[name] = convertPreviewValue(row[c.name], rule, c);
+        const madeCol = r.columns.find((x) => x.name === name) || { name, type: ['text', 'upper', 'lower', 'trim', 'first'].includes(rule.action) ? 'string' : 'number' };
+        const madeIndex = d.columns.length;
+        d.columns.push(Object.assign({}, madeCol, { working: true, sourceColumn: c.name }, ['latitude', 'longitude'].includes(rule.action) ? { coordinate: rule.action } : {}));
+        if (rule.view !== 'auto') savedPreviewFormats.push([madeIndex, { action: 'keep', view: rule.view, precision: rule.precision }]);
+        made.push(name);
       }
       const saved = await saveLfcp(false); if (saved.type === 'error') throw new Error(saved.message);
       committed = true;
-      workingRules.clear(); renderFormatControls(d); renderFormatPreview(d);
+      workingRules.clear(); for (const [i, rule] of savedPreviewFormats) workingRules.set(i, rule); renderFormatControls(d); renderFormatPreview(d);
       $('summary').textContent = `${d.source}: ${d.rows.toLocaleString()} rows, ${d.columns.length} columns, ${fmt(d.bytes)} stored, delimiter ${d.delimiter}, checked by ${d.validation.level}. Kept in: ${d.storage}. ${d.ms} ms total. Working columns saved in an internal LFCP copy (${fmt(saved.bytes)}; ${made.join(', ')}); the loaded columns remain available.`;
       $('workingmsg').textContent = 'Saved the converted working dataset as LFCP in this browser (' + fmt(saved.bytes) + ').';
       const name = saved.stored || saved.name; if (name) await openGrid(name); await refresh();
@@ -836,7 +936,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.25.1503 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1126 (LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
