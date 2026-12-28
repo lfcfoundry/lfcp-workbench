@@ -2,6 +2,8 @@
 
 Data multitool for ingestion, pipelining, and analysis.
 
+**Use and test the latest version:** [Open LFCP Workbench](https://lfcfoundry.github.io/lfcp-workbench/)
+
 LFCP Workbench is intended to become a browser-based environment for importing, exploring, querying, transforming, and visualizing structured data. Its foundational storage and interchange format is LFCFoundry Columnar Format (LFCP), developed in coordination with the Workbench as a consumer, producer, benchmark environment, and source of practical requirements.
 
 ## Project direction
