@@ -260,8 +260,10 @@
     renderFormatControls(d); renderFormatPreview(d, previewSample);
     const hasWork = [...workingRules.values()].some((r) => r.action !== 'keep'); $('applyworking').disabled = !hasWork && headerRow < 0;
     $('workingmsg').textContent = headerRow >= 0 ? `Row ${headerRow + 1} will supply the saved column names; that row and earlier rows are omitted from the converted LFCP.` : hasWork ? 'Conversions are previewed as new working columns; the loaded columns stay intact.' : '';
+    setHeaderPreview(headerRow).catch((e) => status('Could not update the header preview: ' + (e.message || e), true));
   });
   function show(d, extra) { G.saved = d.name;
+    clearHeaderPreview();
     last = { dataset: d, extra: extra || null }; previewSample = d.sample;
     workingRules.clear(); $('applyworking').disabled = true; $('workingmsg').textContent = '';
     $('result').hidden = false;
@@ -348,7 +350,7 @@
   }
 
   // Grid: fixed-height rows, only the visible window is rendered; the worker holds the rows and answers page requests.
-  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; let gridEpoch = 0; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0 };
+  const NOF = () => Object.create(null);   /* filters by column name: a column may be named __proto__ or constructor */ const ROW = 28, WINDOW = 60; let gridEpoch = 0, headerPreviewState = null, headerPreviewSeq = 0, headerPreviewDisabled = null; const G = { cols: [], filters: NOF(), sort: null, count: 0, total: 0, start: -1, rows: [], numbers: [], busy: false, timer: 0, headerPreview: -1 };
   // Browsers cap element height (Firefox about 17.8M px), so a very long list scales the scrollbar instead of using real row heights.
   const MAXH = 10000000;
   const scaled = () => G.count * ROW > MAXH, spaceHeight = () => Math.min(G.count * ROW, MAXH);
@@ -358,6 +360,34 @@
     return Math.max(0, Math.round(sc.scrollTop / (MAXH - sc.clientHeight) * (G.count - vis)));
   }
   const colWidth = () => 11 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);   // the .gc width in css is 11rem
+  function setHeaderPreviewControls(on) {
+    if (on && !headerPreviewDisabled) {
+      headerPreviewDisabled = [...$('gridbox').querySelectorAll('button,input,select')].filter((e) => e.id !== 'closegrid').map((e) => [e, e.disabled]);
+      for (const [e] of headerPreviewDisabled) e.disabled = true;
+    } else if (!on && headerPreviewDisabled) {
+      for (const [e, disabled] of headerPreviewDisabled) e.disabled = disabled;
+      headerPreviewDisabled = null;
+    }
+  }
+  function clearHeaderPreview() {
+    headerPreviewSeq++; G.headerPreview = -1; headerPreviewState = null; setHeaderPreviewControls(false);
+  }
+  async function setHeaderPreview(row) {
+    const mine = ++headerPreviewSeq;
+    if (row >= 0) {
+      if (G.headerPreview < 0) headerPreviewState = { filters: G.filters, sort: G.sort, mark: G.mark };
+      G.headerPreview = row; G.filters = NOF(); G.sort = null; G.mark = null;
+      if (pic && pic.open) pic.close(); if (dots && dots.open) dots.close(true);
+      setHeaderPreviewControls(true); buildHead(); await applyQuery();
+      if (mine === headerPreviewSeq) $('gridtitle').textContent = 'Data · preview using row ' + (row + 1) + ' as headers';
+      return;
+    }
+    if (G.headerPreview < 0) { buildHead(); return; }
+    G.headerPreview = -1; const prior = headerPreviewState; headerPreviewState = null; setHeaderPreviewControls(false);
+    if (prior) { G.filters = prior.filters; G.sort = prior.sort; G.mark = prior.mark; }
+    buildHead(); await applyQuery();
+    if (mine === headerPreviewSeq && last && last.dataset) $('gridtitle').textContent = 'Data: ' + readableName(last.dataset.name);
+  }
   function renderRows() {
     const sc = $('gridscroll'), first = topIndex(), host = $('gridrows');
     host.style.top = (scaled() ? sc.scrollTop - (first - G.start) * ROW : Math.max(0, G.start) * ROW) + 'px';
@@ -375,10 +405,11 @@
   async function loadWindow(pre) {
     const sc = $('gridscroll'), first = Math.max(0, topIndex() - 10), mine = ++winSeq;
     if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length && colsHeld()) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
-    const cr = viewCols(), here = pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: first, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
-    G.start = r.start; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
+    const offset = G.headerPreview >= 0 ? G.headerPreview + 1 : 0, sourceStart = first + offset;
+    const cr = viewCols(), here = !offset && pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: sourceStart, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
+    G.start = first; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
+  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); clearHeaderPreview(); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow().finally(done);
   }
@@ -411,12 +442,12 @@
     G.filters = NOF(); G.mark = null; findReset(); buildHead(); drawActiveFilters();
     if (G.timer) { clearTimeout(G.timer); G.timer = 0; } return liveQuery();
   }
-  function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); drawActiveFilters(); }
+  function gridInfo() { $('gridinfo').textContent = G.count.toLocaleString() + ' of ' + G.total.toLocaleString() + ' rows' + (G.preview ? ' so far (still reading the file)' : G.headerPreview >= 0 ? ' · preview after header row ' + (G.headerPreview + 1) + '; save the working format to keep it' : '') + (G.sort ? ', sorted by ' + G.sort.col + (G.sort.dir === 'desc' ? ' (high to low)' : ' (low to high)') : ''); drawActiveFilters(); }
   async function applyQuery() {
     drawActiveFilters();
     const mine = G.asked = (G.asked || 0) + 1, r = await call({ type: 'query', pg: { count: WINDOW, cols: viewCols() || undefined }, filters: G.filters, sort: G.sort, stream: !!G.forceStream, noZones: !!G.noZones, noInside: !!G.noInside, noFirst: /[?&]nofirst=1/.test(location.search), noPositions: /[?&]nopos=1/.test(location.search), gate: +((/[?&]gate=(\d+)/.exec(location.search) || [])[1] || 0) });
     if (mine !== G.asked && !(r && r.type === 'error')) return r;   // a newer filter or sort is on its way: a late answer to the older one must not set the count or the rows
-    if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ G.count = r.count; G.total = r.total; G.start = -1; G.rows = []; G.lastQuery = r;
+    if (!r || r.type === 'error' || !r.errors) { if (r && r.message) status(r.message, true); return r; }   /* an error reply: keep the grid as it is */ const offset = G.headerPreview >= 0 ? G.headerPreview + 1 : 0; G.count = Math.max(0, r.count - offset); G.total = Math.max(0, r.total - offset); G.start = -1; G.rows = []; G.lastQuery = r;
     $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0;
     G.cols.forEach((c, i) => { const el = document.querySelector('[data-err="' + i + '"]'); if (el) el.textContent = (Object.prototype.hasOwnProperty.call(r.errors, c.name) && r.errors[c.name]) || ''; });
     if (r.errors['']) status(r.errors[''], true);
@@ -462,8 +493,9 @@
     $('dotgo').setAttribute('aria-expanded', 'true'); const w = settled(); if (w) await w; return dots.show();
   });
   function buildHead() {
-    $('gridhead').innerHTML = G.cols.map((c, i) => '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(c.name) + '">' + esc(c.name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(c.name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>').join('');
-    if (G.preview) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
+    const names = G.headerPreview >= 0 && last && last.dataset ? headerNamesFor(last.dataset) : G.cols.map((c) => c.name);
+    $('gridhead').innerHTML = G.cols.map((c, i) => { const name = names[i] || c.name; return '<div class="hc"><button data-sort="' + i + '" title="Sort by ' + esc(name) + '">' + esc(name) + (G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? ' ▲' : ' ▼') : '') + '</button><input data-filter="' + i + '" placeholder="filter" title="=a|b keeps rows equal to any value (write \\| for a bar)" aria-label="Filter ' + esc(name) + '" value="' + esc(G.filters[c.name] || '') + '"><div class="err" data-err="' + i + '"></div></div>'; }).join('');
+    if (G.preview || G.headerPreview >= 0) $('gridhead').querySelectorAll('button,input').forEach((e) => { e.disabled = true; });
     $('gridhead').querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
       const c = G.cols[+b.dataset.sort]; G.sort = G.sort && G.sort.col === c.name ? (G.sort.dir === 'asc' ? { col: c.name, dir: 'desc' } : null) : { col: c.name, dir: 'asc' };
       buildHead(); applyQuery();
@@ -490,6 +522,7 @@
   async function openGrid(name, options = {}) {
     const done = busyHold({ type: 'open', immediate: true });
     try {
+    clearHeaderPreview();
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
@@ -572,9 +605,9 @@
   // One search over every column (rebuild engine: rb/find.js; the list under the box is app/find-ui.js, read when the box is first tapped)
   let finderUi = null; const findUi = () => (finderUi ||= new Promise((ok, no) => { const go = () => ok(FindPanel.start({ G, call, applyQuery, renderRows, colWidth, status })); if (self.FindPanel) return go(); const s = document.createElement('script'); s.src = 'find-ui.js'; s.onload = go; s.onerror = () => { finderUi = null; no(new Error('The search did not load. Reload the page and try again.')); }; document.head.appendChild(s); }));
   $('findq').addEventListener('focus', () => findUi().then((u) => u.focus()).catch((e) => status(e.message, true))); $('findq').addEventListener('input', () => findUi().then((u) => u.input()).catch(() => {}));
-  const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
+  const findReset = () => { G.mark = null; $('find').hidden = !REB; $('findq').value = ''; $('findq').disabled = !!G.preview || G.headerPreview >= 0; $('findmsg').hidden = $('findres').hidden = true; if (finderUi) finderUi.then((u) => u.reset()).catch(() => {}); };
   // Rows worth a look (rebuild engine only: rb/rules.js; the panel is app/look-ui.js, read on the first tap)
-  let lookJs = null; function lookReset() { $('lookbox').hidden = !REB; $('lookgo').disabled = !!G.preview; $('look').hidden = true; $('look').innerHTML = ''; $('lookmsg').textContent = ''; }
+  let lookJs = null; function lookReset() { $('lookbox').hidden = !REB; $('lookgo').disabled = !!G.preview || G.headerPreview >= 0; $('look').hidden = true; $('look').innerHTML = ''; $('lookmsg').textContent = ''; }
   async function lookRun() {
     const b = $('lookgo'), t0 = performance.now(); b.disabled = true; const slow = setTimeout(() => { $('lookmsg').textContent = 'Checking every row\u2026'; }, 150);
     try { lookJs = lookJs || new Promise((ok, no) => { if (self.LookPanel) return ok(); const s = document.createElement('script'); s.src = 'look-ui.js'; s.onload = ok; s.onerror = () => { lookJs = null; no(new Error('The panel could not be read. Reload the page and try again.')); }; document.head.appendChild(s); });
