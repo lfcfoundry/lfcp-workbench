@@ -211,3 +211,36 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
 @media(max-width:48rem){#cols .colmap-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#cols .colmap-source{grid-column:1/-1}#cols .colmap-row .colmap-precision{grid-column:2}}
 @media(prefers-color-scheme:dark){.pcprofile-key .pc-key-empty::before,.pcprofile-meter b{background:#e0ad50}}
 @media(prefers-reduced-motion:reduce){.pc-examples[aria-busy=true] .pc-examples-status::before{animation:none}}
+
+/* Keep table controls together and separate optional data work from file actions. */
+#panel-workbench>section>h2{border-top:0;border-left:3px solid var(--acc);padding:.05rem 0 .05rem .65rem;margin:.15rem 0 .65rem}
+#filterhelp{margin:.35rem 0 .65rem}
+#filterhelp>summary{cursor:pointer;color:var(--mut);font-size:.85rem}
+.grid-actions{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin:.45rem 0 .65rem}
+#visualtools{margin:0}
+.grid-actions>#closegrid{margin:0 0 0 auto;min-height:2.7rem}
+#tools{display:grid;gap:.55rem;margin:1.1rem 0 .8rem}
+#tools .tool-section-title{font-size:1rem;margin:.1rem 0 .05rem}
+#tools .data-tool{min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);overflow:hidden}
+#tools .data-tool>summary{cursor:pointer;padding:.7rem .8rem;font-weight:650;list-style-position:inside}
+#tools .data-tool[open]>summary{background:var(--soft);border-bottom:1px solid var(--line)}
+#tools .data-tool>*:not(summary){margin-left:.8rem;margin-right:.8rem}
+#tools .data-tool>.hint{margin-top:.65rem;margin-bottom:.45rem}
+#tools .derive-controls{padding-bottom:.8rem}
+#tools .summarize-controls{display:flex;align-items:end;flex-wrap:wrap;gap:.45rem .75rem;padding-top:.75rem}
+#tools .summarize-controls label{display:grid;gap:.2rem;font-size:.86rem;font-weight:600}
+#tools .summarize-controls select,#tools .summarize-controls input{margin:.1rem 0 0;min-width:8rem}
+#tools .tool-buttons{display:flex;flex-wrap:wrap;gap:.35rem;padding-top:.65rem}
+#tools .tool-buttons button{margin:0}
+#tools #gmsg{display:block;margin-top:.45rem;color:var(--mut)}
+#tools #gres{margin-top:.45rem;margin-bottom:.8rem}
+#rowactions{margin:1rem 0 0;padding:.85rem;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+#rowactions h3{font-size:1rem;margin:0 0 .65rem}
+.row-action-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
+.row-action-group{min-width:0;margin:0;padding:.65rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.row-action-group h4{margin:0 0 .4rem;font-size:.88rem;color:var(--mut)}
+.row-action-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem}
+.row-action-buttons button{margin:0}
+.row-action-buttons .excel-option{display:flex;align-items:center;gap:.35rem;font-size:.84rem;color:var(--mut)}
+.row-action-buttons .excel-option input{margin:.2rem 0}
+@media(max-width:48rem){.row-action-groups{grid-template-columns:1fr}.row-action-group{padding:.6rem .7rem}}
