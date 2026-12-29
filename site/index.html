@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SpYFddHvLJw/hxx7l4E/tVIPS477a5PEuRUnDHlYvtY=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-7xt05U3rvLzNv6iW99j/0bxLb7Ez5u7a4Ik9qnt29E0='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SpYFddHvLJw/hxx7l4E/tVIPS477a5PEuRUnDHlYvtY=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'wasm-unsafe-eval'; style-src 'sha256-Yhxyjdc53ZoQfLkUkZCL+RpJ3EtLSWtso1YndqeeBc8='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#dfe8ec;--surface:#fff;--soft:#eef3f4;--fg:#14282f;--mut:#40555c;--line:#cfdadd;--acc:#12363f;--bad:#b3372f;--shadow:0 1px 2px #0002,0 10px 34px #0f2a3a26}
@@ -218,11 +218,44 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
 .pc-pattern-help{margin:.35rem 0 .55rem;color:var(--mut);font-size:.84rem;line-height:1.45}
 @media(max-width:48rem){#cols .colmap-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#cols .colmap-source{grid-column:1/-1}#cols .colmap-row .colmap-precision{grid-column:2}}
 @media(prefers-color-scheme:dark){.pcprofile-key .pc-key-empty::before,.pcprofile-meter b{background:#e0ad50}}
-@media(prefers-reduced-motion:reduce){.pc-examples[aria-busy=true] .pc-examples-status::before{animation:none}}</style>
+@media(prefers-reduced-motion:reduce){.pc-examples[aria-busy=true] .pc-examples-status::before{animation:none}}
+
+/* Keep table controls together and separate optional data work from file actions. */
+#panel-workbench>section>h2{border-top:0;border-left:3px solid var(--acc);padding:.05rem 0 .05rem .65rem;margin:.15rem 0 .65rem}
+#filterhelp{margin:.35rem 0 .65rem}
+#filterhelp>summary{cursor:pointer;color:var(--mut);font-size:.85rem}
+.grid-actions{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin:.45rem 0 .65rem}
+#visualtools{margin:0}
+.grid-actions>#closegrid{margin:0 0 0 auto;min-height:2.7rem}
+#tools{display:grid;gap:.55rem;margin:1.1rem 0 .8rem}
+#tools .tool-section-title{font-size:1rem;margin:.1rem 0 .05rem}
+#tools .data-tool{min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);overflow:hidden}
+#tools .data-tool>summary{cursor:pointer;padding:.7rem .8rem;font-weight:650;list-style-position:inside}
+#tools .data-tool[open]>summary{background:var(--soft);border-bottom:1px solid var(--line)}
+#tools .data-tool>*:not(summary){margin-left:.8rem;margin-right:.8rem}
+#tools .data-tool>.hint{margin-top:.65rem;margin-bottom:.45rem}
+#tools .derive-controls{padding-bottom:.8rem}
+#tools .summarize-controls{display:flex;align-items:end;flex-wrap:wrap;gap:.45rem .75rem;padding-top:.75rem}
+#tools .summarize-controls label{display:grid;gap:.2rem;font-size:.86rem;font-weight:600}
+#tools .summarize-controls select,#tools .summarize-controls input{margin:.1rem 0 0;min-width:8rem}
+#tools .tool-buttons{display:flex;flex-wrap:wrap;gap:.35rem;padding-top:.65rem}
+#tools .tool-buttons button{margin:0}
+#tools #gmsg{display:block;margin-top:.45rem;color:var(--mut)}
+#tools #gres{margin-top:.45rem;margin-bottom:.8rem}
+#rowactions{margin:1rem 0 0;padding:.85rem;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+#rowactions h3{font-size:1rem;margin:0 0 .65rem}
+.row-action-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
+.row-action-group{min-width:0;margin:0;padding:.65rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.row-action-group h4{margin:0 0 .4rem;font-size:.88rem;color:var(--mut)}
+.row-action-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem}
+.row-action-buttons button{margin:0}
+.row-action-buttons .excel-option{display:flex;align-items:center;gap:.35rem;font-size:.84rem;color:var(--mut)}
+.row-action-buttons .excel-option input{margin:.2rem 0}
+@media(max-width:48rem){.row-action-groups{grid-template-columns:1fr}.row-action-group{padding:.6rem .7rem}}</style>
 
 </head>
 <body>
-  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.1639</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.28.2123</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -267,18 +300,25 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
     <div id="activefilters" aria-label="Applied row searches" hidden></div>
     <button id="whygo" hidden>What sets these rows apart?</button> <span id="whymsg" role="status"></span>
     <div id="why" hidden></div>
-    <p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p>
-    <div id="visualtools" role="group" aria-label="Ways to explore these rows"><button id="picgo" aria-controls="pic" aria-expanded="false">Table overview</button> <button id="dotgo" aria-controls="dots" aria-expanded="false">Explore rows as dots</button></div>
+    <details id="filterhelp"><summary>Filter and sort tips</summary><p class="hint">Filter boxes: text finds matches anywhere; use &gt;5, &lt;=10, =exact, !=exact, = for empty cells, ! for filled cells. Click a column name to sort.</p></details>
+    <div class="grid-actions"><div id="visualtools" role="group" aria-label="Ways to explore these rows"><button id="picgo" aria-controls="pic" aria-expanded="false">Table overview</button> <button id="dotgo" aria-controls="dots" aria-expanded="false">Explore rows as dots</button></div><button id="closegrid" aria-controls="gridwrap" aria-expanded="true" title="Collapse or expand the row table. Other actions remain available.">Hide rows</button></div>
     <div id="gridwrap"><div id="gridhead"></div><div id="gridscroll" tabindex="0"><div id="gridspace"></div><div id="gridrows"></div></div></div>
     <div id="pic" hidden></div>
     <div id="dots" hidden></div>
     <div id="lookbox" hidden><button id="lookgo">Rows worth a look</button> <span id="lookmsg" role="status"></span><div id="look" hidden></div></div>
-    <div id="tools">
-      <div class="derive-box"><b>Create a new column</b><p class="hint">For each row, use an existing column, choose one change, then name the result. Example: Date → Year from a date → Order year.</p><div class="derive-controls"><label>Use values from <select id="dsrc"></select></label> <label>Change each value to <select id="dfn"></select></label> <label>Call the new column <input id="dname" size="14" placeholder="Order year"></label> <button id="dgo">Create column</button></div></div>
-      <div><b>Summarize</b> <label>group by <select id="gkey"></select></label> <label>then by <select id="gkey2"></select></label> <label>also <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label> <select id="gcol"></select> <input id="geq" size="8" placeholder="true"> <button id="ggo">Summarize</button> <button id="gsave" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save summary as LFCP</button> <button id="gmap" disabled title="Not in a one-file Workbench opened from disk"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-5.2 7-12a7 7 0 1 0-14 0c0 6.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>Put summary on a map</button> <span id="gmsg" role="status"></span></div>
-      <div id="gres"></div>
+    <div id="tools" aria-labelledby="toolsheading">
+      <h3 id="toolsheading" class="tool-section-title">Change or summarize rows</h3>
+      <details class="data-tool derive-box"><summary>Create a new column</summary><p class="hint">For each row, use an existing column, choose one change, then name the result. Example: Date → Year from a date → Order year.</p><div class="derive-controls"><label>Use values from <select id="dsrc"></select></label> <label>Change each value to <select id="dfn"></select></label> <label>Call the new column <input id="dname" size="14" placeholder="Order year"></label> <button id="dgo">Create column</button></div></details>
+      <details id="summarizedetails" class="data-tool"><summary>Summarize this view</summary><div class="summarize-controls"><label>Group by <select id="gkey"></select></label><label>Then by <select id="gkey2"></select></label><label>Calculate <select id="gfn"><option value="">count only</option><option value="rate">share equal to</option><option value="sum">sum</option><option value="avg">average</option><option value="min">smallest</option><option value="max">largest</option></select></label><label>Column <select id="gcol"></select></label><label>Matching value <input id="geq" size="8" placeholder="true"></label></div><div class="tool-buttons"><button id="ggo">Summarize</button> <button id="gsave" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save summary as LFCP</button> <button id="gmap" disabled title="Not in a one-file Workbench opened from disk"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-5.2 7-12a7 7 0 1 0-14 0c0 6.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>Put summary on a map</button></div><span id="gmsg" role="status"></span><div id="gres"></div></details>
     </div>
-    <button id="exportcsv"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Export CSV</button> <button id="exportparquet"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as Parquet</button> <button id="exportlfcp"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save as LFCP</button> <button id="exportpage"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as web page</button> <button id="putonmap" title="Not in a one-file Workbench opened from disk"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-5.2 7-12a7 7 0 1 0-14 0c0 6.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>Put on a map</button> <button id="openinnetflow" title="Open the current rows in Netflow Map"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="m7 11 10-5M7 13l10 5"/></svg>Open in Netflow Map</button> <label><input type="checkbox" id="excelbom"> Excel-friendly (adds a byte-order mark)</label> <button id="closegrid" aria-controls="gridwrap" aria-expanded="true">Hide rows</button>
+    <section id="rowactions" aria-labelledby="rowactionsheading">
+      <h3 id="rowactionsheading">Save, export, or open these rows</h3>
+      <div class="row-action-groups">
+        <section class="row-action-group"><h4>Save a copy</h4><div class="row-action-buttons"><button id="exportlfcp"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg>Save as LFCP</button><button id="exportparquet"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as Parquet</button><button id="exportpage"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Save as web page</button></div></section>
+        <section class="row-action-group"><h4>Export a table</h4><div class="row-action-buttons"><button id="exportcsv"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Export CSV</button><label class="excel-option"><input type="checkbox" id="excelbom"> Excel-friendly CSV</label></div></section>
+        <section class="row-action-group"><h4>Open in a map</h4><div class="row-action-buttons"><button id="putonmap" title="Not in a one-file Workbench opened from disk"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-5.2 7-12a7 7 0 1 0-14 0c0 6.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>Put on a map</button><button id="openinnetflow" title="Open the current rows in Netflow Map"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="m7 11 10-5M7 13l10 5"/></svg>Open in Netflow Map</button></div></section>
+      </div>
+    </section>
   </section>
   </section>
   <section id="panel-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>

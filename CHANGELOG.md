@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 28
 
+- **2026.12.28.2123**: The data view groups save, export and map actions by task. Column creation and summaries can be opened when needed, filter tips are tucked away, and hiding the row table leaves its actions available.
 - **2026.12.28.1425**: Random samples now appear in random order. Each active row search has a clear Remove button, the table picture opens with its chart visible, and Add column explains the per-row change. You can also open the current rows in Netflow Map in a new tab; the table stays in this browser.
 
 ## December 26
