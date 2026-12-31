@@ -370,8 +370,8 @@
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { loadOutcome = 'Dataset loaded'; status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
-    if (res.type === 'done' && f4In) { try { if (G.preview || !/\S/.test(G.name || '') || liveDone) await liveDone; if (G.name !== res.dataset.name) await openGrid(res.dataset.name); await (await editor()).takeIn(f4In); } catch (e) { status('The table is open, but the changes and undo history in the file could not be put back: ' + (e && e.message || e), true); } }
     else { loadOutcome = res.type === 'canceled' ? 'Dataset load canceled' : 'Dataset load failed'; status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled'); }
+    if (res.type === 'done' && f4In) { try { if (G.preview || !/\S/.test(G.name || '') || liveDone) await liveDone; if (G.name !== res.dataset.name) await openGrid(res.dataset.name); await (await editor()).takeIn(f4In); } catch (e) { status('The table is open, but the changes and undo history in the file could not be put back: ' + (e && e.message || e), true); } }
     return res;
     } finally { stopTimer(loadOutcome); datasetImporting = wasImporting; loadDone(); }
   }
