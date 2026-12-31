@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 31
 
+- **2026.12.31.1036**: Summaries with a very large number of groups by a text column, such as a total for every ID or company name, now show faster and use less memory.
 - **2026.12.31.0334**: "Use row as column names" now works: the converted copy takes its names from the chosen row and leaves out that row and the ones above it. After a cell is changed, "First rows" shows the new value.
 - **2026.12.31.0313**: Save writes LFCP format 4. Cells can be changed and undone, and a second window shows the same table. A very large .zip or .gz now asks before it is unpacked, and a damaged Parquet file gives a plain message.
 - **2026.12.31.0213**: A damaged Parquet file is now turned down without the whole file being read first.
