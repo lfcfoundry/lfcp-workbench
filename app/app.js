@@ -284,6 +284,14 @@
     renderFormatControls(d); renderFormatPreview(d);
   }
   let sampleSeq = 0;
+  /* a changed cell: "First rows", the header row choices and the format preview read the first rows again, so none shows an old value */
+  async function resample() {
+    const d = last && last.dataset; if (!d || d.name !== G.name || !d.sample || !d.sample.length) return;
+    const mine = ++sampleSeq, r = await call({ type: 'page', start: 0, count: d.sample.length, raw: true });
+    if (r.type === 'error' || mine !== sampleSeq || !last || last.dataset !== d || headerRow >= 0) return;
+    d.sample = r.rows.map((row) => Object.fromEntries(G.cols.map((c, i) => [c.name, row[i]]))); previewSample = d.sample; $('samplemode').value = 'first';
+    fillHeaderRows(d); renderFormatControls(d); renderFormatPreview(d);
+  }
   async function showRandomSample() {
     const source = last, d = source && source.dataset; if (!d) return;
     const mine = ++sampleSeq, count = Math.min(20, d.rows), chosen = new Set();
@@ -568,7 +576,7 @@
   const pageHere = () => (document.readyState === 'loading' ? new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve());   /* the one-file page: this part's source comes after the app's */
   let EDIT = null, editP = null;
   const editor = () => (EDIT ? Promise.resolve(EDIT) : editP ||= pageHere().then(() => pageScript('edit-ui.js')).then(() => (EDIT = window.__EDIT({ G, $, call, status, esc, script: pageScript, head: buildHead, move: moveHere, info: gridInfo, load: loadWindow, top: topIndex,
-    keeperUrl: () => window.__EDITS_URL || '../vendor/lfcp4/f4-edits.js', title: () => $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, ''), added: () => ADDED.size, space: () => { $('gridspace').style.height = spaceHeight() + 'px'; }, after: () => { cmpAutoEpoch = -1; $('gres').textContent = ''; $('gsave').disabled = true; $('gmap').disabled = true; findReset(); lookReset(); if (dots) dots.close(true); if (pic) pic.refresh(); },   /* what was worked out from the old values goes */
+    keeperUrl: () => window.__EDITS_URL || '../vendor/lfcp4/f4-edits.js', title: () => $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, ''), added: () => ADDED.size, space: () => { $('gridspace').style.height = spaceHeight() + 'px'; }, after: () => { cmpAutoEpoch = -1; $('gres').textContent = ''; $('gsave').disabled = true; $('gmap').disabled = true; findReset(); lookReset(); if (dots) dots.close(true); if (pic) pic.refresh(); resample(); },   /* what was worked out from the old values goes */
     where: (c) => { const g = c.closest('.gr'), i = g ? [...g.parentNode.children].indexOf(g) : -1, k = g ? [...g.children].indexOf(c) + G.c0 : -1; return i < 0 || k < 0 || !G.rows[i] ? null : { row: G.numbers[i], c: k, text: String(G.rows[i][k] ?? '') }; },
     cell: (row, c) => { const i = Array.from(G.numbers).indexOf(row), g = $('gridrows').children[i]; return g && c >= G.c0 && c < G.c1 ? g.children[c - G.c0] : null; } }))).catch((e) => { editP = null; throw e; }));
   const ADDED = new Set();   /* columns added since the table was opened */
@@ -1124,7 +1132,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.31.0313 (Detroit local build time; LFC-pack 1.4.1; Save writes LFCP format 4)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.31.0334 (Detroit local build time; LFC-pack 1.4.1; Save writes LFCP format 4)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
