@@ -869,6 +869,7 @@ function byteKeysMerge(ps, aggs, PD) {   // aggs given: totals are combined each
         const q = ps[gp[t]], g2 = gg[t]; if (q.kh[g2] === h) { const a2 = q.ko[g2]; if (q.ko[g2 + 1] - a2 === L) { const K = q.kb; let same = true; for (let i = 0; i < L; i++) if (K[a2 + i] !== kb[a + i]) { same = false; break; } if (same) { if (!aggs) { for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; break; }
           const o = t * W, b = g * W; F[o] += fl[b]; for (let q = 0; q < aggs.length; q++) { const c = 1 + q * 4, fn = aggs[q].fn; if (PD[q]) mergeDec(F, o + c, fl, b + c, PD[q]); else if (fn === 'min') { if (fl[b + c] < F[o + c]) F[o + c] = fl[b + c]; } else if (fn === 'max') { if (fl[b + c] > F[o + c]) F[o + c] = fl[b + c]; } else { F[o + c] += fl[b + c]; F[o + c + 1] += fl[b + c + 1]; } } break; } } }
         s = (s + 1) & msk; } } }
+  if (aggs) for (const p of ps) p.flat = p.kh = null;   // joined: a summary stays kept for Save, and these numbers would be held twice
   const dec = new TextDecoder(), cache = new Array(n), keyAt = (i) => { let t = cache[i]; if (t === undefined) { const q = ps[gp[i]], g = gg[i]; t = cache[i] = dec.decode(q.kb.subarray(q.ko[g], q.ko[g + 1])); } return t; };
   const bc = (x, y) => { const p = ps[gp[x]], q = ps[gp[y]], A = p.kb, B = q.kb, a = p.ko[gg[x]], la = p.ko[gg[x] + 1] - a, b = q.ko[gg[y]], lb = q.ko[gg[y] + 1] - b, m = la < lb ? la : lb; for (let i = 0; i < m; i++) { const d = A[a + i] - B[b + i]; if (d) return d; } return la - lb; };
   return { F: F.subarray(0, n * W), n, keyAt, bc, ps, gp, gg };

@@ -1326,18 +1326,16 @@ function byteIds(KB, B, st, en, m, mask, ids) {
     let s = h & msk, g;
     for (;;) { g = tab[s]; if (g < 0) break; if (kh[g] === h) { const o = ko[g]; if (ko[g + 1] - o === L) { let i = 0; while (i < L && kb[o + i] === B[a + i]) i++; if (i === L) break; } } s = (s + 1) & msk; }
     if (g < 0) { g = n++; tab[s] = g;
-      if (g + 2 > ko.length) { const x = new Int32Array(ko.length * 2); x.set(ko); ko = x; const y = new Int32Array(x.length); y.set(kh); kh = y; }
-      if (len + L > kb.length) { const x = new Uint8Array(Math.max(kb.length * 2, len + L)); x.set(kb); kb = x; }
       ko[g] = len; kh[g] = h; for (let i = 0; i < L; i++) kb[len + i] = B[a + i]; len += L; ko[g + 1] = len;
       if (n * 2 > tab.length) { tab = new Int32Array(tab.length * 2).fill(-1); msk = tab.length - 1; for (let q = 0; q < n; q++) { let z = kh[q] & msk; while (tab[z] >= 0) z = (z + 1) & msk; tab[z] = q; } } }
     ids[r] = g; }
-  KB.tab = tab; KB.ko = ko; KB.kh = kh; KB.kb = kb; KB.n = n; KB.len = len; return hi;
+  KB.tab = tab; KB.n = n; KB.len = len; return hi;
 }
 function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [count, then per agg: sum/seen or min/max]. Dict keys count codes; whole numbers read Int32 directly.
   const kc = colIdx(key), ac = aggs.map((a) => (a.fn === 'count' ? -1 : colIdx(a.col))), map = new Map(), numMap = new Map(), A = aggs.length, countOnly = aggs.every((a) => a.fn === 'count');
   const newG = () => { const g = new Float64Array(1 + A * 4); for (let q = 0; q < A; q++) { if (aggs[q].fn === 'min') g[1 + q * 4] = Infinity; else if (aggs[q].fn === 'max') g[1 + q * 4] = -Infinity; } return g; };
   let KB = null; const TK = { ids: new Map(), keys: [], acc: new Float64Array(0) }; const kc2 = key2 != null ? colIdx(key2) : -1; if (kc2 >= 0 || !countOnly || (!/oldcnt/.test(location.hash) && !(filters && filters.length) && shards.size && [...shards.values()].every((r) => r.kind[kc] === 'dict'))) { const f = twoKeyLabels(kc, kc2, aggs, filters); if (f) return f; }   /* Dec 17: a count by one label column with no filter also uses the label numbers and the WebAssembly count pass (WebKitGTK e-commerce first summary helpers 6-12 vs 9-34 ms; same answers). Label keys only: other kinds never reach twoKeyLabels, whose first call costs WebKitGTK a few ms (taxi first summary 37.5-43 vs 32 ms); #oldcnt = old path */ const P1 = { ids: new Map(), names: [] }, P2 = { ids: new Map(), names: [] }, pairs = new Map(); let pairAcc = new Float64Array(0), pairN = 0; const pa1 = [], pa2 = [];   // pairs across this owner's shards, by owner-wide label numbers   // two keys: one map keyed by both texts joined with a zero character (sorts like the pair)
-  if (kc2 < 0 && !countOnly && !self.__nokb && !/nokbsum/.test(location.hash) && shards.size && [...shards.values()].every((r) => r.kind[kc] === 'text')) KB = { n: 0, len: 0, cap: 0, tab: new Int32Array(2048).fill(-1), ko: new Int32Array(1024), kh: new Int32Array(1024), kb: new Uint8Array(16384) };   /* totals by a text column: keys stay bytes, as counts already do (no text per row or per group); #nokbsum = old way */
+  if (kc2 < 0 && !countOnly && !self.__nokb && !/nokbsum/.test(location.hash) && shards.size && [...shards.values()].every((r) => r.kind[kc] === 'text')) { let tot = 0, nb = 0, big = 0; for (const r of shards.values()) { tot += r.n; nb += r.cols[kc].bytes.length; if (r.n > big) big = r.n; } KB = { n: 0, len: 0, tab: new Int32Array(2048).fill(-1), ko: new Int32Array(tot + 2), kh: new Int32Array(tot + 1), kb: new Uint8Array(nb), ids: new Int32Array(big) }; TK.acc = new Float64Array(tot * (1 + A * 4)); }   /* room for the most keys these rows can hold, made once: a page never written costs no memory, and nothing is grown */   /* totals by a text column: keys stay bytes, as counts already do (no text per row or per group); #nokbsum = old way */
   if (kc2 < 0 && countOnly && !/oldcount/.test(location.hash)) { const f = countTextAll(kc, filters, 1 + A * 4, null, self.__np) || (KBYTES ? countWholeAll(kc, filters, 1 + A * 4) || countDaysAll(kc, filters, 1 + A * 4) : null); if (f) return f; }
   for (const raw of shards.values()) {
     const sh = qview(raw), m = raw.n, rk = raw.kind[kc], rx = raw.cols[kc];
@@ -1379,9 +1377,8 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
       continue;
     }
     if (k === 'num' && countOnly) { const nm = numMap; for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; const v = kx[r]; nm.set(v, (nm.get(v) || 0) + 1); } continue; }
-    if (KB) { const W = 1 + A * 4, was = KB.n, ids = new Int32Array(m), hi = byteIds(KB, kx.bytes, kx.start, kx.end, m, mask, ids);
+    if (KB) { const W = 1 + A * 4, was = KB.n, ids = KB.ids, hi = byteIds(KB, kx.bytes, kx.start, kx.end, m, mask, ids);
       if (hi & 0x80) { self.__nokb = 1; try { return groupPart(key, aggs, filters, key2); } finally { self.__nokb = 0; } }   /* text beyond plain ASCII: the text way */
-      if (KB.n * W > TK.acc.length) { const x = new Float64Array(Math.max(1024 * W, TK.acc.length * 2, KB.n * W)); x.set(TK.acc); TK.acc = x; }
       for (let q = 0; q < A; q++) { const fn = aggs[q].fn; if (fn === 'min' || fn === 'max') for (let g = was; g < KB.n; g++) TK.acc[g * W + 1 + q * 4] = fn === 'min' ? Infinity : -Infinity; }
       for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; add(TK.acc, r, ids[r] * W); }
       continue; }
@@ -1394,7 +1391,7 @@ function groupPart(key, aggs, filters, key2) {   // partial groups: key -> [coun
     for (let r = 0; r < m; r++) { if (mask && !mask[r]) continue; let kv; if (k === 'text') kv = cellText(kx, r); else { const v = kx[r]; kv = v !== v ? '' : k === 'ts' ? tsText(v, kc) : String(v); }
       let g = map.get(kv); if (!g) map.set(kv, (g = newG())); add(g, r); }
   }
-  if (KB) { const g = KB.n, ko = KB.ko.slice(0, g + 1); return { kb: KB.kb.slice(0, KB.len), ko, kh: KB.kh.slice(0, g), flat: TK.acc.slice(0, g * (1 + A * 4)), W: 1 + A * 4, n: g }; }
+  if (KB) { const g = KB.n, W = 1 + A * 4, fit = (x, n) => (n * 2 > x.length ? x.subarray(0, n) : x.slice(0, n)); return { kb: fit(KB.kb, KB.len), ko: fit(KB.ko, g + 1), kh: fit(KB.kh, g), flat: fit(TK.acc, g * W), W, n: g }; }   /* mostly filled: sent as it is, not copied first */
   if (TK.keys.length) { const W = 1 + A * 4; if (!map.size && !numMap.size && kc2 < 0) return { keys: TK.keys, flat: TK.acc.slice(0, TK.keys.length * W), W };
     TK.keys.forEach((kv, gi) => { const g = TK.acc.subarray(gi * W, gi * W + W); const G = map.get(kv); if (!G) { map.set(kv, Float64Array.from(g)); return; } G[0] += g[0]; for (let q = 0; q < A; q++) { const s = 1 + q * 4, fn = aggs[q].fn; if (fn === 'min') G[s] = Math.min(G[s], g[s]); else if (fn === 'max') G[s] = Math.max(G[s], g[s]); else if (fn === 'rate') G[s] += g[s]; else if (decP(shards.values().next().value.plan[ac[q]] || null)) mergeDec(G, s, g, s, decP(shards.values().next().value.plan[ac[q]])); else { G[s] += g[s]; G[s + 1] += g[s + 1]; } } }); }
   for (const [v, cnt] of numMap) { const kv = v !== v ? '' : String(v); let g = map.get(kv); if (!g) { g = new Float64Array(1 + aggs.length * 4); map.set(kv, g); } g[0] += cnt; }
