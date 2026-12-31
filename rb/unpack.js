@@ -37,9 +37,17 @@ self.RbUnpack = (() => {
     if (/gznative/.test(self.location.hash)) return { name, size: null, stream: file.stream().pipeThrough(new DecompressionStream('gzip')) };
     return { name, size: null, stream: ZO().gunzipStream(file, { maxSize: Number.MAX_SAFE_INTEGER }) };
   }
-  async function open(file, want, pmodP) {
-    if (/\.zip$/i.test(file.name || '')) return zipPick(file, want, pmodP);
-    return gzOpen(file);
+  // A packed file may unpack to far more than the device can hold: past LIMIT the page asks before going on (a .zip states its size up front; a .gz does not, so it pauses there). #unpacklimit=N sets it for tests.
+  const LIMIT = +(/unpacklimit=(\d+)/.exec(self.location.hash) || [])[1] || 2 * 1024 ** 3;
+  const allowed = new WeakSet(), stop = () => Object.assign(new Error('Canceled.'), { canceledBig: true });
+  const gate = async (file, ask, bytes, known) => { if (!ask || allowed.has(file)) return; if (!(await ask(bytes, known))) throw stop(); allowed.add(file); };
+  function held(stream, file, ask) {
+    const rd = stream.getReader(); let n = 0;
+    return new ReadableStream({ async pull(ctl) { const { done, value } = await rd.read(); if (done) return ctl.close(); n += value.length; if (n > LIMIT) { try { await gate(file, ask, n, false); } catch (e) { rd.cancel().catch(() => {}); throw e; } } ctl.enqueue(value); }, cancel: (why) => rd.cancel(why) });
+  }
+  async function open(file, want, pmodP, ask) {
+    if (/\.zip$/i.test(file.name || '')) { const src = await zipPick(file, want, pmodP); if (src && src.size > LIMIT) await gate(file, ask, src.size, true); return src; }
+    const src = await gzOpen(file); src.stream = held(src.stream, file, ask); return src;
   }
   /* Dec 23 (lead 10): where rows end, by the reader's own quote rules (rb/rbparse.c): a quote opens a quoted cell only as the first character of a cell, "" inside one is an escaped quote, any other quote is
      plain text (12" pizza). State at a byte: 0 = outside quotes, 1 = inside, 2 = outside and a cell starts here, 3 = inside and the byte before was a quote (it closes the cell unless this byte is one too).

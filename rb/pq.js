@@ -19,7 +19,7 @@ const isParquet = async (f) => { if (!f || f.size < 12) return false; const h = 
         case 8: { var n = vi(), s = new TextDecoder().decode(b.subarray(p, p + n)); p += n; return s; }
         case 9: case 10: { var h = b[p++], n2 = h >> 4, et = h & 15, a = [], i; if (n2 === 15) n2 = vi(); for (i = 0; i < n2; i++) a.push(et === 1 ? b[p++] === 1 : val(et)); return a; }
         case 12: return st();
-      } throw new Error('thrift type ' + ty);
+      } throw new Error('This Parquet file is damaged, so it cannot be read.');
     }
     function st() { var o = {}, id = 0, h, d, ty; for (;;) { h = b[p++]; if (h === 0) return o; d = h >> 4; ty = h & 15; id = d ? id + d : zz(); o[id] = ty === 1 ? true : ty === 2 ? false : val(ty); } }
     var v = st(); return { v: v, p: p };

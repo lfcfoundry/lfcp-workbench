@@ -65,6 +65,7 @@
   worker.onmessage = (e) => {
     const m = e.data || {}; quiet = 0; if (m.type !== 'pong') { idle = 0; unstick(); } else if (idle <= 24) unstick();
     if (m.type === 'progress') { if (!active) return;   /* a table put back after a canceled file is read again: its counts are not news */ $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
+    if (m.type === 'askbig') { const gb = (m.bytes / 1073741824).toFixed(1); worker.postMessage({ type: 'bigok', id: m.id, ok: confirm(m.known ? 'This file unpacks to about ' + gb + ' GB, which may be more than this device can hold. Open it anyway?' : 'This .gz file has unpacked past ' + gb + ' GB and its full size is not known. Keep going?') }); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice' && m.bad) { status(m.text, true); refresh(); return; }
     if (m.type === 'notice' && m.renamed) { renNote = 'Repeated or blank headings were renamed so every column keeps its own values: ' + m.renamed.slice(0, 8).join(', ') + (m.renamed.length > 8 ? ', and ' + (m.renamed.length - 8) + ' more' : '') + '.'; return; }
