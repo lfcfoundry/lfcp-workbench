@@ -39,7 +39,9 @@ export class DelimitedParser {
         const q = text.indexOf('"', i), stop = q < 0 ? n : q;
         if (stop > i) {
           const seg = text.slice(i, stop);
-          for (let k = seg.indexOf('\n'); k >= 0; k = seg.indexOf('\n', k + 1)) this.line++;
+          for (let k = seg.indexOf('\r'); k >= 0; k = seg.indexOf('\r', k + 1)) this.line++;
+          // LF ends a line too, unless it is the second half of CR LF (the CR may have ended the chunk before)
+          for (let k = seg.indexOf('\n'); k >= 0; k = seg.indexOf('\n', k + 1)) if ((k ? seg[k - 1] : this.field[this.field.length - 1]) !== '\r') this.line++;
           this.field += seg; this.chars += stop - i;
           if (this.chars > max) throw new IngestError('A record is over the 8 MiB limit.', this.startLine);
         }
