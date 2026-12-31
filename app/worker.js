@@ -993,12 +993,19 @@ async function utf16ToUtf8File(file, label) {
   return new File(parts, file.name);
 }
 const isGz = (f) => /\.gz$/i.test(f.name || '');
-async function gunzipFile(file) {   // serial variant: decode the whole file into a Blob (spilled to disk by the browser), then import as usual
+async function gunzipFile(file, job) {   // serial variant: decode the whole file into a Blob (spilled to disk by the browser), then import as usual
   const parts = []; const rd = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader(); let acc = [], accN = 0;
-  for (;;) { const { done, value } = await rd.read(); if (done) break; acc.push(value); accN += value.length; if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; } }
+  stopOnCancel(job, rd);
+  for (;;) { const { done, value } = await rd.read(); if (job && job.canceled) throw canceledError(); if (done) break; acc.push(value); accN += value.length; if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; await letMessagesIn(); } }
   if (acc.length) parts.push(new Blob(acc));
   return new File(parts, String(file.name).replace(/\.gz$/i, ''), { type: 'text/csv' });
 }
+// Cancel while a .zip or .gz is being unpacked: the unpacking stops at once instead of running to the end.
+const stopOnCancel = (job, rd) => { if (!job) return; job.abort = () => { rd.cancel().catch(() => {}); }; if (job.canceled) job.abort(); };
+// The unpacking loops can run for seconds without ever leaving the queue of finished reads, so a Cancel message waits behind them.
+// This lets waiting messages in (a message of our own: a timer would add 4 ms each time).
+const letMessagesIn = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+const canceledError = () => Object.assign(new Error('Canceled.'), { canceled: true });
 const isZip = (f) => /\.zip$/i.test(f.name || '');
 // Zip: read the central directory, pick the entry (m.zipEntry, else the largest .csv/.tsv/.txt), inflate it with DecompressionStream('deflate-raw') into a Blob (stored entries are sliced, not copied).
 // Zip entries are checked against the CRC-32 in the central directory: the entry is wrapped as a gzip stream (header, raw deflate or stored blocks, CRC and size trailer) so the browser's own gzip decoder verifies it at native speed.
@@ -1039,7 +1046,7 @@ function sheetStream(raw, pick) {
   w.onmessage = (e) => { if (own) return; up = true; clearTimeout(late); if (!e.data.up) { got.push(e.data); ring(); } }; w.postMessage({ raw, pick });
   return { getReader: () => ({ cancel: () => { clearTimeout(late); if (own) return own.cancel(); own = { read: async () => ({ done: true }) }; end(); }, read: async () => { for (;;) { if (own) return own.read(); const m = got.shift(); if (!m) { await new Promise((r) => { wake = r; }); continue; } if (m.b) { w.postMessage({ more: 1 }); return { done: false, value: m.b }; } end(); if (m.err) throw new Error(m.err); return { done: true }; } } }) };
 }
-async function unzipFile(file, want, listOnly, asStream) {
+async function unzipFile(file, want, listOnly, asStream, job) {
   const sz = file.size, tailN = Math.min(sz, 65557), tail = new DataView(await file.slice(sz - tailN, sz).arrayBuffer());
   let e = -1; for (let i = tailN - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { e = i; break; }
   if (e < 0) throw new Error('This is not a zip file (no end record).');
@@ -1068,7 +1075,8 @@ async function unzipFile(file, want, listOnly, asStream) {
   const base = pick.name.split('/').pop(); const raw = file.slice(start, start + pick.csz);
   if (asStream) { if (!want || pick.name !== want) throw new Error('The file has no ' + want + '.'); return { stream: asStream === 'sheet' ? sheetStream(raw, pick) : zipEntryStream(raw.stream(), pick), picked: pick.name, usz: pick.usz }; }
   const parts = []; const rd = zipEntryStream(raw.stream(), pick).getReader(); let acc = [], accN = 0, total = 0;
-  for (;;) { const { done, value } = await rd.read(); if (done) break; acc.push(value); accN += value.length; total += value.length; if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; } }
+  stopOnCancel(job, rd);
+  for (;;) { const { done, value } = await rd.read(); if (job && job.canceled) throw canceledError(); if (done) break; acc.push(value); accN += value.length; total += value.length; if (accN >= (4 << 20)) { parts.push(new Blob(acc)); acc = []; accN = 0; await letMessagesIn(); } }
   if (acc.length) parts.push(new Blob(acc));
   if (total !== pick.usz) throw new Error('The zip entry did not unpack to its recorded size.');
   return { file: new File(parts, base, { type: 'text/csv' }), entries: files.map((x) => x.name), picked: pick.name };
@@ -2367,8 +2375,8 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
     for (let hop = 0; hop < 2 && m.file; hop++) {   // a .zip or .gz is unpacked first (a .gz inside a .zip too); an unpack error is reported, not imported as text
       if (isXlsx(m.file)) { const x = isXlsb(m.file) ? await xlbToCsvFile(m.file, m.zipEntry) : await xlsxToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the Excel workbook' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') + (x.blanks ? ' ' + x.blanks.toLocaleString('en-US') + (x.blanks === 1 ? ' blank row between the rows was kept.' : ' blank rows between the rows were kept.') : '') + (x.blankNote || '') }); }
       else if (isOds(m.file)) { const x = await odsToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read sheet "' + x.sheet + '" from the OpenDocument spreadsheet' + (x.sheets > 1 ? ' (' + x.sheets + ' sheets).' : '.') + (x.dropped ? ' ' + x.dropped + ' cells to the right of the header were left out.' : '') + (x.blanks ? ' ' + x.blanks.toLocaleString('en-US') + (x.blanks === 1 ? ' blank row between the rows was kept.' : ' blank rows between the rows were kept.') : '') + (x.blankNote || '') }); }
-      else if (isZip(m.file)) { const z = (!m.noStreamZip && await lazyZipFile(m.file, m.zipEntry)) || await unzipFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: z.file }); send('notice', m.id, { text: 'Opened ' + z.picked + ' from the zip file' + (z.entries.length > 1 ? ' (' + z.entries.length + ' files inside).' : '.') }); }
-      else if (isGz(m.file)) { m = Object.assign({}, m, { file: await gunzipFile(m.file) }); send('notice', m.id, { text: 'This file was gzip-compressed, so it was unpacked first.' }); }
+      else if (isZip(m.file)) { const z = (!m.noStreamZip && await lazyZipFile(m.file, m.zipEntry)) || await unzipFile(m.file, m.zipEntry, false, false, early); m = Object.assign({}, m, { file: z.file }); send('notice', m.id, { text: 'Opened ' + z.picked + ' from the zip file' + (z.entries.length > 1 ? ' (' + z.entries.length + ' files inside).' : '.') }); }
+      else if (isGz(m.file)) { m = Object.assign({}, m, { file: await gunzipFile(m.file, early) }); send('notice', m.id, { text: 'This file was gzip-compressed, so it was unpacked first.' }); }
       else if (await isArrowFile(m.file)) { const ap = m.noArrow || isFirefox ? null : await arrowPlan(m.file);   /* Firefox: reading Arrow columns directly could hang while the copy was stored (about 1 import in 5); the conversion to CSV does not */ if (ap) { arrowPlans.set(m.file, ap); m = Object.assign({}, m, { arrowNear: true }); send('notice', m.id, { text: 'Read ' + ap.rows.toLocaleString('en-US') + ' rows and ' + ap.cols.length + ' columns from the Arrow file.' }); break; } const x = await arrowToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Arrow file.' }); break; }
       else if (await isDbfFile(m.file)) { const x = await dbfToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the dBase file' + (x.deleted ? ' (' + x.deleted.toLocaleString('en-US') + ' deleted rows skipped)' : '') + '.' + (x.left.length ? ' Left out (they cannot be read): ' + x.left.slice(0, 5).join(', ') + (x.left.length > 5 ? ', and ' + (x.left.length - 5) + ' more' : '') + '.' : '') }); break; }
       else if (await isDtaFile(m.file)) { const x = await dtaToCsvFile(m.file); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the Stata file' + (x.labels ? '; value labels are shown as text' : '') + (x.dates ? '; date columns are shown as dates' : '') + '.' }); break; }
@@ -2376,7 +2384,7 @@ async function importWithEncoding(m) { if (m.noSaveAhead) noSaveAhead = true; if
       else if (await isSqliteFile(m.file)) { const x = await sqliteToCsvFile(m.file, m.zipEntry); m = Object.assign({}, m, { file: x.file, delimiter: ',' }); send('notice', m.id, { text: 'Read table "' + x.table + '" from the SQLite database' + (x.tables > 1 ? ' (' + x.tables + ' tables).' : '.') + (x.blobs ? ' ' + x.blobs + ' binary (BLOB) cells were left empty.' : '') + (x.wal ? ' The database uses write-ahead logging, so changes still in its -wal file are not included.' : '') }); break; }
       else break;
     }
-  } catch (err) { jobs.delete(m.id); return send('error', m.id, { message: String(err && err.message || err) }); }
+  } catch (err) { jobs.delete(m.id); return send(err && err.canceled ? 'canceled' : 'error', m.id, { message: String(err && err.message || err) }); }
   if (m.file && (m.arrowNear || await isParquet(m.file))) return importFile(Object.assign({}, m, { parquet: true, untyped: true }));   // binary: no text checks
   try { const bad = await notTextKind(m.file); if (bad) { jobs.delete(m.id); return send('error', m.id, { message: bad }); } } catch { /* a read error here is left to the normal import */ }   // a file that is not text (a DuckDB database, .zst, .tar, a picture) is refused here instead of being read as rows of garbage
   try { const u16 = m.file && m.file.size > 1 ? await sniffUtf16(m.file) : null; if (u16) { m = Object.assign({}, m, { file: await utf16ToUtf8File(m.file, u16) }); send('notice', m.id, { text: 'This file was UTF-16, so it was converted to UTF-8.' }); } else if (m.file && m.file.size && await notUtf8(m.file)) { m = Object.assign({}, m, { file: await toUtf8File(m.file) }); send('notice', m.id, { text: 'This file is not UTF-8, so it was read as Windows-1252.' }); } }

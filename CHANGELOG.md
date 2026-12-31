@@ -4,6 +4,10 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## December 31
+
+- **2026.12.31.0102**: Cancel now stops quickly while a zipped file is still unpacking, and error messages give the right line number when a quoted cell holds old-style line breaks.
+
 ## December 28
 
 - **2026.12.28.2123**: The data view groups save, export and map actions by task. Column creation and summaries can be opened when needed, filter tips are tucked away, and hiding the row table leaves its actions available.

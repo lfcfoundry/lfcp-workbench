@@ -47,4 +47,13 @@ t('type inference', () => {
   assert.equal(ty(['2026-13-45']).type, 'string'); assert.equal(ty(['007']).type, 'number'.replace('number', 'string'));
   assert.equal(ty(['', '']).type, 'empty'); assert.equal(ty(['a', '1']).type, 'string'); assert.equal(ty(['1', '']).nullable, true);
 });
+t('line numbers count every newline kind inside quoted fields', () => {
+  for (const nl of ['\n', '\r', '\r\n']) {
+    const text = ['a,b', `"x${nl}y${nl}z",1`, '"q"x,2', ''].join(nl);
+    for (const step of [1, 2, 3, text.length]) {   // CR LF split over two chunks too
+      const p = new DelimitedParser(',', () => {});
+      assert.throws(() => { for (let i = 0; i < text.length; i += step) p.feed(text.slice(i, i + step)); p.feed('', true); }, (e) => e.line === 5, JSON.stringify(nl) + ' step ' + step);
+    }
+  }
+});
 console.log(`  ${n} ingest checks passed`);

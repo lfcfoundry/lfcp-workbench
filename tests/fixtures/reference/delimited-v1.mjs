@@ -41,7 +41,7 @@ export class DelimitedParser {
         if (c === '"') {
           if (i + 1 < n) { if (text[i + 1] === '"') { this.field += '"'; i++; } else this.mode = 2; }
           else if (final) this.mode = 2; else this.pendingQuote = true;
-        } else { if (c === '\n') this.line++; this.field += c; }
+        } else { if (c === '\r' || (c === '\n' && this.field[this.field.length - 1] !== '\r')) this.line++; this.field += c; }   // 2026.12.27: a lone CR ends a line too (same rule as the live reader)
         continue;
       }
       if (c === this.d) { this._endField(); continue; }
