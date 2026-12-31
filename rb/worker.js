@@ -860,14 +860,16 @@ function printJoin(ps, again) {
   return { W1: 1, n, sum: n, top: top.map((_, i) => i), keyAt: (i) => (S ? S.keyAt(i) : top[i]), cntAt: (i) => (S ? S.cnt.subarray(i, i + 1) : one),
     order: async () => { const q = await again(), s = byteKeysMergeW(q, 1000) || byteKeysMerge(cwFull(q)), cnt = s.cnt || Float64Array.from({ length: s.n }, (_, i) => s.F[i * q[0].W]), ix = Array.from({ length: s.n }, (_, i) => i).sort((a, b) => bkCmp(s, cnt, a, b)); S = { keyAt: s.keyAt, cnt }; return ix; } };
 }
-function byteKeysMerge(ps) {
+function byteKeysMerge(ps, aggs, PD) {   // aggs given: totals are combined each by its kind, as the text join does
   const W = ps[0].W; let tot = 0; for (const p of ps) tot += p.n; let cap = 1024; while (cap < tot * 2) cap <<= 1; const tab = new Int32Array(cap).fill(-1), msk = cap - 1;
   const gp = new Int32Array(tot), gg = new Int32Array(tot), F = new Float64Array(tot * W); let n = 0;
   for (let pi = 0; pi < ps.length; pi++) { const p = ps[pi], kb = p.kb, ko = p.ko, kh = p.kh, fl = p.flat;
     for (let g = 0; g < p.n; g++) { const h = kh[g], a = ko[g], L = ko[g + 1] - a; let s = h & msk;
       for (;;) { const t = tab[s]; if (t < 0) { tab[s] = n; gp[n] = pi; gg[n] = g; for (let k = 0; k < W; k++) F[n * W + k] = fl[g * W + k]; n++; break; }
-        const q = ps[gp[t]], g2 = gg[t]; if (q.kh[g2] === h) { const a2 = q.ko[g2]; if (q.ko[g2 + 1] - a2 === L) { const K = q.kb; let same = true; for (let i = 0; i < L; i++) if (K[a2 + i] !== kb[a + i]) { same = false; break; } if (same) { for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; break; } } }
+        const q = ps[gp[t]], g2 = gg[t]; if (q.kh[g2] === h) { const a2 = q.ko[g2]; if (q.ko[g2 + 1] - a2 === L) { const K = q.kb; let same = true; for (let i = 0; i < L; i++) if (K[a2 + i] !== kb[a + i]) { same = false; break; } if (same) { if (!aggs) { for (let k = 0; k < W; k++) F[t * W + k] += fl[g * W + k]; break; }
+          const o = t * W, b = g * W; F[o] += fl[b]; for (let q = 0; q < aggs.length; q++) { const c = 1 + q * 4, fn = aggs[q].fn; if (PD[q]) mergeDec(F, o + c, fl, b + c, PD[q]); else if (fn === 'min') { if (fl[b + c] < F[o + c]) F[o + c] = fl[b + c]; } else if (fn === 'max') { if (fl[b + c] > F[o + c]) F[o + c] = fl[b + c]; } else { F[o + c] += fl[b + c]; F[o + c + 1] += fl[b + c + 1]; } } break; } } }
         s = (s + 1) & msk; } } }
+  if (aggs) for (const p of ps) p.flat = p.kh = null;   // joined: a summary stays kept for Save, and these numbers would be held twice
   const dec = new TextDecoder(), cache = new Array(n), keyAt = (i) => { let t = cache[i]; if (t === undefined) { const q = ps[gp[i]], g = gg[i]; t = cache[i] = dec.decode(q.kb.subarray(q.ko[g], q.ko[g + 1])); } return t; };
   const bc = (x, y) => { const p = ps[gp[x]], q = ps[gp[y]], A = p.kb, B = q.kb, a = p.ko[gg[x]], la = p.ko[gg[x] + 1] - a, b = q.ko[gg[y]], lb = q.ko[gg[y] + 1] - b, m = la < lb ? la : lb; for (let i = 0; i < m; i++) { const d = A[a + i] - B[b + i]; if (d) return d; } return la - lb; };
   return { F: F.subarray(0, n * W), n, keyAt, bc, ps, gp, gg };
@@ -900,7 +902,7 @@ async function doGroup(m) {
   if (ps.some((p) => p.nk) && !ps.every((p) => p.nk)) for (const p of ps) if (p.nk) { p.keys = Array.from(p.nk, (v) => (v !== v ? '' : p.dd ? RbParse.dateText(v * 864e5, p.dd) : String(v))); p.nk = null; }   /* whole numbers in some helpers only: all go the text way */
   const BN = !lp && !m.key2 && ps.length && ps.every((p) => p.nk) ? numKeysMerge(ps) : DAYS ? dayKeysMerge(ps) : null;
   if (ps.some((p) => p.kb) && !ps.every((p) => p.kb)) { const d = new TextDecoder(); for (const p of ps) if (p.kb) { p.keys = Array.from({ length: p.n }, (_, g) => d.decode(p.kb.subarray(p.ko[g], p.ko[g + 1]))); p.kb = null; } cwFull(ps); }   /* some helper sent texts (not plain ASCII): all go the text way */
-  const BK = PJ || BN || (!lp && !m.key2 && ps.length && ps.every((p) => p.kb) ? (KMX && ps.every((p) => p.W === 1 || p.W === 1 + aggs.length * 4) ? byteKeysMergeW(ps, 1000) : null) || byteKeysMerge(cwFull(ps)) : null);   /* count by one plain-text column (Dec 11): the helpers' key bytes join here by hash; texts only for rows shown or saved */
+  const BK = PJ || BN || (!lp && !m.key2 && ps.length && ps.every((p) => p.kb) ? (aggs.every((a) => a.fn === 'count') ? (KMX && ps.every((p) => p.W === 1 || p.W === 1 + aggs.length * 4) ? byteKeysMergeW(ps, 1000) : null) || byteKeysMerge(cwFull(ps)) : byteKeysMerge(ps, aggs, PDc)) : null);   /* count by one plain-text column (Dec 11): the helpers' key bytes join here by hash; texts only for rows shown or saved */
   if (BK) { F2 = BK.F; NK = BK.n; }
   else if (lp) { K1 = lp.a1; K2b = lp.a2; F2 = lp.flat; NK = lp.a1.length; }
   else if (tab) { const W = 1 + aggs.length * 4, X = pairsWasm(), hb = X.base(), cells = tab.length, nIn = ps.reduce((a, p) => a + (p.two ? p.a1.length : 0), 0), maxG = Math.min(cells, nIn);
