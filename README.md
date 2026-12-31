@@ -73,10 +73,10 @@ Version 2026.12.25.1248 (the public page, 2026.12.25.1629, runs the same engine 
 - Against the page before: sorting the shop file in Chromium (41 against 24 ms), summing it up in WebKitGTK (32 against 26 ms), the first visit (the page is 2.8 MB to download, was 1.6 MB: ready after 1.06 against 0.84 s on a 20 Mbit line), and storing a large file in the browser (done 1.5 s after opening, was about 1 s).
 - Against the best rival, one step at a time: Arrow filters 12 to 32 ms sooner and saves 10 to 26 ms sooner (220 ms on taxi in WebKitGTK); DuckDB or Arquero sum up the taxi file 9 to 65 ms sooner; DuckDB sorts 14 to 15 ms sooner on shop in Chromium and taxi in WebKitGTK.
 
-The page opens and saves LFCP format 3 and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again).
+The page opens and saves LFCP format 4, opens formats 3 and 4, and refuses format 2 files with a plain message (open them with lfc-pack 1.8.9, save again).
 
 ## Maturity and limitations
 
-Version 2026.12.25.1629 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and LFC-pack 2.0 for LFCP format 3 Open and Save). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
+Version 2026.12.31.0313 (tester version, Eastern; carries LFC-pack 1.4.1 for its own browser copies and Save writes LFCP format 4; format 3 files still open). The Workbench is a working import-and-explore app with no stable release yet. The spike demonstrates a narrow browser file-to-LFCP path and has significant storage, reader, recovery, and scale limits. LFCP architecture, schema, streaming contracts, and vendor update policy remain open; see [`docs/architecture/OPEN-DECISIONS.md`](docs/architecture/OPEN-DECISIONS.md).
 
 The LFC-pack correction remains an isolated proposal. Its issue draft and Phase 11 evidence package are preserved, and the Phase 14 audit says the draft is ready for submission while production integration remains NO-GO. The Codex-to-Claude handoff is on the `codex/lfc-pack-0419-empty-string-investigation-handoff` branch in [JS-modules](https://github.com/lfcfoundry/JS-modules/tree/codex/lfc-pack-0419-empty-string-investigation-handoff). No maintainer communication has been sent.

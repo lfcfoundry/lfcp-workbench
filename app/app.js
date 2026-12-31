@@ -35,8 +35,11 @@
     return (result) => { if (ended) return; ended = true; clearInterval(id); el.hidden = false; el.textContent = result + ' · ' + elapsed(); };
   }
   const FR = self.FieldReport ? FieldReport.start({ name: 'lfcp-workbench', version: ($('ver') && $('ver').textContent) || '' }) : null;   /* hidden speed report and error log: five quick taps in the top-left corner (no network) */
-  const call = (msg) => { if (F3Q && msg.type !== 'page' && msg.type !== 'list') { if (f3T) f3Later(1500); else if (f3W) { f3Hold(1); const p0 = call0(msg); p0.then(() => f3Hold(-1), () => f3Hold(-1)); return p0; } } return call0(msg); };
-  const call0 = (msg) => { if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve, reject) => { const id = 'j' + (++seq), t0 = performance.now(), finish = busyHold(msg), done = (r) => { finish(); if (r && r.type !== 'error') FR && FR.time(msg.type, performance.now() - t0); resolve(r); }; waiters.set(id, done); try { worker.postMessage(Object.assign({ id }, msg)); } catch (e) { waiters.delete(id); finish(); reject(e); } }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
+  let f4Held = false; const f4Quiet = () => { if (F4ON && F3 && !f4Held && !f3W) { f4Held = true; F3.postMessage({ type: 'hold', on: true }); } };   /* the format 4 helper goes on practicing for up to 2.5 s after it has started: the first step or file ends that */
+  const call = (msg) => { if (msg.type !== 'page' && msg.type !== 'list') f4Quiet(); if (F3Q && msg.type !== 'page' && msg.type !== 'list') { if (f3T) f3Later(1500); else if (f3W) { f3Hold(1); const p0 = call0(msg); p0.then(() => f3Hold(-1), () => f3Hold(-1)); return p0; } } return call0(msg); };
+  const ASKS = new Set(['page', 'list', 'export', 'exportLfcp', 'exportParquet', 'exportSummary', 'groupby', 'find', 'why', 'picture', 'rules', 'mem']); let anyGen = 0;   /* anyGen: goes up with every step that may change what the table holds or shows (all but these) */
+  let due = null;   /* the browser copy of the Save now being written: asked for before any later step, so it holds the same rows as the download */
+  const call0 = (msg) => { if (!ASKS.has(msg.type) && !(msg.type === 'edit' && msg.rows && !msg.cells)) { if (due) due(); anyGen++; } if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve, reject) => { const id = 'j' + (++seq), t0 = performance.now(), finish = busyHold(msg), done = (r) => { finish(); if (r && r.type !== 'error') FR && FR.time(msg.type, performance.now() - t0); resolve(r); }; waiters.set(id, done); try { worker.postMessage(Object.assign({ id }, msg)); } catch (e) { waiters.delete(id); finish(); reject(e); } }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -62,6 +65,7 @@
   worker.onmessage = (e) => {
     const m = e.data || {}; quiet = 0; if (m.type !== 'pong') { idle = 0; unstick(); } else if (idle <= 24) unstick();
     if (m.type === 'progress') { if (!active) return;   /* a table put back after a canceled file is read again: its counts are not news */ $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
+    if (m.type === 'askbig') { const gb = (m.bytes / 1073741824).toFixed(1); worker.postMessage({ type: 'bigok', id: m.id, ok: confirm(m.known ? 'This file unpacks to about ' + gb + ' GB, which may be more than this device can hold. Open it anyway?' : 'This .gz file has unpacked past ' + gb + ' GB and its full size is not known. Keep going?') }); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice' && m.bad) { status(m.text, true); refresh(); return; }
     if (m.type === 'notice' && m.renamed) { renNote = 'Repeated or blank headings were renamed so every column keeps its own values: ' + m.renamed.slice(0, 8).join(', ') + (m.renamed.length > 8 ? ', and ' + (m.renamed.length - 8) + ' more' : '') + '.'; return; }
@@ -318,7 +322,7 @@
       (rec.length ? '<div class="saved-warning"><p>These files are missing from the list. Recover checks whether each saved file is complete.</p><div class="saved-recovery">' + rec.map((o) => '<span>' + esc(readableName(o.name)) + ' · ' + esc(fmt(o.bytes)) + '</span><button data-rec="' + esc(o.name) + '">' + icon('open') + 'Recover</button><button class="delete" data-del="' + esc(o.name) + '">' + icon('remove') + 'Remove</button>').join('') + '</div></div>' : '') +
       (dec.length ? '<div class="saved-warning"><p>These tables are complete, but their decimal-point information was lost with the saved list. Import the original files again to use them.</p><ul>' + dec.map((o) => '<li>' + esc(readableName(o.name)) + '</li>').join('') + '</ul></div>' : '') + '<p id="space" class="saved-space"></p>';
     host.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', async () => { if (SAVERUN.size) await savesDone(); await openGrid(b.dataset.open, { showResult: true }); activateTab('workbench'); }));
-    host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'delete', name: b.dataset.del }); if (x.type === 'error') status('The table could not be deleted: ' + x.message, true); await refresh(true); }));
+    host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'delete', name: b.dataset.del }); if (x.type === 'error') status('The table could not be deleted: ' + x.message, true); else editForget(b.dataset.del); await refresh(true); }));
     host.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', async () => { const x = await call({ type: 'recover', name: b.dataset.rec }); status(x.type === 'error' ? x.message : 'Recovered ' + readableName(x.name) + ': ' + x.rows.toLocaleString() + ' rows. It is back in the list.', x.type === 'error'); await refresh(true); }));
     spaceLine(r.storage);
   }
@@ -335,7 +339,7 @@
   const SAVERUN = new Set();
   // Compare holds its place in this set before waiting; exclude that hold so new imports wait without making the export wait on itself.
   const saveHold = () => { const h = {}; h.p = new Promise((r) => { h.end = () => { SAVERUN.delete(h); r(); }; }); SAVERUN.add(h); h.end.hold = h; return h.end; };
-  const savesDone = async (skip = null) => { while ([...SAVERUN].some((h) => h !== skip) && !/nosavewait/.test(location.hash)) { status('Finishing the Save first…'); await Promise.all([...SAVERUN].filter((h) => h !== skip).map((h) => h.p)); } };
+  const savesDone = async (skip = null) => { while ([...SAVERUN].some((h) => h !== skip) && !/nosavewait/.test(location.hash)) { if (due) due(); status('Finishing the Save first…'); await Promise.all([...SAVERUN].filter((h) => h !== skip).map((h) => h.p)); } };
   let importWait = null;
   async function runImport(file, inline, opts) {
     if (SAVERUN.size) { $('go').disabled = true; $('cancel').hidden = false; let stop; const w = { stop: new Promise((r) => { stop = () => r(true); }) }; w.end = stop; const before = importWait; importWait = { end: () => { if (before) before.end(); stop(); } }; const mine = importWait;
@@ -343,15 +347,21 @@
       if (stopped) { $('cancel').hidden = true; $('go').disabled = !$('file').files.length; status('Canceled. Nothing was kept.'); return { type: 'canceled' }; } }
     const loadDone = busyHold({ type: 'import', immediate: true }), wasImporting = datasetImporting, stopTimer = datasetTimer('Loading dataset'); let loadOutcome = 'Dataset load stopped'; datasetImporting = true;
     try {
-    ecHide(); f3In++; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
-    const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
+    ecHide(); f3In++; anyGen++; last4 = null; if (f3Pre && F3 && file && file.size > 3e8) { f3End('a big file needs the memory'); f3Pre = false; }   /* as before: made again after the table is open */
+    f4Quiet(); const h0 = f3W && !!F3; if (h0) f3Hold(1);   /* the Save helper's practice waits while a file is read */
     $('go').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
     const id = 'j' + (++seq); active = id; renNote = '';
-    let res = null;
+    let res = null, f4In = null;
     if (await isLfcp1(file)) res = { type: 'error', message: 'This is an LFCP format 1 file saved by a Workbench from before Dec 23, 2026, which this page does not open as a file (its decimal columns lack their decimal places); tables kept in this browser still open from the list below.' };   // before, it was read as text and refused as binary data
     else if (await isLfcpTable(file)) {   // an LFCP format 3 file: the format 3 helper reads it into CSV text for the normal import (format 2 is refused there with one plain sentence)
       status('Reading the LFCP file…');
-      try { const x = await f3Call({ type: 'open', file }); encNote = (x.note ? x.note + ' ' : '') + 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 3 file.'; if (!x.rows) throw new Error('This LFCP file has no rows.'); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
+      try { const x = F4ON ? await openOld(file) : await f3Call({ type: 'open', file }); encNote = (x.note ? x.note + ' ' : '') + 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 3 file.'; if (!x.rows) throw new Error('This LFCP file has no rows.'); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
+      catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
+    }
+    else if (await isF4(file)) {   // an LFCP format 4 file: its helper reads it into CSV text for the normal import; changed cells and undo steps in it are put back once the table is open
+      status('Reading the LFCP file…');
+      try { if (!F4ON) throw new Error('This is an LFCP format 4 file, which only the new engine opens.'); const x = await f3Call({ type: 'open', file }); if (!x.rows) throw new Error('This LFCP file has no rows.'); f4In = x.over || x.hist ? { over: x.over || [], hist: x.hist } : null;
+        encNote = 'Read ' + x.rows.toLocaleString('en-US') + ' rows and ' + x.columns + ' columns from the LFCP format 4 file.' + (x.extra.length ? ' It also holds other parts (' + x.extra.join(', ') + '), which the Workbench does not show or keep.' : ''); file = new File(x.parts, String(file.name).replace(/(\.json)?\.lfcp?$/i, '') + '.csv', { type: 'text/csv' }); }
       catch (e) { res = { type: 'error', message: String(e && e.message || e) }; }
     }
     const once = (id) => new Promise((resolve) => { waiters.set(id, resolve); worker.postMessage(Object.assign({ type: 'import', id, file, delimiter: $('delim').value, widths: ($('fwbox') && !$('fwbox').hidden && $('fwidths').value) || '', inline: !!inline || /[?&]inline=1/.test(location.search) }, opts || {})); });    if (!res) { res = await once(id);
@@ -362,6 +372,7 @@
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { loadOutcome = 'Dataset loaded'; status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
     else { loadOutcome = res.type === 'canceled' ? 'Dataset load canceled' : 'Dataset load failed'; status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled'); }
+    if (res.type === 'done' && f4In) { try { if (G.preview || !/\S/.test(G.name || '') || liveDone) await liveDone; if (G.name !== res.dataset.name) await openGrid(res.dataset.name); await (await editor()).takeIn(f4In); } catch (e) { status('The table is open, but the changes and undo history in the file could not be put back: ' + (e && e.message || e), true); } }
     return res;
     } finally { stopTimer(loadOutcome); datasetImporting = wasImporting; loadDone(); }
   }
@@ -413,7 +424,7 @@
     const CW = colWidth(), nc = G.cols.length, c0 = Math.max(0, Math.floor(sc.scrollLeft / CW) - 1), c1 = Math.min(nc, Math.ceil((sc.scrollLeft + sc.clientWidth) / CW) + 1); G.c0 = c0; G.c1 = c1;
     $('gridspace').style.width = (nc * CW) + 'px';
     host.style.setProperty('--pad', (c0 * CW) + 'px'); const pad = '', cls = G.cols.map((c) => (c.type === 'integer' || c.type === 'number' ? 'gc num' : 'gc'));
-    let h = ''; for (const r of G.rows) { h += '<div class="gr">' + pad; for (let i = c0; i < c1; i++) h += '<div class="' + cls[i] + '">' + (G.mark ? G.mark(r[i], G.cols[i].name) : esc(r[i])) + '</div>'; h += '</div>'; } host.innerHTML = h;
+    let h = '', k = 0; for (const r of G.rows) { const ed = G.ed ? G.ed(G.numbers[k]) : null; k++; h += '<div class="gr">' + pad; for (let i = c0; i < c1; i++) h += '<div class="' + cls[i] + (ed && ed.has(i) ? ' ed' : '') + '">' + (G.mark ? G.mark(r[i], G.cols[i].name) : esc(r[i])) + '</div>'; h += '</div>'; } host.innerHTML = h; if (EDIT) EDIT.moved();
     return first;
   }
   // Wide tables (more than 24 columns): a page asks only for the columns in view and 8 more each side (an engine that ignores this sends them all); scrolling sideways past them reads the page again
@@ -422,12 +433,12 @@
   let winSeq = 0;   // the newest request wins: a slower, older reply (scrolling fast, or the worker busy) must not replace the rows for the place the person is now at
   async function loadWindow(pre) {
     const sc = $('gridscroll'), first = Math.max(0, topIndex() - 10), mine = ++winSeq;
-    if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length && colsHeld()) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; return; }
+    if (G.start >= 0 && Math.abs(first - G.start) < 10 && G.rows.length && colsHeld()) { const c0 = Math.max(0, Math.floor(sc.scrollLeft / colWidth()) - 1); if (c0 !== G.c0) renderRows(); $('gridhead').scrollLeft = sc.scrollLeft; if (EDIT) EDIT.moved(); return; }
     const offset = G.headerPreview >= 0 ? G.headerPreview + 1 : 0, sourceStart = first + offset;
     const cr = viewCols(), here = !offset && pre && pre.start === first && String(pre.cols || '') === String(cr || '') ? pre : null; const r = here || await call(Object.assign({ type: 'page', start: sourceStart, count: WINDOW }, cr ? { cols: cr } : {}));   /* pre: the first rows came with the answer of the filter or sort */ if (mine !== winSeq) return; if (!r || !Array.isArray(r.rows)) { if (r && r.message) status(r.message, true); return; }   /* an error reply (e.g. the table was replaced by a new import) keeps the rows shown */
     G.start = first; G.rows = r.rows; G.numbers = r.numbers; G.cr = cr; renderRows(); $('gridhead').scrollLeft = sc.scrollLeft;
   }
-  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); clearHeaderPreview(); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true);
+  function previewOpen(m) { const done = busyHold({ type: 'open', immediate: true }); clearHeaderPreview(); gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); if (EDIT) EDIT.opened();
     Object.assign(G, { preview: true, cols: m.columns, filters: NOF(), sort: null, count: m.total, total: m.total, start: -1, rows: [], numbers: [] });
     fillTools(); findReset(); lookReset(); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(m.name); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; $('gridscroll').scrollTop = 0; gridInfo(); status('Reading the file: the rows below are the first ones; the count grows until the file is read.'); return loadWindow().finally(done);
   }
@@ -436,7 +447,7 @@
     if (G.rows.length < WINDOW || scaled() !== was) { G.start = -1; loadWindow(); }
   }
   async function finishPreview(m) {   // the file is read: the same grid, now with all rows, sort and filter; the place in the list is kept
-    G.preview = false; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 }); $('lookgo').disabled = false; $('findq').disabled = false;
+    G.preview = false; G.name = m.name || ''; Object.assign(G, { cols: m.columns, count: m.total, total: m.total, start: -1 }); if (EDIT) EDIT.reset(); editOpened(); $('lookgo').disabled = false; $('findq').disabled = false;
     fillTools(); buildHead(); $('gridspace').style.height = spaceHeight() + 'px'; gridInfo(); status('Ready to use. Storing a copy in this browser…'); await loadWindow();
   }
   const DOT_FILTER = '\u0001dots', FIND_FILTER = '\u0001find';
@@ -481,7 +492,7 @@
     clearTimeout(G.timer); G.timer = 0; if (LQ) { lqAgain = true; return LQ; }
     LQ = (async () => { do { lqAgain = false; const t = performance.now(); await applyQuery(); lqMs = performance.now() - t; } while (lqAgain); })().finally(() => { LQ = null; }); return LQ;
   }
-  const settled = () => (G.timer ? liveQuery() : LQ);
+  const settled = () => (G.timer ? liveQuery() : restoring ? Promise.all([LQ, restoring]).then(() => EDIT && EDIT.idle()) : EDIT ? Promise.all([LQ, EDIT.idle()]) : LQ);   /* a change on its way to the engine lands before a Save or export */
   function halfTyped(text, type) {
     const m = /^(>=|<=|!=|>|<|=|!)(.*)$/.exec(String(text).trim()); if (!m) return false; const v = m[2].trim(); if (!v || (m[1] === '=' && /\|$/.test(v))) return true; if (!/[<>]/.test(m[1])) return false;
     return type === 'integer' || type === 'number' ? Number.isNaN(Number(v)) : type === 'date' ? !/^(\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}\/\d{4})/.test(v) : false;
@@ -549,10 +560,25 @@
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.'); loadOutcome = 'Dataset ready';
+    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); if (EDIT) EDIT.reset(r.name); G.name = r.name; dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.'); await editOpened(); loadOutcome = 'Dataset ready';
     return r;
     } finally { done(); if (stopTimer) stopTimer(loadOutcome); }
   }
+  /* Changing cells, undo and the second window: app/edit-ui.js, read on the first double-click, when a table with kept changes opens, or for the second window */
+  const pageHere = () => (document.readyState === 'loading' ? new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve());   /* the one-file page: this part's source comes after the app's */
+  let EDIT = null, editP = null;
+  const editor = () => (EDIT ? Promise.resolve(EDIT) : editP ||= pageHere().then(() => pageScript('edit-ui.js')).then(() => (EDIT = window.__EDIT({ G, $, call, status, esc, script: pageScript, head: buildHead, move: moveHere, info: gridInfo, load: loadWindow, top: topIndex,
+    keeperUrl: () => window.__EDITS_URL || '../vendor/lfcp4/f4-edits.js', title: () => $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, ''), added: () => ADDED.size, space: () => { $('gridspace').style.height = spaceHeight() + 'px'; }, after: () => { cmpAutoEpoch = -1; $('gres').textContent = ''; $('gsave').disabled = true; $('gmap').disabled = true; findReset(); lookReset(); if (dots) dots.close(true); if (pic) pic.refresh(); },   /* what was worked out from the old values goes */
+    where: (c) => { const g = c.closest('.gr'), i = g ? [...g.parentNode.children].indexOf(g) : -1, k = g ? [...g.children].indexOf(c) + G.c0 : -1; return i < 0 || k < 0 || !G.rows[i] ? null : { row: G.numbers[i], c: k, text: String(G.rows[i][k] ?? '') }; },
+    cell: (row, c) => { const i = Array.from(G.numbers).indexOf(row), g = $('gridrows').children[i]; return g && c >= G.c0 && c < G.c1 ? g.children[c - G.c0] : null; } }))).catch((e) => { editP = null; throw e; }));
+  const ADDED = new Set();   /* columns added since the table was opened */
+  let restoring = null;   /* kept changes on their way back in: a Save or export waits for them */
+  function editOpened() { const p = editRestore(), q = p.catch(() => {}).then(() => { if (restoring === q) restoring = null; }); restoring = q; return p; }
+  async function editRestore() { if (EDIT && EDIT.holds(G.name)) { for (const n of ADDED) if (!G.cols.some((c) => c.name === n)) ADDED.delete(n); } else ADDED.clear(); if (EDIT) return EDIT.opened(); const id = (/([0-9a-f]{8}-[0-9a-f-]{27})\.json\.lfc$/.exec(G.name) || [])[1]; if (!REB || !id || !navigator.storage || !navigator.storage.getDirectory) return;
+    try { await (await navigator.storage.getDirectory()).getFileHandle('f4-edits-' + id + '.log'); } catch { return; } return (await editor()).opened(); }   /* no kept changes: one look in browser storage, nothing is read */
+  const editForget = (name) => { if (EDIT) return EDIT.forget(name); const id = (/([0-9a-f]{8}-[0-9a-f-]{27})\.json\.lfc$/.exec(name) || [])[1]; if (id && navigator.storage && navigator.storage.getDirectory) navigator.storage.getDirectory().then((d) => d.removeEntry('f4-edits-' + id + '.log')).catch(() => {}); };   /* the table is deleted: its kept changes go too */
+  if (REB) { $('gridrows').addEventListener('dblclick', (e) => { const c = e.target.closest('.gc'); if (!c || c.querySelector('input')) return; if (G.headerPreview >= 0) return status('Apply or cancel the header row before changing cells.', true); const g = c.closest('.gr'), row = G.numbers[[...g.parentNode.children].indexOf(g)], k = [...g.children].indexOf(c) + G.c0; editor().then((E) => E.openAt(row, k), () => status('The part that changes cells could not be read.', true)); });
+    $('winopen').addEventListener('click', () => { if (EDIT) return EDIT.win.show(); editor().then((E) => E.win.show()); }); } else { $('winopen').hidden = true; $('edhint').hidden = true; }
   $('gridscroll').addEventListener('scroll', () => { alignGridHead(); if (!G.busy) { G.busy = true; requestAnimationFrame(async () => { G.busy = false; await loadWindow(); }); } });
   $('gridrows').addEventListener('mouseover', (e) => { const t = e.target; if (t.classList && t.classList.contains('gc') && !t.title) t.title = t.textContent; });   // the full text of a cut-off cell shows on hover (made then, not for every cell)
   window.addEventListener('resize', () => { if (typeof G !== 'undefined') alignGridHead(); if (typeof G !== 'undefined' && G.rows && G.rows.length) renderRows(); });
@@ -617,7 +643,7 @@
     $('dsrc').innerHTML = opts(); $('dfn').innerHTML = FUNCS.map((f) => '<option value="' + f + '">' + labels[f] + '</option>').join(''); $('gkey').innerHTML = opts(); $('gkey2').innerHTML = '<option value="">nothing</option>' + opts(); $('gcol').innerHTML = opts();
   };
   // A page script read on first use: a file beside the page, or in the one-file page its own text carried inside (allowed by its hash)
-  const pageScript = (name) => new Promise((res, rej) => { const s = document.createElement('script'), own = document.getElementById('ui-' + name); if (own) { s.textContent = own.textContent; document.head.appendChild(s); res(); } else { s.src = name; s.onload = res; s.onerror = rej; document.head.appendChild(s); } });
+  const pageScript = (name) => new Promise((res, rej) => { const s = document.createElement('script'), own = document.getElementById('ui-' + name.replace(/^.*\//, '')); if (own) { s.textContent = own.textContent; document.head.appendChild(s); res(); } else { s.src = name; s.onload = res; s.onerror = rej; document.head.appendChild(s); } });
   // What sets the filtered rows apart from all others (rebuild engine only: rb/why.js; the panel is app/why-ui.js, read on the first tap)
   const whyText = () => Object.keys(G.filters).filter((k) => G.filters[k]).map((k) => k === '\u0001dots' ? 'the dots you circled' : (k === '\u0001find') ? (G.filters[k].col == null ? 'any column' : G.filters[k].col) + ' has \u201c' + G.filters[k].q + '\u201d' : k + ' ' + G.filters[k].replace(/^([<>!]?=|[<>])\s*(?=.)/, '$1 ')).join(', ');
   function whyShow() { const on = REB && !G.preview && !!whyText() && G.count > 0 && G.count < G.total; $('whygo').hidden = !on; clearTimeout(G.whyT); if (on) G.whyT = setTimeout(() => call({ type: 'whyahead' }), 1500); $('whymsg').textContent = ''; if (G.whyFor !== whyText()) { $('why').hidden = true; $('why').innerHTML = ''; G.whyFor = ''; } }
@@ -645,7 +671,7 @@
   async function addColumn(src, fn, name) {
     const r = await call({ type: 'derive', source: src, fn, name });
     if (r.type === 'error') { status(r.message, true); return r; }
-    G.cols = r.columns; fillTools(); buildHead(); await applyQuery(); status('Added column ' + name + ' (' + r.ms + ' ms).'); return r;
+    ADDED.add(name); G.cols = r.columns; fillTools(); buildHead(); await applyQuery(); status('Added column ' + name + ' (' + r.ms + ' ms).'); return r;
   }
   async function summarize(key, fn, col, eq, key2) {
     const aggs = [{ fn: 'count' }]; if (fn) aggs.push(fn === 'rate' ? { fn, col, equals: eq } : { fn, col });
@@ -654,7 +680,9 @@
     $('gres').innerHTML = '<table><tr>' + r.headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>' + r.rows.slice(0, 200).map((x) => '<tr>' + x.map((v) => '<td>' + esc(v) + '</td>').join('') + '</tr>').join('') + '</table>';
     $('gmsg').textContent = r.groups.toLocaleString() + ' groups from ' + r.rowsUsed.toLocaleString() + ' rows in ' + r.ms + ' ms'; G.lastGroup = r; $('gsave').disabled = false; $('gmap').disabled = false; return r;
   }
-  // Format 3 helper (app/f3.js, lfc-pack 2.0): started at the first Save and kept for the next one.
+  // Save helper: format 4 (app/f4.js) with the rebuilt engine, else format 3 (app/f3.js, lfc-pack 2.0). Started early and kept. Format 3 files are opened by a helper of their own that ends after the file. #nof4 = format 3 as before
+  const F4ON = REB && !/nof4/.test(location.hash);
+  const openOld = (file) => new Promise((res, rej) => { const w = new Worker(window.__F3_URL || 'f3.js'), t = setTimeout(() => end(rej, new Error('The format 3 helper stopped answering.')), 3 * f3Limit(file)), end = (f, x) => { clearTimeout(t); w.terminate(); f(x); }; w.onmessage = (e) => (e.data.ok ? end(res, e.data) : end(rej, new Error(e.data.message))); w.onerror = (e) => end(rej, new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); w.postMessage({ type: 'open', id: 1, file }); });
   let F3 = null, f3seq = 0; const f3wait = new Map();
   /* Dec 24: the Save helper practices once. Chromium: 1.2 s after the page starts, before a file is picked, so the practice is out of the way of the first steps (started 0.5 s after a file opened, it made a first sort or summary
      tapped about 1 s after opening take 0.05 to 0.14 s longer). A file picked before that: 1.5 s after the table opened or after the last step (at most 4 s after opening). #f3late = never before a file is open */
@@ -665,34 +693,59 @@
   const f3Later = (ms, first) => { if (first) f3At = performance.now(); else if (!f3T || performance.now() - f3At > 2500) return; clearTimeout(f3T); f3T = setTimeout(() => { f3T = 0; try { f3W = F3Q && !/nof3hold/.test(location.hash); f3Once({ type: 'warm', noread: /nof3read/.test(location.hash) }).catch(() => {}).then(() => { f3W = false; }); } catch {} }, ms); };
   /* while the practice run goes on (f3W), a step stops it, and it goes on 0.15 s after the answer */
   let f3W = false, f3H = 0, f3G = 0; const f3Hold = (d) => { f3H += d; clearTimeout(f3G); if (!F3) return; if (d > 0) { if (f3H === 1) F3.postMessage({ type: 'hold', on: true }); } else if (!f3H) f3G = setTimeout(() => { if (F3) F3.postMessage({ type: 'hold', on: false }); }, 150); };
-  function f3() { if (F3) return F3; F3 = new Worker(window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
+  function f3() { if (F3) return F3; F3 = new Worker(F4ON ? window.__F4_URL || 'f4.js' : window.__F3_URL || 'f3.js'); F3.onmessage = (e) => { const d = e.data || {}, p = f3wait.get(d.id); if (p) { f3wait.delete(d.id); d.ok ? p.res(d) : p.rej(new Error(d.message)); } }; F3.onerror = (e) => { for (const p of f3wait.values()) p.rej(new Error('The format 3 helper stopped' + (e && e.message ? ': ' + e.message : '.'))); f3wait.clear(); F3 = null; }; return F3; }
   /* A helper that never answers must not leave a Save or an open waiting: past the time limit (or after an error) it is ended, and a fresh one tries once more on its own, with no helpers of its own. If that fails too, the caller shows the message. */
   /* WebKit compiles the format 3 helper slowly (over 1.5 s), so there it starts 50 ms after a table opens, not 1.5 s: the first filtered Save on the shop table took 1.3 s before, 0.7 s with this and with app/f3.js reading that first small Save on its own thread. Starting it when the page opens made the shop file open 0.8 s later. #nof3soon = as before */
   const f3Soon = /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent) && !/nof3soon/.test(location.hash);
   /* in the one-file page the helper's source comes last: a first visit may ask for it before it has arrived */
-  function f3Once(msg, ms) { if (document.readyState === 'loading') return new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true })).then(() => f3Once(msg, ms)); return new Promise((res, rej) => { const id = ++f3seq; let t = 0; const end = (f) => (x) => { clearTimeout(t); f(x); }; f3wait.set(id, { res: end(res), rej: end(rej) }); f3().postMessage(Object.assign({ id }, msg));
+  function f3Once(msg, ms, give) { if (document.readyState === 'loading') return new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true })).then(() => f3Once(msg, ms, give)); return new Promise((res, rej) => { const id = ++f3seq; let t = 0; const end = (f) => (x) => { clearTimeout(t); f(x); }; f3wait.set(id, { res: end(res), rej: end(rej) }); f3().postMessage(Object.assign({ id }, msg), give || []);
     if (ms) t = setTimeout(() => { f3wait.delete(id); f3End('it stopped answering'); rej(new Error('its helper stopped answering. Please tap Save again.')); }, ms); }); }
   function f3End(why) { if (!F3) return; F3.terminate(); F3 = null; const l = [...f3wait.values()]; f3wait.clear(); for (const p of l) p.rej(new Error('The format 3 helper was ended: ' + why)); }
   const f3Limit = (b) => window.__f3limit || 20000 + (b && b.size || 0) / 1048576 * 2000;   // 20 s and 2 s more for each MB: about ten times what the taxi table takes
   async function f3Call(msg) { f3Busy++; try { return await f3Call0(msg); } finally { f3Busy--; } }
-  async function f3Call0(msg) { const lim = f3Limit(msg.blob || msg.file); try { return await f3Once(msg, lim); } catch (e) { if (/not an LFCP|old LFCP format 2|holds no table/.test(e.message)) throw e; console.warn('Format 3 helper: ' + e.message + '; trying once more on one thread'); f3End(e.message); return f3Once(Object.assign({ alone: true }, msg), lim * 3); } }
+  async function f3Call0(msg) { const lim = f3Limit(msg.blob || msg.file); try { return await f3Once(msg, lim); } catch (e) { if (/not an LFCP|old LFCP format 2|holds no table|Nothing was opened|cannot read yet|no rows/.test(e.message)) throw e; console.warn('Format 3 helper: ' + e.message + '; trying once more on one thread'); f3End(e.message); return f3Once(Object.assign({ alone: true }, msg), lim * 3); } }
+  async function isF4(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 70 && h[1] === 52 && h[2] === 68 && h[3] === 49; }   // "F4D1"
   async function isLfcp1(f) { if (!f || f.size < 16) return false; const t = new Uint8Array(await f.slice(f.size - 4).arrayBuffer()); return t[0] === 0x4c && t[1] === 0x46 && t[2] === 0x43 && t[3] === 0x31 && !(await isLfcpTable(f)); }   // "LFC1" at the end and no "LFCP" at the start: format 1 (format 2 and 3 files end with LFC1 too)
   async function isLfcpTable(f) { if (!f || f.size < 16) return false; const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x4c && h[1] === 0x46 && h[2] === 0x43 && h[3] === 0x50; }   // "LFCP": format 2 and 3 tables; format 1 files start with their header length
   async function toFormat3(r) { if (REB) worker.postMessage({ type: 'outside', on: true }); try { const d = await f3Call({ type: 'save', blob: r.blob, cols: r.cols3 || null, app: { producer: 'LFCFoundry Workbench', columns: r.cols3 || null } }); r.f3split = d.split; return d.bytes; } finally { if (REB) worker.postMessage({ type: 'outside', on: false }); } }
+  async function toFormat4(csv, hist, r, k4) {
+    worker.postMessage({ type: 'outside', on: true });
+    try { let d = null; const m = { type: 'save', hist, level: 1, small: SMALL4 };
+      if (SMALL4 && !/f4five/.test(location.hash) && csv.cols && csv.rows * csv.cols.names.length < 1e7) m.small = { ...SMALL4, level: 4, bigLevel: 4 };   /* a table that saves in half a second: a lighter squeeze, still the size of format 3 */
+      if (csv.cols) { const C = csv.cols, b = C.blocks; csv.cols = null; try { f3Busy++; d = await f3Once(Object.assign({ cols: C }, m), f3Limit({ size: csv.rows * C.names.length * 6 }), b.flatMap((x) => x.cols.flatMap((y) => [y.a, y.off, y.bytes].filter(Boolean).map((z) => z.buffer)))); if (!d.blob) d = null; } catch (e) { console.warn('Format 4 from columns: ' + e.message + '; writing it from CSV text'); f3End(e.message); } finally { f3Busy--; }
+        if (!d) { if (k4 !== viewSig() + '|' + anyGen + '|' + (hist ? 'h' : '')) throw new Error('the table was changed while the file was being written. Please save it again.'); csv = await call({ type: 'export', delim: ',', bom: false }); if (csv.type === 'error') throw new Error(csv.message); } }   /* the columns were handed over: the slower way starts from the table again */
+      d = d || await f3Call(Object.assign({ blob: csv.blob || csv.file }, m)); r.f3split = d.ms; r.f4blob = d.blob; r.f4way = d.way; return d.blob; } finally { worker.postMessage({ type: 'outside', on: false }); } }
+  const SMALL4 = /f4quick/.test(location.hash) ? null : { noRecipes: true, level: 5, bigLevel: 5, probe: 3, quickLook: 3 };   /* reordered rows and value lists at a light squeeze: as small as format 3 on the shop and taxi tables. The slow search for columns worked out from others (0.5 to 3 s more) gained nothing there */
   async function saveLfcp(download, options = {}) { clearTimeout(preT); saveBusy++; const end = saveHold(); try { return await saveLfcpRun(download, end, options); } finally { end(); saveBusy--; } }   // no Save made ahead starts while a Save runs (two packs at once in the worker break each other)
+  let last4 = null;   /* the last format 4 file written and the rows it holds */
+  const give = (b, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b instanceof Blob ? b : new Blob([b])); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  const plainName = () => fileStem(G.name) + '-view.lfcp';
+  const savedLine = (r, bytes, download, hist, name) => { status('Saved ' + name + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format ' + (F4ON ? 4 : 3) + (hist ? ' with its undo history' : '') : '') + (r.notKept ? '. It is not kept in this browser: ' + r.notKept : ' (also kept in this browser).'), !!r.notKept); const k = KEPT.get(r.stored || r.name); if (r.notKept) { if ($('keep')) $('keep').hidden = true; } else if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r; };
   async function saveLfcpRun(download, answered, options = {}) {
     askKeep(); const w = settled(); if (w) await w; status('Saving LFCP…'); if (preBusy) await (preBusy.g === viewSig() ? preBusy.p : preBusy.w);   // a Save made ahead is under way: for these rows it is used rather than packing them twice; for older rows its worker part ends first (two packs at once in the worker break each other)
     const ready = download && pre && pre.g === viewSig() ? pre : null;
-    const r = await call(Object.assign({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }, options)); answered(); if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
+    let hist = null; const whole = G.count === G.total && !G.sort;   /* undo steps count rows of the whole table in its own order */
+    if (download && F4ON && EDIT && whole) { hist = await EDIT.history(); if (hist) { const a = await EDIT.ask(); if (!a) { status('Save canceled. Nothing was downloaded.'); return { type: 'canceled' }; } if (a !== 'keep') hist = null; } }
+    if (due) due(); const ask = () => call(Object.assign({ type: 'exportLfcp', reuse: ready ? ready.dryId : null }, options)), first4 = download && F4ON && !/copyfirst/.test(location.hash), k4 = viewSig() + '|' + anyGen + '|' + (hist ? 'h' : ''), same = download && F4ON && last4 && last4.k === k4 ? last4 : (last4 = null); let pr = first4 ? null : ask(); const csvP = download && F4ON && !same ? call({ type: 'export', delim: ',', bom: false, cols: !/f4csv/.test(location.hash) }) : null;   /* the same rows saved again: the same file */   /* both asked for at once: the same view */
+    if (first4) {   /* format 4 does not need the copy kept in this browser: the download is written first, the copy right after it. A step tapped in between waits its turn behind the copy */
+      const name4 = plainName(), go = due = () => { if (due === go) due = null; if (!pr) { pr = ask(); Promise.all([csvP, pr]).then(answered, answered); } return pr; }, x = {}; let b3 = null, err = null;
+      try { status('Writing the LFCP format 4 file\u2026'); const t3 = performance.now(), csv = csvP && await csvP; x.tw = [0, Math.round(performance.now() - t3)]; if (csv && csv.type === 'error') throw new Error(csv.message);
+        if (same) { b3 = same.b; x.f4blob = b3; x.f4way = 'again'; } else { b3 = await toFormat4(csv, hist, x, k4); if (b3.size < 1e8 && k4 === viewSig() + '|' + anyGen + '|' + (hist ? 'h' : '')) last4 = { k: k4, b: b3 }; }
+        x.f3ms = Math.round(performance.now() - t3); x.f3bytes = b3.size; give(b3, name4); x.given = performance.now(); status('Downloaded. Keeping a copy in this browser\u2026'); } catch (e) { err = e; }
+      const r = await go(); Object.assign(r, x);
+      if (r.type === 'error') { status(err ? r.message : 'The file was downloaded, but no copy could be kept in this browser: ' + r.message, true); return r; }
+      if (err) { status('Saved in this browser, but the format 4 file could not be written: ' + (err.message || err), true); return Object.assign(r, { type: 'error', message: String(err.message || err) }); }
+      return savedLine(r, x.f3bytes, true, hist, name4); }
+    const t4 = performance.now(), r = await pr, t5 = performance.now(), csv = csvP && await csvP; answered(); r.tw = [Math.round(t5 - t4), Math.round(performance.now() - t5)]; if (ready && r.reused) r.pre = ready.b3;   // the worker says whether it still holds that same Save; if not, the file is made from this Save's own bytes
     if (r.type === 'error') { status(r.message, true); return r; }
     let out = r.blob, bytes = r.bytes, f3ms = 0, savedName = fileStem(r.name) + (download ? '-view.lfcp' : '.lfcp');
     if (download) {   // the download is LFCP format 3 (lfc-pack 2.0); the copy kept in this browser stays in the format the Workbench browses (format 1)
-      status('Writing the LFCP format 3 file…'); const t3 = performance.now();
-      try { const b3 = r.pre ? r.pre : await toFormat3(r); out = new Blob([b3]); bytes = b3.byteLength; f3ms = Math.round(performance.now() - t3); r.f3ms = f3ms; r.f3bytes = bytes; }
-      catch (e) { status('Saved in this browser, but the format 3 file could not be written: ' + (e && e.message || e), true); return Object.assign(r, { type: 'error', message: String(e && e.message || e) }); }
-      const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = savedName; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      status('Writing the LFCP format ' + (F4ON ? 4 : 3) + ' file…'); const t3 = performance.now();
+      try { let b3; if (F4ON) { if (csv && csv.type === 'error') throw new Error(csv.message); if (same) { b3 = same.b; r.f4blob = b3; r.f4way = 'again'; } else { b3 = await toFormat4(csv, hist, r); if (b3.size < 1e8 && k4 === viewSig() + '|' + anyGen + '|' + (hist ? 'h' : '')) last4 = { k: k4, b: b3 }; } } else b3 = r.pre ? r.pre : await toFormat3(r); out = new Blob([b3]); bytes = out.size; f3ms = Math.round(performance.now() - t3); r.f3ms = f3ms; r.f3bytes = bytes; }
+      catch (e) { status('Saved in this browser, but the format ' + (F4ON ? 4 : 3) + ' file could not be written: ' + (e && e.message || e), true); return Object.assign(r, { type: 'error', message: String(e && e.message || e) }); }
+      give(out, savedName);
     }
-    status('Saved ' + savedName + ': ' + r.rows.toLocaleString() + ' rows, ' + (bytes / 1048576).toFixed(2) + ' MB' + (download ? ' in LFCP format 3' : '') + (r.notKept ? '. It is not kept in this browser: ' + r.notKept : ' (also kept in this browser).'), !!r.notKept); const k = KEPT.get(r.stored || r.name); if (r.notKept) { if ($('keep')) $('keep').hidden = true; } else if (k) keepShow(k); else if ($('keep')) { $('keep').hidden = false; $('keep').className = ''; $('keep').textContent = 'Storing a copy in this browser…'; } return r;
+    return savedLine(r, bytes, download, hist, savedName);
   }
   $('dgo').addEventListener('click', () => addColumn($('dsrc').value, $('dfn').value, $('dname').value || $('dfn').value));
   $('ggo').addEventListener('click', () => summarize($('gkey').value, $('gfn').value, $('gcol').value, $('geq').value, $('gkey2').value));
@@ -748,7 +801,7 @@
     try { const w = settled(); if (w) await w; if (!window.__PAGE) await pageScript('pagekit.js'); window.__PAGE.open({ call, name: fileStem($('gridtitle').textContent), count: G.count, total: G.total }); }
     catch (e) { status('The web page export could not be opened: ' + (e.message || e), true); } finally { end(); }
   });
-  window.__wb = { get dots() { return dots; }, lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
+  window.__wb = { get dots() { return dots; }, editor, runImport, lookRun, whyRun, saveSummary, addColumn, summarize, saveLfcp, call, applyQuery, openGrid, G };
   $('closegrid').addEventListener('click', () => { const show = $('gridwrap').hidden; $('gridwrap').hidden = !show; $('closegrid').textContent = show ? 'Hide rows' : 'Show rows'; $('closegrid').setAttribute('aria-expanded', String(show)); });
 
   // Self-test: messy generated CSV, imported in the worker, read back, compared row by row.
@@ -804,6 +857,15 @@
             const D = dots.D, x = (v) => (v - D.da[0]) / (D.da[1] - D.da[0]), y = (v) => (v - D.db[0]) / (D.db[1] - D.db[0]), n0 = $('dtsay').textContent; let want = 0; for (let i = 0; i < 1500; i++) if (i % 9 >= 4) want++;
             await dots.keep([x(-1), y(4), x(1499.5), y(4), x(1499.5), y(20), x(-1), y(20)]); const got = G.count; await dots.close(); why = n0.split('.')[0] + ', circled ' + got + ' of ' + want + ', then all ' + G.count + ' rows again'; ok = /^6,000 rows/.test(n0) && got === want && G.count === 6000; } catch (e) { why = String(e && e.message || e); }
           add('every row is a dot, and circled dots are the rows in the table', ok, why); }
+        if (F4ON && many.type === 'done') {   // LFCP format 4: two cells are changed, the table is written, opened again and read back cell for cell; the same file with one wrong byte must not open
+          let ok = false, bad = false, why = '', whyb = ''; try {
+            await openGrid(many.dataset.name); const e = await call({ type: 'edit', cells: [[3, 'name', 'new, "here"'], [6000, 'score', '7.25']] }); if (e.type === 'error') throw new Error(e.message); await applyQuery();
+            const csv = await call({ type: 'export', delim: ',', bom: false, cols: true }); if (csv.type === 'error') throw new Error(csv.message); const x = {}, b4 = await toFormat4(csv, null, x);
+            const want = plain.slice(); want[2] = '2,"new, ""here""",2.25\r\n'; want[5999] = '5999,row 5999,7.25\r\n';
+            const o = await runImport(new File([b4], 'selftest-four.json.lfc')); ok = await sameCells(o, 'id,name,score\r\n' + want.join('')) && o.dataset.rows === 6000; why = o.type === 'done' ? o.dataset.rows + ' rows, ' + b4.size.toLocaleString() + ' bytes' : o.message;
+            const u = new Uint8Array(await b4.arrayBuffer()); u[u.length >> 1] ^= 1; const d2 = await runImport(new File([u], 'selftest-harmed.json.lfc')); bad = d2.type === 'error'; whyb = bad ? d2.message : 'it opened';
+          } catch (e) { why = why || String(e && e.message || e); whyb = whyb || why; }
+          add('changed cells saved in an LFCP format 4 file are read back cell for cell', ok, why); add('a harmed format 4 file is refused', bad, whyb); }
         {   // every cell quoted, a quoted line break and an empty quoted cell in each row (like real exports): pieces start at a real row start (no re-parse) and the cells read back the same
           const qr = []; for (let i = 0; i < 3000; i++) qr.push('"' + i + '","row ' + i + '","' + (i % 5 ? i + '.50' : '') + '","' + (i % 4 ? '' : 'two\nlines ' + i) + '"\n');
           const qf = new File(['"id","name","score","note"\n', ...qr], 'quoted.csv', { type: 'text/csv' }), qm = await runImport(qf, false, { segBytes: 2048 });
@@ -930,7 +992,7 @@
       add('types: id integer, score number, when date', d.columns[0].type === 'integer' && d.columns[2].type === 'number' && d.columns[3].type === 'date', d.columns.map((c) => c.type).join(','));
       const v = REB ? null : await call({ type: 'verify', name: d.name, expectJson: expJson0 });
       if (v) add('every value read back identical to the source', v.json === true, v.message || (v.diff ? `first difference at row ${v.diff.row}: got ${JSON.stringify(v.diff.got)} want ${JSON.stringify(v.diff.want)}` : `${v.rows} rows read`));
-      if (REB) { const kept = (await call({ type: 'list' })).datasets.find((x) => !before.has(x.name) && /^selftest-(?!again)/.test(x.name)); if (kept) d.name = kept.name; }   // from the list, as a person opens it
+      if (REB) { const kept = (await call({ type: 'list' })).datasets.find((x) => !before.has(x.name) && /^selftest-(?!again|four|harmed)/.test(x.name)); if (kept) d.name = kept.name; }   // from the list, as a person opens it
       const o = await openGrid(d.name);
       add('grid opens with all rows', o && o.total === expected.length, o && String(o.total));
       add('browsing decodes only the pages shown (no full decode yet)', G.lastQuery && G.lastQuery.decodedAll === false, G.rows.length + ' rows shown');
@@ -1062,7 +1124,7 @@
   }
 
   function report() {
-    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.28.1402 (Detroit local build time; LFC-pack 1.4.1; 2.0.0 for format 3)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
+    const L = ['LFCP Workbench results', 'Workbench version: 2026.12.31.0313 (Detroit local build time; LFC-pack 1.4.1; Save writes LFCP format 4)', 'Browser: ' + navigator.userAgent, 'Secure context: ' + window.isSecureContext + ', OPFS: ' + !!(navigator.storage && navigator.storage.getDirectory) + (last && last.dataset ? ', stored in: ' + last.dataset.storage : ''), 'Time: ' + new Date().toISOString()];
     if (last && last.selfTest) { L.push('', 'Self-test: ' + (last.selfTest.ok ? 'PASS' : 'FAIL') + ' (' + last.selfTest.ms + ' ms)'); last.selfTest.checks.forEach((c) => L.push((c.ok ? '  ok   ' : '  FAIL ') + c.name + (c.detail ? ' - ' + c.detail : ''))); }
     if (last && last.big) L.push('Big file: ' + last.big.mb + ' MB target, ' + last.big.rows + ' rows, ' + last.big.bytes + ' bytes' + (last.big.onDisk ? ', generated on disk (OPFS)' : ', generated in memory') + ', phase ms ' + JSON.stringify(last.big.T));
     if (last && last.dataset) { const d = last.dataset; L.push('', `Import: ${d.source}, ${d.rows} rows, ${d.columns.length} columns, ${d.bytes} bytes stored, ${d.ms} ms`, 'Timing ms: ' + JSON.stringify(d.timing), 'Check: ' + d.validation.level, 'Columns: ' + d.columns.map((c) => c.name + ':' + c.type + (c.nullable ? '?' : '')).join(', ')); }
