@@ -6,7 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 31
 
-- **2026.12.31.0252**: Save writes LFCP format 4. Cells can be changed and undone, and a second window shows the same table. A very large .zip or .gz now asks before it is unpacked, and a damaged Parquet file gives a plain message.
+- **2026.12.31.0313**: Save writes LFCP format 4. Cells can be changed and undone, and a second window shows the same table. A very large .zip or .gz now asks before it is unpacked, and a damaged Parquet file gives a plain message.
 - **2026.12.31.0213**: A damaged Parquet file is now turned down without the whole file being read first.
 - **2026.12.31.0102**: Cancel now stops quickly while a zipped file is still unpacking, and error messages give the right line number when a quoted cell holds old-style line breaks.
 
