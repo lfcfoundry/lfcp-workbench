@@ -6,6 +6,7 @@ What changed in LFCP Workbench, in plain words, newest first. The long version (
 
 ## December 31
 
+- **2026.12.31.0213**: A damaged Parquet file is now turned down without the whole file being read first.
 - **2026.12.31.0102**: Cancel now stops quickly while a zipped file is still unpacking, and error messages give the right line number when a quoted cell holds old-style line breaks.
 
 ## December 28

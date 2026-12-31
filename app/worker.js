@@ -2473,7 +2473,7 @@ async function parseNdjson(file, stopFn, onBytes, onProgress, t) {
 async function tellRenamed(m) {
   try {
     await loadCore(); let raw;
-    if (m.parquet) { pqInit(); if (arrowPlans.get(m.file)) raw = arrowPlans.get(m.file).cols.map((c) => c.name); else { let t = new Uint8Array(await m.file.slice(-1048576).arrayBuffer()); const fl = new DataView(t.buffer, t.length - 8, 4).getUint32(0, true); if (fl + 8 > t.length) t = new Uint8Array(await m.file.slice(-fl - 8).arrayBuffer()); raw = PQ.readFooter(t).cols.map((c) => c.name); } }
+    if (m.parquet) { pqInit(); if (arrowPlans.get(m.file)) raw = arrowPlans.get(m.file).cols.map((c) => c.name); else { let t = new Uint8Array(await m.file.slice(-1048576).arrayBuffer()); const fl = new DataView(t.buffer, t.length - 8, 4).getUint32(0, true); if (fl + 8 > m.file.size) return; if (fl + 8 > t.length) t = new Uint8Array(await m.file.slice(-fl - 8).arrayBuffer()); raw = PQ.readFooter(t).cols.map((c) => c.name); } }
     else { const head = new TextDecoder().decode(new Uint8Array(await m.file.slice(0, 65536).arrayBuffer())).replace(/^\uFEFF/, ''); const d = m.delimiter && m.delimiter !== 'auto' ? m.delimiter : core.detectDelimiter(head); try { new core.DelimitedParser(d, (f) => { raw = Array.from(f); throw 0; }).feed(head, true); } catch { /* the first record is all that is wanted */ } }
     if (!raw || new Set(raw.map((x, i) => String(x).trim() || 'column_' + i)).size === raw.length) return;
     const names = core.cleanHeaders(raw), renamed = names.filter((n, i) => n !== (String(raw[i]).trim() || 'column_' + (i + 1)));
