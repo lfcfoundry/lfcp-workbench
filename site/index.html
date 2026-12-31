@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-t9L+jpTv286BJqA0rNtR9PeAmnmYG5kW8U0xagWAh9E=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'sha256-4FU9T2f/h8+2KrJ8WwEtJo18li3ACxikM+OXFKUS0RU=' 'sha256-1aipPtfGz5Sei/8SyYD4KSUeJ2hKJ/XM1h6WNlWGtyw=' 'wasm-unsafe-eval'; style-src 'sha256-GFqitRXLUEmN2h0QkfH4lQSR1wK88VfbrRip0KfYdVU='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YhWACeXYCuxP097q33PHVFt+aoGKp97xPnGAKEOMHfU=' 'sha256-IAOR29apQ4WlR0SME7EAsH3TjLpXGXSIg0SHAjxOFAs=' 'sha256-5rwFCCLq6v+yj2hhW6pfFVXrYyiLzVNCzY/qg2qRi8w=' 'sha256-rNCoTwiynmVV7BEyo1gctvVHQcJTmr0aVqShuHuTzqw=' 'sha256-OwQgYYYwQrxNh0KcOsKWMe9sQzagPoiFayLCEDoAc8g=' 'sha256-G7HR3GhJMV2UGDsPM2HHxXzcznq2u8dgqnyD2yZD2Ec=' 'sha256-j/KCA/3P5q1XzchbuyKI2Ip8PffKxmKR9RhCbINqKHc=' 'sha256-1aipPtfGz5Sei/8SyYD4KSUeJ2hKJ/XM1h6WNlWGtyw=' 'wasm-unsafe-eval'; style-src 'sha256-GFqitRXLUEmN2h0QkfH4lQSR1wK88VfbrRip0KfYdVU='; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>LFCP Workbench</title>
 <style>:root{--bg:#dfe8ec;--surface:#fff;--soft:#eef3f4;--fg:#14282f;--mut:#40555c;--line:#cfdadd;--acc:#12363f;--bad:#b3372f;--shadow:0 1px 2px #0002,0 10px 34px #0f2a3a26}
@@ -257,7 +257,7 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--acc)
 
 </head>
 <body>
-  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.31.0252</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
+  <header><h1>LFCP Workbench <small id="ver" title="Build timestamp in Detroit local time">2026.12.31.0252</small></h1><p>Import a data file into a local LFCP dataset. Nothing leaves this browser.</p><details id="fmts"><summary>Supported formats</summary><p>LFCP format 4 and 3 tables (.lfcp), CSV, TSV, Excel (.xlsx, .xlsm, .xlsb and .xls), OpenDocument (.ods), SQLite, dBase (.dbf), Stata (.dta), Arrow/Feather, XML, GeoJSON, JSON, NDJSON (plain, .gz or .zip) and Parquet.</p><p>LFCP-geo (.lfcg) stores GAtlas map geometry; Workbench does not import it as a row table.</p></details></header>
 <main>
   <nav class="app-tabs" role="tablist" aria-label="Workbench sections">
     <button id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" tabindex="0">Workbench</button>
@@ -7852,9 +7852,17 @@ self.RbUnpack = (() => {
     if (/gznative/.test(self.location.hash)) return { name, size: null, stream: file.stream().pipeThrough(new DecompressionStream('gzip')) };
     return { name, size: null, stream: ZO().gunzipStream(file, { maxSize: Number.MAX_SAFE_INTEGER }) };
   }
-  async function open(file, want, pmodP) {
-    if (/\.zip$/i.test(file.name || '')) return zipPick(file, want, pmodP);
-    return gzOpen(file);
+  // A packed file may unpack to far more than the device can hold: past LIMIT the page asks before going on (a .zip states its size up front; a .gz does not, so it pauses there). #unpacklimit=N sets it for tests.
+  const LIMIT = +(/unpacklimit=(\d+)/.exec(self.location.hash) || [])[1] || 2 * 1024 ** 3;
+  const allowed = new WeakSet(), stop = () => Object.assign(new Error('Canceled.'), { canceledBig: true });
+  const gate = async (file, ask, bytes, known) => { if (!ask || allowed.has(file)) return; if (!(await ask(bytes, known))) throw stop(); allowed.add(file); };
+  function held(stream, file, ask) {
+    const rd = stream.getReader(); let n = 0;
+    return new ReadableStream({ async pull(ctl) { const { done, value } = await rd.read(); if (done) return ctl.close(); n += value.length; if (n > LIMIT) { try { await gate(file, ask, n, false); } catch (e) { rd.cancel().catch(() => {}); throw e; } } ctl.enqueue(value); }, cancel: (why) => rd.cancel(why) });
+  }
+  async function open(file, want, pmodP, ask) {
+    if (/\.zip$/i.test(file.name || '')) { const src = await zipPick(file, want, pmodP); if (src && src.size > LIMIT) await gate(file, ask, src.size, true); return src; }
+    const src = await gzOpen(file); src.stream = held(src.stream, file, ask); return src;
   }
   /* Dec 23 (lead 10): where rows end, by the reader's own quote rules (rb/rbparse.c): a quote opens a quoted cell only as the first character of a cell, "" inside one is an escaped quote, any other quote is
      plain text (12" pizza). State at a byte: 0 = outside quotes, 1 = inside, 2 = outside and a cell starts here, 3 = inside and the byte before was a quote (it closes the cell unless this byte is one too).
@@ -7941,7 +7949,7 @@ const isParquet = async (f) => { if (!f || f.size < 12) return false; const h = 
         case 8: { var n = vi(), s = new TextDecoder().decode(b.subarray(p, p + n)); p += n; return s; }
         case 9: case 10: { var h = b[p++], n2 = h >> 4, et = h & 15, a = [], i; if (n2 === 15) n2 = vi(); for (i = 0; i < n2; i++) a.push(et === 1 ? b[p++] === 1 : val(et)); return a; }
         case 12: return st();
-      } throw new Error('thrift type ' + ty);
+      } throw new Error('This Parquet file is damaged, so it cannot be read.');
     }
     function st() { var o = {}, id = 0, h, d, ty; for (;;) { h = b[p++]; if (h === 0) return o; d = h >> 4; ty = h & 15; id = d ? id + d : zz(); o[id] = ty === 1 ? true : ty === 2 ? false : val(ty); } }
     var v = st(); return { v: v, p: p };
@@ -13543,7 +13551,7 @@ self.addEventListener('message', (e) => { if (e.data && e.data.type === 'rbHost'
    Dec 24: the message alone was not enough. A helper's read of its file part still did not come back until the page asked the browser for something itself (about 1 import in 100 with three browsers
    side by side). A page timer, or a small read or request made by this worker, did not free it; one made by the page did. #nonudge = off */
 if (/AppleWebKit\//.test((self.navigator || {}).userAgent || '') && !/Chrome\/|Chromium\//.test((self.navigator || {}).userAgent || '') && !/nonudge/.test(location.hash)) {
-  const open = new Set(), post = self.postMessage.bind(self), more = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 'tmark', 'imported', 'earlyChart']); let t = 0, n = 0;
+  const open = new Set(), post = self.postMessage.bind(self), more = new Set(['progress', 'preview', 'previewGrow', 'notice', 'live', 'tmark', 'imported', 'earlyChart', 'askbig']); let t = 0, n = 0;
   const tick = () => { t = 0; if (!open.size || n > 2400) return; post({ type: 'nudge' }); n++; t = setTimeout(tick, Math.min(500, 60 << Math.min(n, 4))); };
   self.addEventListener('message', (e) => { const m = e.data; if (!m || m.id == null) return; open.add(m.id); n = 0; clearTimeout(t); t = setTimeout(tick, 60); });
   self.postMessage = (m, tr) => { if (m && m.id != null && !more.has(m.type)) open.delete(m.id); return post(m, tr); };
@@ -13569,6 +13577,8 @@ const PEND = new Map();   /* imports not answered yet: id -> the table shown bef
 const UNANS = new Set(), CUTOFF = new Set(); let PREDO = false;   /* imports not answered yet; imports cut off by a newer pick (their late answers and late starts are dropped); an older import finished while a newer one waited */
 const ENDS = { done: 1, error: 1, canceled: 1 };
 const seen = (type, id) => { if (UNANS.size && ENDS[type] && UNANS.delete(id) && type === 'done' && PEND.size && !PEND.has(id)) PREDO = true; if (PEND.size && id != null && PEND.has(id)) impEnd(type, id); };
+/* a very large packed file: the page asks before it is unpacked (rb/unpack.js) */
+const BIGW = new Map(), askBig = (id) => (bytes, known) => new Promise((res) => { BIGW.set(id, res); send('askbig', id, { bytes, known }); });
 const send = (type, id, d) => { seen(type, id); self.postMessage(Object.assign({ type, id }, d)); };
 const tmark = (k) => self.postMessage({ type: 'tmark', k, t: Math.round(performance.now()) });
 const nThreads = () => { const h = location.hash.match(/threads=(\d+)/); return h ? +h[1] : (self.navigator.hardwareConcurrency || 4); };
@@ -13584,7 +13594,7 @@ const memRoom = () => (V8MEM ? Math.floor((MEMCAP - MEMBASE - memExtra) / MEMPER
 const helpRoom = () => (V8MEM && !/nomemleft/.test(location.hash) ? Math.floor((MEMCAP - MEMBASE - memExtra - 8) / MEMPER) : memRoom());   /* the same for working plus spare helpers, with 8 memories kept free: with 4 working and 4 spare helpers (computers with 16 threads) only 1 was left and a helper's own warm-up could fail. 3 and 3 (4 cores) is as before. #nomemleft = as before */
 const ownerCap = () => Math.max(1, Math.min(ownerCap0(), helpRoom()));
 const ownerCap0 = () => { const nav = self.navigator || {}, mem = nav.deviceMemory, mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || ''); let n = Math.max(2, Math.min(nThreads() - 1, 12)); const cap = location.hash.match(/owners=(\d+)/); if (cap) return Math.max(1, Math.min(n, +cap[1])); /* tester switch #owners=N: at most N helpers (owner tester runs only; no automatic cap) */ if (/threads=/.test(location.hash)) return n; if (mem && mem < 8) return 2; if (BIGF && !mobile && !/allthreads/.test(location.hash)) return Math.max(Math.min(n, 4), Math.min(n, 8, nThreads() >> 1)); if (mobile || !/allthreads/.test(location.hash)) n = Math.min(n, 4); return n; };   /* Dec 18 (lead 8, owner tap "Keep 4, try more for big files"): a big file (over BIGMB, 100 MB; #bigmb=N) gets up to half the threads, at most 8 (laptop 16 threads, taxi 1.5M rows: 8 helpers 1.319 s vs 4 at 1.446); off until the owner's device runs decide: #big8 turns it on */ let BIGF = false; const BIGMB = +((/bigmb=(\d+)/.exec(location.hash) || [])[1] || 100);   /* Dec 18 (lead 8): at most 4 helpers on every device, as on phones. Owner runs (Firefox, e-com first page): 8-thread desktop 0.906 s with 4 vs 1.200 with 7 and 1.135 with 6; 16-thread laptop 1.079 with 4 vs 1.702 with 12 and 1.117 with 6. #allthreads = old rule (threads - 1, up to 12) */   /* the current engine's device rules: 2 helpers under 8 GB, at most 4 on phones; desktops use their threads (up to 12) */
-const readSrc = (rd, src) => rd.read().catch((er) => { if (er && er.jsonFallback) throw er; throw new Error(src.zcrc != null ? RbUnpack.ZIP_BAD : 'This .gz file is damaged or cut short.'); });   // a broken compressed stream reads as a damaged file
+const readSrc = (rd, src) => rd.read().catch((er) => { if (er && (er.jsonFallback || er.canceledBig)) throw er; throw new Error(src.zcrc != null ? RbUnpack.ZIP_BAD : 'This .gz file is damaged or cut short.'); });   // a broken compressed stream reads as a damaged file
 async function readPqFooter(file) {   // Parquet footer: columns and row groups (rb/pq.js)
   let n = Math.min(file.size, 1048576), tail = new Uint8Array(await file.slice(file.size - n).arrayBuffer());
   const fl = new DataView(tail.buffer, tail.byteLength - 8, 4).getUint32(0, true); if (fl + 8 > n && fl + 8 <= file.size) tail = new Uint8Array(await file.slice(file.size - fl - 8).arrayBuffer());
@@ -13658,7 +13668,7 @@ async function doImport1(m, src, qs) { if (m.type === 'import' && CUTOFF.has(m.i
   await done; if (lfc && PH) PH.parsed = performance.now() - PH.t0;
   if (!pq && !qs && !zipDone && id > 1) {   /* (Dec 23) the reader says whether a piece ended inside a quoted cell. The first piece begins at a row, so when none before the last did, and each piece began where the one before ended, every piece began at a row. Costs nothing on a good file */
     let bad = false; for (let k = 0; k + 1 < id; k++) { const q = qpar[k], r = qpar[k + 1]; if (!q || !r || q.open || (q.at && q.at[1] !== r.at[0])) { bad = true; break; } }
-    if (bad && src) { owners.forEach((w) => w.terminate()); owners = []; const s2 = await RbUnpack.open(m.file, m.zipEntry, pinfP); if (cut()) return; return doImport(m, s2, true); }   /* unpacked again, cut at exact row ends */
+    if (bad && src) { owners.forEach((w) => w.terminate()); owners = []; const s2 = await RbUnpack.open(m.file, m.zipEntry, pinfP, askBig(m.id)); if (cut()) return; return doImport(m, s2, true); }   /* unpacked again, cut at exact row ends */
     if (bad) { const got = await Promise.all(owners.map((w, o) => { w.postMessage({ t: 'qscan', ranges: per[o], i: o }); return ZD('zqs' + o).p; })), he = []; if (cut()) return; for (const g of got) { if (g.err) throw new Error(g.err); for (const [k, v] of g.out) he[k] = v; }
       let P = 2; const st = []; for (let k = 0; k < id; k++) { st.push(P); P = (he[k] >> (2 * P)) & 3; } st.push(P); owners.forEach((w) => w.terminate()); owners = []; return doImport(m, src, st); } }   /* read again, every cut at the first line end outside quotes */
   if (src && src.crc != null && !zipDone) { let c = headCrc; for (let k = 0; k < id; k++) { const r = rcrc[k] || [0, 0]; c = RbUnpack.combine(c, r[0], r[1]); } if (c !== src.crc) throw new Error(RbUnpack.ZIP_BAD); }   // the zip entry's CRC-32 from the owners' ranges
@@ -14873,6 +14883,7 @@ const snapHas = (m, all) => { if (!SNAPS.has(m) || lzOpen) return;   /* a reopen
 const viewDone = (q) => { if (VIEWQ !== q) return; VIEWQ = null; while (q.length) { if (VIEWQ) { VIEWQ.unshift(...q.splice(0)); return; } self.onmessage(q.shift()); } };
 const viewDrop = () => { const q = VIEWQ; VIEWQ = null; if (q) for (const e of q) if (PEND.size && STEPEND && IMPSTEP.has(e.data.type)) IMPQ.push(e); else send('error', e.data.id, { message: 'Another file was opened before this step ran.' }); };
 self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type === 'attachPort') return;
+  if (m.type === 'bigok') { const res = BIGW.get(m.id); if (!res) return; BIGW.delete(m.id); if (!m.ok && m.id === impId) self.onmessage({ data: { type: 'cancel', id: m.id } }); res(m.ok); return; }
   
   if (m.type === 'outside') { if (/nooutside/.test(location.hash)) return; const off = () => { if (!outT) return; clearTimeout(outT); outT = 0; pkHold(false); if (--INFL <= 0) { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); } }; if (!m.on) return off(); if (!outT) { INFL++; pkHold(true); } clearTimeout(outT); outT = setTimeout(off, 60000); clearTimeout(idleT); setIdle(false); return; }   /* the page turns this Save into a format 3 file in its own helper, after our part has answered: quiet-time work (storing the table, practice) waits until that is done, as it does for any running step. Before, a Save tapped soon after opening shared the cores with it (WebKitGTK taxi, filtered and sorted: 5.2 s). At most 60 s. #nooutside = as before */
   if (m.type === 'room') { if (V8MEM) { memExtra = Math.max(memExtra, m.n | 0); if (PKW && 2 * owners.length + PKW.length > memRoom()) dropPk(); while (SPARE.length && owners.length + SPARE.length + DETN + (PKW ? PKW.length : 0) > memRoom()) { const w = SPARE.pop(); if (w === spareBusy) spareBusy = null; if (w === bootBusy) bootBusy = null; w.terminate(); } } send('roomed', m.id, {}); return; }   /* background and spare helpers end until the asked room is there; working helpers stay */
@@ -14890,7 +14901,7 @@ self.onmessage = (e) => { const m = e.data; if (m.type === 'ports' || m.type ===
   if (lzWait && m.type !== 'import' && m.type !== 'open') { if (earlyOk(m)) { earlyDo(m).catch((err) => send('error', m.id, { message: String(err && err.message || err) })); return; } if (EFP) { if (EFR && !EFR.next) EFR.next = m.type; EFP.then(() => self.onmessage(e)); return; } lzQueued++; lzWait.then((gone) => { lzQueued--; if (gone && LZCUT && rbBusy && STEPEND) rbQ.push(e); /* it waits behind the picked file */ else if (gone) send('error', m.id, { message: 'Another file was opened before this step ran.' }); else self.onmessage(e); }); return; }   /* other steps wait until the owners are ready */
   if (EFP && m.type !== 'import' && m.type !== 'open') { if (EFR && !EFR.next) EFR.next = m.type; EFP.then(() => self.onmessage(e)); return; }   /* (Dec 18) after an early number filter: the helpers' copy of it comes first */
   if (legacyOpen && m.type !== 'import' && m.type !== 'open') return toLegacy(m);
-  if (m.type === 'import' && m.file && RbUnpack.packed(m.file)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; RbUnpack.open(m.file, m.zipEntry, pinfP ||= __wasm('pinf').then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))).then((src) => { if (CUTOFF.has(m.id)) return; if (src) return doImport(m, src); toLegacy(m); legacyOpen = '(import)'; }).catch((err) => send('error', m.id, { message: String(err && err.message || err) })).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }   // zipped CSV / .csv.gz: unpacked as a stream straight into the rebuild reader
+  if (m.type === 'import' && m.file && RbUnpack.packed(m.file)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; RbUnpack.open(m.file, m.zipEntry, pinfP ||= __wasm('pinf').then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)), askBig(m.id)).then((src) => { if (CUTOFF.has(m.id)) return; if (src) return doImport(m, src); toLegacy(m); legacyOpen = '(import)'; }).catch((err) => (err && err.canceledBig ? send('canceled', m.id, {}) : send('error', m.id, { message: String(err && err.message || err) }))).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }   // zipped CSV / .csv.gz: unpacked as a stream straight into the rebuild reader
   if (m.type === 'import' && m.file && /\.parquet$/i.test(m.file.name || '') && !/oldpq/.test(location.hash)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; const leg = () => { if (CUTOFF.has(m.id)) return; owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; toLegacy(m); legacyOpen = '(import)'; };   // Parquet: row groups straight into the owners' shards; kinds the new reader does not take yet (nested, decimal, time zones, 64-bit beyond 2^53) go to the current engine
     readPqFooter(m.file).then((ft) => (pqOk(ft) ? doImport(m, { pq: ft }) : leg())).catch((err) => (err && err.pqFallback ? leg() : send('error', m.id, { message: String(err && err.message || err) }))).finally(() => { clearTimeout(idleT); idleT = setTimeout(() => setIdle(true), IDLE_MS); }); return; }
   if (m.type === 'import' && m.file && RbJson.isJson(m.file) && !/oldjson/.test(location.hash)) { clearTimeout(idleT); setIdle(false); legacyOpen = null; const leg = () => { if (CUTOFF.has(m.id)) return; owners.forEach((w) => w.terminate()); owners = []; headers = null; plan = null; shardRows = []; toLegacy(m); legacyOpen = '(import)'; };   // (Dec 23) JSON lines and JSON arrays of objects: turned into CSV rows as they stream in (rb/json.js, jsoncsv.wasm) and read by the rebuild like a CSV; anything it cannot hold as the current engine does goes there (#oldjson = old way)
@@ -27635,7 +27646,7 @@ const isParquet = async (f) => { if (!f || f.size < 12) return false; const h = 
         case 8: { var n = vi(), s = new TextDecoder().decode(b.subarray(p, p + n)); p += n; return s; }
         case 9: case 10: { var h = b[p++], n2 = h >> 4, et = h & 15, a = [], i; if (n2 === 15) n2 = vi(); for (i = 0; i < n2; i++) a.push(et === 1 ? b[p++] === 1 : val(et)); return a; }
         case 12: return st();
-      } throw new Error('thrift type ' + ty);
+      } throw new Error('This Parquet file is damaged, so it cannot be read.');
     }
     function st() { var o = {}, id = 0, h, d, ty; for (;;) { h = b[p++]; if (h === 0) return o; d = h >> 4; ty = h & 15; id = d ? id + d : zz(); o[id] = ty === 1 ? true : ty === 2 ? false : val(ty); } }
     var v = st(); return { v: v, p: p };
@@ -29944,7 +29955,7 @@ self.LookPanel = (function () {
   const call = (msg) => { if (msg.type !== 'page' && msg.type !== 'list') f4Quiet(); if (F3Q && msg.type !== 'page' && msg.type !== 'list') { if (f3T) f3Later(1500); else if (f3W) { f3Hold(1); const p0 = call0(msg); p0.then(() => f3Hold(-1), () => f3Hold(-1)); return p0; } } return call0(msg); };
   const ASKS = new Set(['page', 'list', 'export', 'exportLfcp', 'exportParquet', 'exportSummary', 'groupby', 'find', 'why', 'picture', 'rules', 'mem']); let anyGen = 0;   /* anyGen: goes up with every step that may change what the table holds or shows (all but these) */
   let due = null;   /* the browser copy of the Save now being written: asked for before any later step, so it holds the same rows as the download */
-  const call0 = (msg) => { if (!ASKS.has(msg.type)) { if (due) due(); anyGen++; } if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve, reject) => { const id = 'j' + (++seq), t0 = performance.now(), finish = busyHold(msg), done = (r) => { finish(); if (r && r.type !== 'error') FR && FR.time(msg.type, performance.now() - t0); resolve(r); }; waiters.set(id, done); try { worker.postMessage(Object.assign({ id }, msg)); } catch (e) { waiters.delete(id); finish(); reject(e); } }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
+  const call0 = (msg) => { if (!ASKS.has(msg.type) && !(msg.type === 'edit' && msg.rows && !msg.cells)) { if (due) due(); anyGen++; } if (VIEWMSG.has(msg.type)) { viewGen++; if (msg.type === 'query') qState = qKey(msg); else if (msg.type === 'open') { openName = msg.name; qState = qKey({}); } else dataGen++; } const p = new Promise((resolve, reject) => { const id = 'j' + (++seq), t0 = performance.now(), finish = busyHold(msg), done = (r) => { finish(); if (r && r.type !== 'error') FR && FR.time(msg.type, performance.now() - t0); resolve(r); }; waiters.set(id, done); try { worker.postMessage(Object.assign({ id }, msg)); } catch (e) { waiters.delete(id); finish(); reject(e); } }); if (!msg.dry && msg.type !== 'list') p.then(schedulePre, schedulePre); return p; };
   // Save made ahead (format 3 download): once the open table has sat still for 2 s, the worker builds the view's Save in memory (dry: no library entry)
   // and the format 3 helper packs it; a Save tapped later downloads that file at once. It is used only while what the view shows is the same (viewSig:
   // table, filters, sort, no new column or data since), and only if the worker confirms it still holds that same Save (reused), so opening the table just
@@ -29970,6 +29981,7 @@ self.LookPanel = (function () {
   worker.onmessage = (e) => {
     const m = e.data || {}; quiet = 0; if (m.type !== 'pong') { idle = 0; unstick(); } else if (idle <= 24) unstick();
     if (m.type === 'progress') { if (!active) return;   /* a table put back after a canceled file is read again: its counts are not news */ $('prog').value = m.total ? m.bytes / m.total : 0; status(m.rows.toLocaleString() + ' rows · ' + fmt(m.bytes) + ' of ' + fmt(m.total)); return; }
+    if (m.type === 'askbig') { const gb = (m.bytes / 1073741824).toFixed(1); worker.postMessage({ type: 'bigok', id: m.id, ok: confirm(m.known ? 'This file unpacks to about ' + gb + ' GB, which may be more than this device can hold. Open it anyway?' : 'This .gz file has unpacked past ' + gb + ' GB and its full size is not known. Keep going?') }); return; }
     if (m.type === 'preview') { if (!liveHook) previewOpen(m); return; }   // the first rows are in: the grid opens now, the row count grows until the file is read
     if (m.type === 'notice' && m.bad) { status(m.text, true); refresh(); return; }
     if (m.type === 'notice' && m.renamed) { renNote = 'Repeated or blank headings were renamed so every column keeps its own values: ' + m.renamed.slice(0, 8).join(', ') + (m.renamed.length > 8 ? ', and ' + (m.renamed.length - 8) + ' more' : '') + '.'; return; }
@@ -30275,8 +30287,8 @@ self.LookPanel = (function () {
     active = null; $('cancel').hidden = true; $('prog').hidden = true; $('go').disabled = !$('file').files.length;
     if (res.type === 'done' && G.cols.length) schedulePre();   // a Save made ahead skipped while the import ran (slower browsers finish storing after the last page) starts 2 s after it ends, not only after the next step
     if (res.type === 'done') { loadOutcome = 'Dataset loaded'; status('Import complete and checked.' + (encNote ? ' ' + encNote : '') + (renNote ? ' ' + renNote : '')); encNote = ''; renFor = renNote ? { name: res.dataset.name, text: renNote } : null; dupWarn(res.dataset.columns, res.dataset.name); if (fwGuess) { $('delim').value = 'fixed'; $('fwidths').value = fwGuess; fwAuto = true; syncFw(); } fwGuess = ''; show(res.dataset); refresh(); }
-    if (res.type === 'done' && f4In) { try { if (G.preview || !/\S/.test(G.name || '') || liveDone) await liveDone; if (G.name !== res.dataset.name) await openGrid(res.dataset.name); await (await editor()).takeIn(f4In); } catch (e) { status('The table is open, but the changes and undo history in the file could not be put back: ' + (e && e.message || e), true); } }
     else { loadOutcome = res.type === 'canceled' ? 'Dataset load canceled' : 'Dataset load failed'; status((res.type === 'canceled' ? 'Canceled. Nothing was kept.' : 'Import failed: ' + res.message), res.type !== 'canceled'); }
+    if (res.type === 'done' && f4In) { try { if (G.preview || !/\S/.test(G.name || '') || liveDone) await liveDone; if (G.name !== res.dataset.name) await openGrid(res.dataset.name); await (await editor()).takeIn(f4In); } catch (e) { status('The table is open, but the changes and undo history in the file could not be put back: ' + (e && e.message || e), true); } }
     return res;
     } finally { stopTimer(loadOutcome); datasetImporting = wasImporting; loadDone(); }
   }
@@ -30396,7 +30408,7 @@ self.LookPanel = (function () {
     clearTimeout(G.timer); G.timer = 0; if (LQ) { lqAgain = true; return LQ; }
     LQ = (async () => { do { lqAgain = false; const t = performance.now(); await applyQuery(); lqMs = performance.now() - t; } while (lqAgain); })().finally(() => { LQ = null; }); return LQ;
   }
-  const settled = () => (G.timer ? liveQuery() : EDIT ? Promise.all([LQ, EDIT.idle()]) : LQ);   /* a change on its way to the engine lands before a Save or export */
+  const settled = () => (G.timer ? liveQuery() : restoring ? Promise.all([LQ, restoring]).then(() => EDIT && EDIT.idle()) : EDIT ? Promise.all([LQ, EDIT.idle()]) : LQ);   /* a change on its way to the engine lands before a Save or export */
   function halfTyped(text, type) {
     const m = /^(>=|<=|!=|>|<|=|!)(.*)$/.exec(String(text).trim()); if (!m) return false; const v = m[2].trim(); if (!v || (m[1] === '=' && /\|$/.test(v))) return true; if (!/[<>]/.test(m[1])) return false;
     return type === 'integer' || type === 'number' ? Number.isNaN(Number(v)) : type === 'date' ? !/^(\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}\/\d{4})/.test(v) : false;
@@ -30464,7 +30476,7 @@ self.LookPanel = (function () {
     G.saved = name; status('Opening ' + readableName(name) + '…');
     const r = await call({ type: 'open', name, noWarm: /[?&]nowarm=1/.test(location.search), noWarmText: /[?&]nowarmtext=1/.test(location.search) });
     if (r.type === 'error') { status(r.message, true); return; }
-    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); if (EDIT) EDIT.reset(); G.name = r.name; dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.'); await editOpened(); loadOutcome = 'Dataset ready';
+    gridEpoch++; if (pic) pic.close(); if (dots) dots.close(true); Object.assign(G, { cols: r.columns, filters: NOF(), sort: null }); if (EDIT) EDIT.reset(r.name); G.name = r.name; dupWarn(r.columns, name); fillTools(); findReset(); lookReset(); if (!f3Pre) f3Later(REB && f3Soon ? 50 : 1500, 1); $('gridbox').hidden = false; $('gridwrap').hidden = false; $('closegrid').textContent = 'Hide rows'; $('closegrid').setAttribute('aria-expanded', 'true'); $('gridtitle').textContent = 'Data: ' + readableName(r.name); buildHead(); await applyQuery(); if (options.showResult) showSavedResult(r); status('Opened. Type in a filter box or click a column name.'); await editOpened(); loadOutcome = 'Dataset ready';
     return r;
     } finally { done(); if (stopTimer) stopTimer(loadOutcome); }
   }
@@ -30472,11 +30484,13 @@ self.LookPanel = (function () {
   const pageHere = () => (document.readyState === 'loading' ? new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve());   /* the one-file page: this part's source comes after the app's */
   let EDIT = null, editP = null;
   const editor = () => (EDIT ? Promise.resolve(EDIT) : editP ||= pageHere().then(() => pageScript('edit-ui.js')).then(() => (EDIT = window.__EDIT({ G, $, call, status, esc, script: pageScript, head: buildHead, move: moveHere, info: gridInfo, load: loadWindow, top: topIndex,
-    keeperUrl: () => window.__EDITS_URL || '../vendor/lfcp4/f4-edits.js', title: () => $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, ''), added: () => ADDED.size, space: () => { $('gridspace').style.height = spaceHeight() + 'px'; }, after: () => { if (pic) pic.refresh(); },
+    keeperUrl: () => window.__EDITS_URL || '../vendor/lfcp4/f4-edits.js', title: () => $('gridtitle').textContent.replace(/^Data: /, '').replace(/(-[0-9a-f]{8}-[0-9a-f-]{27})?\.json\.lfc$/, ''), added: () => ADDED.size, space: () => { $('gridspace').style.height = spaceHeight() + 'px'; }, after: () => { cmpAutoEpoch = -1; $('gres').textContent = ''; $('gsave').disabled = true; $('gmap').disabled = true; findReset(); lookReset(); if (dots) dots.close(true); if (pic) pic.refresh(); },   /* what was worked out from the old values goes */
     where: (c) => { const g = c.closest('.gr'), i = g ? [...g.parentNode.children].indexOf(g) : -1, k = g ? [...g.children].indexOf(c) + G.c0 : -1; return i < 0 || k < 0 || !G.rows[i] ? null : { row: G.numbers[i], c: k, text: String(G.rows[i][k] ?? '') }; },
     cell: (row, c) => { const i = Array.from(G.numbers).indexOf(row), g = $('gridrows').children[i]; return g && c >= G.c0 && c < G.c1 ? g.children[c - G.c0] : null; } }))).catch((e) => { editP = null; throw e; }));
   const ADDED = new Set();   /* columns added since the table was opened */
-  async function editOpened() { ADDED.clear(); if (EDIT) return EDIT.opened(); const id = (/([0-9a-f]{8}-[0-9a-f-]{27})\.json\.lfc$/.exec(G.name) || [])[1]; if (!REB || !id || !navigator.storage || !navigator.storage.getDirectory) return;
+  let restoring = null;   /* kept changes on their way back in: a Save or export waits for them */
+  function editOpened() { const p = editRestore(), q = p.catch(() => {}).then(() => { if (restoring === q) restoring = null; }); restoring = q; return p; }
+  async function editRestore() { if (EDIT && EDIT.holds(G.name)) { for (const n of ADDED) if (!G.cols.some((c) => c.name === n)) ADDED.delete(n); } else ADDED.clear(); if (EDIT) return EDIT.opened(); const id = (/([0-9a-f]{8}-[0-9a-f-]{27})\.json\.lfc$/.exec(G.name) || [])[1]; if (!REB || !id || !navigator.storage || !navigator.storage.getDirectory) return;
     try { await (await navigator.storage.getDirectory()).getFileHandle('f4-edits-' + id + '.log'); } catch { return; } return (await editor()).opened(); }   /* no kept changes: one look in browser storage, nothing is read */
   const editForget = (name) => { if (EDIT) return EDIT.forget(name); const id = (/([0-9a-f]{8}-[0-9a-f-]{27})\.json\.lfc$/.exec(name) || [])[1]; if (id && navigator.storage && navigator.storage.getDirectory) navigator.storage.getDirectory().then((d) => d.removeEntry('f4-edits-' + id + '.log')).catch(() => {}); };   /* the table is deleted: its kept changes go too */
   if (REB) { $('gridrows').addEventListener('dblclick', (e) => { const c = e.target.closest('.gc'); if (!c || c.querySelector('input')) return; if (G.headerPreview >= 0) return status('Apply or cancel the header row before changing cells.', true); const g = c.closest('.gr'), row = G.numbers[[...g.parentNode.children].indexOf(g)], k = [...g.children].indexOf(c) + G.c0; editor().then((E) => E.openAt(row, k), () => status('The part that changes cells could not be read.', true)); });
@@ -31178,7 +31192,9 @@ window.__EDIT = (X) => { 'use strict';
     let bad = ''; if (l.length) try { await S.E.batch(l); if (S.kept === 'browser' && S.E.unsafe) S.kept = 'tab'; } catch (e) { S.kept = 'full'; bad = reason(e); }
     await after(r); const gone = r.view != null && before !== r.view;
     status(!l.length ? 'Nothing changed.' : bad || S.why || (l.length === 1 ? S.log[S.log.length - 1] + '.' : plural(l.length, 'cell') + ' changed.') + (gone ? ' The filter now keeps ' + plural(r.view, 'row') + '.' : '') + (S.kept === 'browser' ? '' : ' Not kept after this tab closes; download the table to keep it.'), !!(bad || S.why)); return r; });
+  const headerOn = () => G.headerPreview >= 0;   /* a header row is being tried out: rows are counted from below it, so no cell is changed */
   const step = (back) => turn(async () => {
+    if (headerOn()) return status('Apply or cancel the header row before changing cells.', true);
     if (!S || !S.E) return; let s = null; S.E.onchange = (x) => { s = x; }; const p = back ? S.E.undo() : S.E.redo(); let bad = ''; S.E.onchange = null; if (!s) { await p; return status(back ? 'Nothing left to undo.' : 'Nothing left to redo.'); }
     try { await p; } catch (e) { bad = reason(e); }
     const v = back ? s.olds : s.news, l = s.rows.map((r, i) => [r, s.cols[i], v[i] === undefined ? S.base.get(K(r, s.cols[i])) : v[i]]);
@@ -31186,8 +31202,10 @@ window.__EDIT = (X) => { 'use strict';
     const m = (back ? 'Undone: ' : 'Done again: ') + (l.length === 1 ? 'row ' + (l[0][0] + 1).toLocaleString('en-US') + ', ' + G.cols[l[0][1]].name + ' is ' + (l[0][2] || '(empty)') : plural(l.length, 'cell')); S.log.push(m); await after(r); status(bad || m + '.', !!bad); });
 
   /* a table was opened: bring back the changes kept for it */
-  let shut = Promise.resolve(); const reset = () => { const old = S; S = null; if (old && old.E) shut = old.E.close().catch(() => {}); bar(); };   // before the new table is drawn: no yellow cells of the last one on it
+  let shut = Promise.resolve(); const holds = (n) => !!(S && S.E && n && S.name === n), reset = (next) => { if (holds(next)) return; const old = S; S = null; if (old && old.E) shut = old.E.close().catch(() => {}); bar(); };   // before the new table is drawn: no yellow cells of the last one on it
   async function opened() {
+    if (holds(G.name)) return turn(async () => { const l = []; for (const [c, m] of S.E.st.over) for (const [r, v] of m) if (r < G.total && c < fileCols()) l.push([r, c, v]); if (!l.length) return bar();   /* the same table opened again: the list of changes stays, and so do the first values; the cells are changed again in case the engine read the kept table afresh */
+      const r = await engine(asEdit(l)); for (const [row, name, , was] of r.cells) { const k = K(row - 1, G.cols.findIndex((q) => q.name === name)); if (!S.base.has(k)) S.base.set(k, was); } await after(r); }).catch(oops);
     reset(); await shut; win.draw(); if (!uuid(G.name) || !navigator.storage || !navigator.storage.getDirectory) return;
     try { await (await navigator.storage.getDirectory()).getFileHandle(logName(G.name)); } catch { return; }
     return turn(async () => { const s = await begin(G.name); if (s.why) { status(s.why, true); return bar(); } const l = []; for (const [c, m] of s.E.st.over) for (const [r, v] of m) if (r < G.total && c < G.cols.length) l.push([r, c, v]); if (!l.length) return bar();
@@ -31195,7 +31213,7 @@ window.__EDIT = (X) => { 'use strict';
   async function forget(name) { if (S && S.name === name && S.E) { await S.E.close().catch(() => {}); S = null; } try { await (await navigator.storage.getDirectory()).removeEntry(logName(name)); } catch {} bar(); }
 
   // ---- the line under the grid
-  function bar() { const n = count(), h = S && S.E ? S.E.history() : [], done = h.filter((x) => x.done).length; $('editbar').hidden = !h.length; $('editn').textContent = n ? plural(n, 'changed cell') + (S.kept === 'browser' ? ', kept in this browser' : ', in this tab only') : 'No changed cells'; $('undo').disabled = !done; $('redo').disabled = done === h.length; }
+  function bar() { const n = count(), h = S && S.E ? S.E.history() : [], done = h.filter((x) => x.done).length; $('editbar').hidden = !h.length; $('editn').textContent = n ? plural(n, 'changed cell') + (S.kept === 'browser' ? ', kept in this browser' : ', in this tab only') : 'No changed cells'; $('undo').disabled = !done || headerOn(); $('redo').disabled = done === h.length || headerOn(); }
   $('undo').addEventListener('click', () => step(true).catch(oops)); $('redo').addEventListener('click', () => step(false).catch(oops));
   const oops = (e) => { status(String(e && e.message || e), true); };
   const keys = (e) => { if (!(e.ctrlKey || e.metaKey) || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || !S || !S.E) return; const k = e.key.toLowerCase(); if (k !== 'z' && k !== 'y') return; e.preventDefault(); step(k === 'z' && !e.shiftKey).catch(oops); };
@@ -31208,7 +31226,7 @@ window.__EDIT = (X) => { 'use strict';
     const end = (keep, go) => { if (done) return; done = true; cellIn = null; const now = i.value; cell.textContent = keep ? now : was; if (keep && now !== was) { cell.classList.add('saving'); change([[row, G.cols[c].name, now]]).catch((e) => { cell.classList.remove('saving'); oops(e); return after(null); }).then(() => { if (go) next(row, c + go); }); } else { if (again) { again = false; after(null).then(() => { if (go) next(row, c + go); }); } else if (go) next(row, c + go); } };
     i.addEventListener('keydown', (k) => { if (k.key === 'Enter') { k.preventDefault(); end(true); } else if (k.key === 'Escape') { k.stopPropagation(); end(false); } else if (k.key === 'Tab') { k.preventDefault(); end(true, k.shiftKey ? -1 : 1); } }); i.addEventListener('blur', () => end(true)); }
   function open(cell) {   // a cell of the page's own grid
-    const at = X.where(cell); if (!at || G.preview) return; if (at.c >= fileCols()) return status('"' + G.cols[at.c].name + '" is worked out from another column. Change the cell it comes from.', true);
+    const at = X.where(cell); if (!at || G.preview || headerOn()) return; if (at.c >= fileCols()) return status('"' + G.cols[at.c].name + '" is worked out from another column. Change the cell it comes from.', true);
     type(cell, at.row, at.c, at.text, (row, c) => { if (c < 0 || c >= fileCols()) return; const e = X.cell(row, c); if (e) open(e); }); }
 
   const openAt = (row, c) => { const e = X.cell(row, c); if (e) open(e); };   // by place: the grid may have been drawn again since the double-click
@@ -31228,7 +31246,7 @@ window.__EDIT = (X) => { 'use strict';
       const b = el(D, 'div'), s = el(D, 'div'), hd = el(D, 'div'), r = el(D, 'div'), l = el(D, 'div'); b.id = 'b'; b.tabIndex = 0; s.id = 's'; hd.id = 'h'; r.id = 'r'; l.id = 'l'; b.append(s, hd, r); D.body.append(h, b, l);
       b.addEventListener('scroll', () => { if (!raf) raf = w.requestAnimationFrame(() => { raf = 0; rowsNow(); }); }); w.addEventListener('resize', () => rowsNow()); D.addEventListener('keydown', keys);
       r.addEventListener('dblclick', (e) => { const c = e.target.closest('.c[data-c]'); if (c) typeIn(c); }); draw(); }
-    const typeIn = (c) => { const k = +c.dataset.c; if (G.preview) return; if (k >= fileCols()) { q('l').textContent = '"' + G.cols[k].name + '" is worked out from another column.'; return; } type(c, +c.dataset.r, k, c.dataset.v, (row, n) => { const x = D.querySelector('.c[data-r="' + row + '"][data-c="' + n + '"]'); if (x && n < fileCols()) typeIn(x); }); };
+    const typeIn = (c) => { const k = +c.dataset.c; if (G.preview || headerOn()) return; if (k >= fileCols()) { q('l').textContent = '"' + G.cols[k].name + '" is worked out from another column.'; return; } type(c, +c.dataset.r, k, c.dataset.v, (row, n) => { const x = D.querySelector('.c[data-r="' + row + '"][data-c="' + n + '"]'); if (x && n < fileCols()) typeIn(x); }); };
     const changedRows = () => { const s = new Set(); if (S && S.E) for (const [c, m] of S.E.st.over) for (const [r, v] of m) if (diff(r, c, v)) s.add(r + 1); return [...s].sort((a, b) => a - b); };
     const MAXH = 10000000, height = () => Math.min(total * RH(), MAXH), topRow = (vis) => { const b = q('b'); return total * RH() > MAXH ? Math.round(b.scrollTop / Math.max(1, MAXH + 36 - b.clientHeight) * Math.max(0, total - vis)) : Math.floor(b.scrollTop / RH()); };
     async function rowsNow() {
@@ -31262,9 +31280,9 @@ window.__EDIT = (X) => { 'use strict';
     const st = new window.F4Edits.State(G.total); if (H.hist) { for (const x of H.hist.steps) { st.put(x.rows, x.cols, nul(x.olds)); st.step(st.make(x.rows, x.cols, nul(x.news), x.time)); } while (st.cur > H.hist.cur) st.undo(); } st.over = new Map(); H.over.sort((a, b) => a[1] - b[1] || a[0] - b[0]); st.put(H.over.map((x) => x[0]), H.over.map((x) => x[1]), nul(H.over.map((x) => x[2]))); s.E.st = st;
     if (s.kept === 'browser') await s.E.log(1, window.F4Edits.packState(st)).catch((e) => { s.kept = 'full'; status(reason(e), true); }); await after(r); });
   /* asked at each download of a table with undo steps: keep them in the file? */
-  const ask = () => new Promise((res) => { const d = el(document, 'dialog', 'pg'), end = (v) => { d.close(); d.remove(); res(v); }; d.append(el(document, 'h2', '', 'Keep the undo history in this file?'), el(document, 'p', '', 'This table has changed cells. With the history, whoever opens the file can undo your changes and see the old values. Without it, only the values as they are now go along.'));
+  const ask = () => new Promise((res) => { const d = el(document, 'dialog', 'pg'); let shown = true; const end = (v) => { if (!shown) return; shown = false; if (d.open) d.close(); d.remove(); res(v); }; d.addEventListener('close', () => end(null));   /* closed by the browser itself (Escape twice): the Save is let go */ d.append(el(document, 'h2', '', 'Keep the undo history in this file?'), el(document, 'p', '', 'This table has changed cells. With the history, whoever opens the file can undo your changes and see the old values. Without it, only the values as they are now go along.'));
     const m = el(document, 'div', 'askb'); for (const [t, v] of [['Keep the history', 'keep'], ['Leave it out', 'leave out'], ['Cancel', null]]) { const b = el(document, 'button', '', t); b.addEventListener('click', () => end(v)); m.append(b); } d.append(m); d.addEventListener('cancel', (e) => { e.preventDefault(); end(null); }); document.body.append(d); d.showModal(); });
-  return { open, openAt, change, undo: () => step(true), redo: () => step(false), opened, forget, history, takeIn, ask, win, count, idle: () => chain, reset, moved: () => win.moved(), bar, get S() { return S; } }; };
+  return { open, openAt, change, undo: () => step(true), redo: () => step(false), opened, holds, forget, history, takeIn, ask, win, count, idle: () => chain, reset, moved: () => win.moved(), bar, get S() { return S; } }; };
 </script>
 <script type="text/plain" id="ui-f4-edits.js">// LFCP format 4: edits, undo/redo with history, crash-safe edit log, and Save of an edited table.
 // Copyright (c) 2026 LFC Foundry. MIT License.

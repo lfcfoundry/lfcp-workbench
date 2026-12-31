@@ -41,7 +41,9 @@ window.__EDIT = (X) => { 'use strict';
     let bad = ''; if (l.length) try { await S.E.batch(l); if (S.kept === 'browser' && S.E.unsafe) S.kept = 'tab'; } catch (e) { S.kept = 'full'; bad = reason(e); }
     await after(r); const gone = r.view != null && before !== r.view;
     status(!l.length ? 'Nothing changed.' : bad || S.why || (l.length === 1 ? S.log[S.log.length - 1] + '.' : plural(l.length, 'cell') + ' changed.') + (gone ? ' The filter now keeps ' + plural(r.view, 'row') + '.' : '') + (S.kept === 'browser' ? '' : ' Not kept after this tab closes; download the table to keep it.'), !!(bad || S.why)); return r; });
+  const headerOn = () => G.headerPreview >= 0;   /* a header row is being tried out: rows are counted from below it, so no cell is changed */
   const step = (back) => turn(async () => {
+    if (headerOn()) return status('Apply or cancel the header row before changing cells.', true);
     if (!S || !S.E) return; let s = null; S.E.onchange = (x) => { s = x; }; const p = back ? S.E.undo() : S.E.redo(); let bad = ''; S.E.onchange = null; if (!s) { await p; return status(back ? 'Nothing left to undo.' : 'Nothing left to redo.'); }
     try { await p; } catch (e) { bad = reason(e); }
     const v = back ? s.olds : s.news, l = s.rows.map((r, i) => [r, s.cols[i], v[i] === undefined ? S.base.get(K(r, s.cols[i])) : v[i]]);
@@ -49,8 +51,10 @@ window.__EDIT = (X) => { 'use strict';
     const m = (back ? 'Undone: ' : 'Done again: ') + (l.length === 1 ? 'row ' + (l[0][0] + 1).toLocaleString('en-US') + ', ' + G.cols[l[0][1]].name + ' is ' + (l[0][2] || '(empty)') : plural(l.length, 'cell')); S.log.push(m); await after(r); status(bad || m + '.', !!bad); });
 
   /* a table was opened: bring back the changes kept for it */
-  let shut = Promise.resolve(); const reset = () => { const old = S; S = null; if (old && old.E) shut = old.E.close().catch(() => {}); bar(); };   // before the new table is drawn: no yellow cells of the last one on it
+  let shut = Promise.resolve(); const holds = (n) => !!(S && S.E && n && S.name === n), reset = (next) => { if (holds(next)) return; const old = S; S = null; if (old && old.E) shut = old.E.close().catch(() => {}); bar(); };   // before the new table is drawn: no yellow cells of the last one on it
   async function opened() {
+    if (holds(G.name)) return turn(async () => { const l = []; for (const [c, m] of S.E.st.over) for (const [r, v] of m) if (r < G.total && c < fileCols()) l.push([r, c, v]); if (!l.length) return bar();   /* the same table opened again: the list of changes stays, and so do the first values; the cells are changed again in case the engine read the kept table afresh */
+      const r = await engine(asEdit(l)); for (const [row, name, , was] of r.cells) { const k = K(row - 1, G.cols.findIndex((q) => q.name === name)); if (!S.base.has(k)) S.base.set(k, was); } await after(r); }).catch(oops);
     reset(); await shut; win.draw(); if (!uuid(G.name) || !navigator.storage || !navigator.storage.getDirectory) return;
     try { await (await navigator.storage.getDirectory()).getFileHandle(logName(G.name)); } catch { return; }
     return turn(async () => { const s = await begin(G.name); if (s.why) { status(s.why, true); return bar(); } const l = []; for (const [c, m] of s.E.st.over) for (const [r, v] of m) if (r < G.total && c < G.cols.length) l.push([r, c, v]); if (!l.length) return bar();
@@ -58,7 +62,7 @@ window.__EDIT = (X) => { 'use strict';
   async function forget(name) { if (S && S.name === name && S.E) { await S.E.close().catch(() => {}); S = null; } try { await (await navigator.storage.getDirectory()).removeEntry(logName(name)); } catch {} bar(); }
 
   // ---- the line under the grid
-  function bar() { const n = count(), h = S && S.E ? S.E.history() : [], done = h.filter((x) => x.done).length; $('editbar').hidden = !h.length; $('editn').textContent = n ? plural(n, 'changed cell') + (S.kept === 'browser' ? ', kept in this browser' : ', in this tab only') : 'No changed cells'; $('undo').disabled = !done; $('redo').disabled = done === h.length; }
+  function bar() { const n = count(), h = S && S.E ? S.E.history() : [], done = h.filter((x) => x.done).length; $('editbar').hidden = !h.length; $('editn').textContent = n ? plural(n, 'changed cell') + (S.kept === 'browser' ? ', kept in this browser' : ', in this tab only') : 'No changed cells'; $('undo').disabled = !done || headerOn(); $('redo').disabled = done === h.length || headerOn(); }
   $('undo').addEventListener('click', () => step(true).catch(oops)); $('redo').addEventListener('click', () => step(false).catch(oops));
   const oops = (e) => { status(String(e && e.message || e), true); };
   const keys = (e) => { if (!(e.ctrlKey || e.metaKey) || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || !S || !S.E) return; const k = e.key.toLowerCase(); if (k !== 'z' && k !== 'y') return; e.preventDefault(); step(k === 'z' && !e.shiftKey).catch(oops); };
@@ -71,7 +75,7 @@ window.__EDIT = (X) => { 'use strict';
     const end = (keep, go) => { if (done) return; done = true; cellIn = null; const now = i.value; cell.textContent = keep ? now : was; if (keep && now !== was) { cell.classList.add('saving'); change([[row, G.cols[c].name, now]]).catch((e) => { cell.classList.remove('saving'); oops(e); return after(null); }).then(() => { if (go) next(row, c + go); }); } else { if (again) { again = false; after(null).then(() => { if (go) next(row, c + go); }); } else if (go) next(row, c + go); } };
     i.addEventListener('keydown', (k) => { if (k.key === 'Enter') { k.preventDefault(); end(true); } else if (k.key === 'Escape') { k.stopPropagation(); end(false); } else if (k.key === 'Tab') { k.preventDefault(); end(true, k.shiftKey ? -1 : 1); } }); i.addEventListener('blur', () => end(true)); }
   function open(cell) {   // a cell of the page's own grid
-    const at = X.where(cell); if (!at || G.preview) return; if (at.c >= fileCols()) return status('"' + G.cols[at.c].name + '" is worked out from another column. Change the cell it comes from.', true);
+    const at = X.where(cell); if (!at || G.preview || headerOn()) return; if (at.c >= fileCols()) return status('"' + G.cols[at.c].name + '" is worked out from another column. Change the cell it comes from.', true);
     type(cell, at.row, at.c, at.text, (row, c) => { if (c < 0 || c >= fileCols()) return; const e = X.cell(row, c); if (e) open(e); }); }
 
   const openAt = (row, c) => { const e = X.cell(row, c); if (e) open(e); };   // by place: the grid may have been drawn again since the double-click
@@ -91,7 +95,7 @@ window.__EDIT = (X) => { 'use strict';
       const b = el(D, 'div'), s = el(D, 'div'), hd = el(D, 'div'), r = el(D, 'div'), l = el(D, 'div'); b.id = 'b'; b.tabIndex = 0; s.id = 's'; hd.id = 'h'; r.id = 'r'; l.id = 'l'; b.append(s, hd, r); D.body.append(h, b, l);
       b.addEventListener('scroll', () => { if (!raf) raf = w.requestAnimationFrame(() => { raf = 0; rowsNow(); }); }); w.addEventListener('resize', () => rowsNow()); D.addEventListener('keydown', keys);
       r.addEventListener('dblclick', (e) => { const c = e.target.closest('.c[data-c]'); if (c) typeIn(c); }); draw(); }
-    const typeIn = (c) => { const k = +c.dataset.c; if (G.preview) return; if (k >= fileCols()) { q('l').textContent = '"' + G.cols[k].name + '" is worked out from another column.'; return; } type(c, +c.dataset.r, k, c.dataset.v, (row, n) => { const x = D.querySelector('.c[data-r="' + row + '"][data-c="' + n + '"]'); if (x && n < fileCols()) typeIn(x); }); };
+    const typeIn = (c) => { const k = +c.dataset.c; if (G.preview || headerOn()) return; if (k >= fileCols()) { q('l').textContent = '"' + G.cols[k].name + '" is worked out from another column.'; return; } type(c, +c.dataset.r, k, c.dataset.v, (row, n) => { const x = D.querySelector('.c[data-r="' + row + '"][data-c="' + n + '"]'); if (x && n < fileCols()) typeIn(x); }); };
     const changedRows = () => { const s = new Set(); if (S && S.E) for (const [c, m] of S.E.st.over) for (const [r, v] of m) if (diff(r, c, v)) s.add(r + 1); return [...s].sort((a, b) => a - b); };
     const MAXH = 10000000, height = () => Math.min(total * RH(), MAXH), topRow = (vis) => { const b = q('b'); return total * RH() > MAXH ? Math.round(b.scrollTop / Math.max(1, MAXH + 36 - b.clientHeight) * Math.max(0, total - vis)) : Math.floor(b.scrollTop / RH()); };
     async function rowsNow() {
@@ -125,6 +129,6 @@ window.__EDIT = (X) => { 'use strict';
     const st = new window.F4Edits.State(G.total); if (H.hist) { for (const x of H.hist.steps) { st.put(x.rows, x.cols, nul(x.olds)); st.step(st.make(x.rows, x.cols, nul(x.news), x.time)); } while (st.cur > H.hist.cur) st.undo(); } st.over = new Map(); H.over.sort((a, b) => a[1] - b[1] || a[0] - b[0]); st.put(H.over.map((x) => x[0]), H.over.map((x) => x[1]), nul(H.over.map((x) => x[2]))); s.E.st = st;
     if (s.kept === 'browser') await s.E.log(1, window.F4Edits.packState(st)).catch((e) => { s.kept = 'full'; status(reason(e), true); }); await after(r); });
   /* asked at each download of a table with undo steps: keep them in the file? */
-  const ask = () => new Promise((res) => { const d = el(document, 'dialog', 'pg'), end = (v) => { d.close(); d.remove(); res(v); }; d.append(el(document, 'h2', '', 'Keep the undo history in this file?'), el(document, 'p', '', 'This table has changed cells. With the history, whoever opens the file can undo your changes and see the old values. Without it, only the values as they are now go along.'));
+  const ask = () => new Promise((res) => { const d = el(document, 'dialog', 'pg'); let shown = true; const end = (v) => { if (!shown) return; shown = false; if (d.open) d.close(); d.remove(); res(v); }; d.addEventListener('close', () => end(null));   /* closed by the browser itself (Escape twice): the Save is let go */ d.append(el(document, 'h2', '', 'Keep the undo history in this file?'), el(document, 'p', '', 'This table has changed cells. With the history, whoever opens the file can undo your changes and see the old values. Without it, only the values as they are now go along.'));
     const m = el(document, 'div', 'askb'); for (const [t, v] of [['Keep the history', 'keep'], ['Leave it out', 'leave out'], ['Cancel', null]]) { const b = el(document, 'button', '', t); b.addEventListener('click', () => end(v)); m.append(b); } d.append(m); d.addEventListener('cancel', (e) => { e.preventDefault(); end(null); }); document.body.append(d); d.showModal(); });
-  return { open, openAt, change, undo: () => step(true), redo: () => step(false), opened, forget, history, takeIn, ask, win, count, idle: () => chain, reset, moved: () => win.moved(), bar, get S() { return S; } }; };
+  return { open, openAt, change, undo: () => step(true), redo: () => step(false), opened, holds, forget, history, takeIn, ask, win, count, idle: () => chain, reset, moved: () => win.moved(), bar, get S() { return S; } }; };
