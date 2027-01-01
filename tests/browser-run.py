@@ -20,7 +20,7 @@ wait_s = int(args[1]) if len(args) > 1 else 90
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if which == 'webkit' and os.environ.get('_WK_INNER') != '1':
     env = dict(os.environ, _WK_INNER='1', GTK_A11Y='none', WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS='1')
-    sys.exit(subprocess.run(['xvfb-run', '-a', '-s', '-screen 0 1280x1024x24', 'dbus-run-session', '--', sys.executable, '-I', os.path.abspath(__file__)] + sys.argv[1:], env=env).returncode)
+    sys.exit(subprocess.run(['xvfb-run', '-a', '-s', '-screen 0 2560x1600x24', 'dbus-run-session', '--', sys.executable, '-I', os.path.abspath(__file__)] + sys.argv[1:], env=env).returncode)
 port = 8800 + os.getpid() % 100
 url = ('file://%s?%s&report=1&port=%d' % (os.path.abspath(file_arg), query, port)) if file_arg else ('http://127.0.0.1:%d/%s?%s&report=1&port=%d' % (port, http_arg, query, port)) if http_arg else 'http://127.0.0.1:%d/app/index.html?%s&report=1' % (port, query)
 log = tempfile.NamedTemporaryFile('w+', suffix='.log', delete=False)
