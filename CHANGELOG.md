@@ -4,6 +4,10 @@ Copyright (c) 2026 LFC Foundry. MIT License.
 
 What changed in LFCP Workbench, in plain words, newest first. The long version (numbers, browsers, test runs) is kept privately by the maintainers. Each tester build carries a version stamp `year.month.day.HHMM` (US Eastern).
 
+## January 2
+
+- **2027.01.02.0103**: Older Excel (.xls), binary Excel (.xlsb) and OpenDocument (.ods) sheets with a title line above the table now keep all their columns. Quotation marks, apostrophes, & and < in a cell show as themselves in the rows again; the saved data was always right.
+
 ## December 31
 
 - **2026.12.31.1036**: Summaries with a very large number of groups by a text column, such as a total for every ID or company name, now show faster and use less memory.
